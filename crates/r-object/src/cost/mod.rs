@@ -11,6 +11,7 @@
 
 pub mod agent;
 pub mod attribute;
+mod canvas;
 pub mod cull;
 pub mod edits;
 pub mod findings;
@@ -37,6 +38,7 @@ use crate::render::camera::Camera;
 use crate::scene::extract::{GLASS, Undrawn, blank_decals, mesh_type};
 use crate::scene::load::Document;
 use crate::scene::{Geometry, Part, Scene, props};
+use canvas::Area;
 use cull::{Culler, world_box};
 use meshes::{MeshStats, Meshes};
 
@@ -404,7 +406,7 @@ pub struct Item {
 	/// Drawn only within this distance of the camera (a BillboardGui's MaxDistance, a Humanoid's
 	/// NameDisplayDistance).
 	pub max_distance: f32,
-	/// Left out of occlusion culling (AlwaysOnTop Highlights and GUIs, and what a Highlight covers).
+	/// Left out of occlusion culling (AlwaysOnTop Highlights and what a Highlight covers; no GUI is hidden anyway).
 	pub always: bool,
 	/// Every draw of it is wasted: nothing of it shows (a Beam or emitter at Transparency 1, a Beam
 	/// of width 0).
@@ -811,16 +813,18 @@ enum GuiTexture {
 /// a glyph and none a space, two fonts one draw). A shown background's border is four quads more. Text with a
 /// TextStrokeTransparency draws each glyph five times; a UIStroke is a draw of its own, the glyphs again on text and
 /// four or eight quads on a frame ([`gui_strokes`]). An object turned off the canvas's axes draws five quads for each of
-/// its own ([`softened`]). A CanvasGroup draws its content and one quad more.
-fn gui_runs(document: &Document, root: rbx_dom_weak::types::Ref) -> Vec<u32> {
-	texture_runs(ordered_quads(document, root, false, 0.0).into_iter().map(|quad| (0, quad))).into_iter().map(|(_, count)| count).collect()
+/// its own ([`softened`]). A CanvasGroup draws its content and one quad more. What stands out of its `canvas` (its GUI pixels
+/// across and down) draws nothing ([`canvas`]).
+fn gui_runs(document: &Document, root: rbx_dom_weak::types::Ref, canvas: [f32; 2]) -> Vec<u32> {
+	texture_runs(ordered_quads(document, root, false, 0.0, &Area::canvas(canvas)).into_iter().map(|quad| (0, quad))).into_iter().map(|(_, count)| count).collect()
 }
 
-/// The shown quads of a GUI, or of a CanvasGroup turned by `turned` degrees, in the order they draw.
-fn ordered_quads(document: &Document, root: rbx_dom_weak::types::Ref, screen: bool, turned: f32) -> Vec<(i32, GuiTexture, u32)> {
+/// The shown quads of a GUI, or of a CanvasGroup turned by `turned` degrees, in the order they draw: `area` is where what is in it
+/// stands.
+fn ordered_quads(document: &Document, root: rbx_dom_weak::types::Ref, screen: bool, turned: f32, area: &Area) -> Vec<(i32, GuiTexture, u32)> {
 	let global = document.dom.get_by_ref(root).is_some_and(|gui| props::enum_value(gui, "ZIndexBehavior", 1) == 0);
 	let mut quads = Vec::new();
-	gui_quads(document, root, global, screen, turned, &mut quads);
+	gui_quads(document, root, global, screen, turned, area, &mut quads);
 	if global {
 		quads.sort_by_key(|&(z, _, _)| z);
 	}
@@ -848,8 +852,8 @@ fn texture_runs(quads: impl Iterator<Item = (usize, (i32, GuiTexture, u32))>) ->
 /// The shown quads under `referent`, each with its ZIndex: siblings in ZIndex order (Sibling behaviour), or the tree's
 /// order for the caller to sort (Global). A screen GUI's draws also end round a gradient's object and a clipping
 /// frame's content, and a text's contextual UIStroke joins its glyphs (Studio 0.751, one case at a time). `turned`: how far
-/// the parents turn them, in degrees.
-fn gui_quads(document: &Document, referent: rbx_dom_weak::types::Ref, global: bool, screen: bool, turned: f32, quads: &mut Vec<(i32, GuiTexture, u32)>) {
+/// the parents turn them, in degrees. `area`: where they are placed.
+fn gui_quads(document: &Document, referent: rbx_dom_weak::types::Ref, global: bool, screen: bool, turned: f32, area: &Area, quads: &mut Vec<(i32, GuiTexture, u32)>) {
 	let Some(instance) = document.dom.get_by_ref(referent) else { return };
 	let mut children: Vec<_> = instance.children().iter().filter_map(|&child| document.dom.get_by_ref(child)).collect();
 	if !global {
@@ -857,26 +861,34 @@ fn gui_quads(document: &Document, referent: rbx_dom_weak::types::Ref, global: bo
 	}
 	// a grid or table layout sizes its siblings, whatever their own Size
 	let laid_out = children.iter().any(|child| matches!(child.class.as_str(), "UIGridLayout" | "UITableLayout"));
+	let objects: Vec<_> = children.iter().copied().filter(|child| props::class_is_a(child.class.as_str(), "GuiObject")).collect();
+	let mut places = area.place(document, &children, &objects).into_iter();
 	for object in children {
 		let class = object.class.as_str();
 		if !props::class_is_a(class, "GuiObject") {
-			gui_quads(document, object.referent(), global, screen, turned, quads);
+			gui_quads(document, object.referent(), global, screen, turned, area, quads);
 			continue;
 		}
+		let place = places.next().unwrap_or(*area);
 		if !props::bool(object, "Visible", true) {
 			continue;
 		}
 		let z = props::i32(object, "ZIndex", 1);
 		let turned = turned + props::f32(object, "Rotation", 0.0);
+		let within = place.within(document, object, turned != 0.0);
 		if class == "CanvasGroup" {
-			if props::f32(object, "GroupTransparency", 0.0) < 1.0 {
-				let content = texture_runs(ordered_quads(document, object.referent(), screen, turned).into_iter().map(|quad| (0, quad)));
+			if props::f32(object, "GroupTransparency", 0.0) < 1.0 && place.drawn() {
+				let content = texture_runs(ordered_quads(document, object.referent(), screen, turned, &within).into_iter().map(|quad| (0, quad)));
 				for (_, quad_count) in content {
 					quads.push((z, GuiTexture::Own(quads.len()), quad_count));
 				}
 				quads.push((z, GuiTexture::Own(quads.len()), if corner(document, object).is_none() && softened(turned) { 5 } else { 1 }));
 				gui_strokes(document, object, false, 0, screen, z, quads);
 			}
+			continue;
+		}
+		if !place.drawn() {
+			gui_quads(document, object.referent(), global, screen, turned, &within, quads);
 			continue;
 		}
 		let shaded = object.children().iter().filter_map(|&child| document.dom.get_by_ref(child)).any(|child| child.class == "UIGradient" && props::bool(child, "Enabled", true));
@@ -923,7 +935,7 @@ fn gui_quads(document: &Document, referent: rbx_dom_weak::types::Ref, global: bo
 		if clips {
 			quads.push((z, GuiTexture::Break, 0));
 		}
-		gui_quads(document, object.referent(), global, screen, turned, quads);
+		gui_quads(document, object.referent(), global, screen, turned, &within, quads);
 		let bars = if roomless { 0 } else { scroll_bars(object) };
 		for piece in (0..bars).flat_map(|_| ["top", "middle", "bottom"]) {
 			quads.push((z, GuiTexture::Image(format!("scroll bar {piece}")), 1));
@@ -1465,7 +1477,7 @@ impl Analysis {
 		}
 		// the ScreenGuis draw in DisplayOrder as one list: a run of one texture goes on from one into the next
 		screens.sort_by_key(|&(order, ..)| order);
-		let quads = screens.iter().enumerate().flat_map(|(screen, &(_, referent, _))| ordered_quads(document, referent, true, 0.0).into_iter().map(move |quad| (screen, quad)));
+		let quads = screens.iter().enumerate().flat_map(|(screen, &(_, referent, _))| ordered_quads(document, referent, true, 0.0, &Area::unknown()).into_iter().map(move |quad| (screen, quad)));
 		for (screen, quads) in texture_runs(quads) {
 			let base = ItemBase { bounds: (Vec3::ZERO, Vec3::ZERO), center: Vec3::ZERO, path: screens[screen].2.clone() };
 			items.push(effect(Kind::ScreenGui, Pass::Ui2d, 1, quads * 2, base, false, f32::INFINITY, true));
@@ -1485,7 +1497,7 @@ impl Analysis {
 					// culled by a world box around it (bb2: drawn 2-4 studs past the view's
 					// edge at 25 studs, more as the camera tilts): its studs, its pixels at 30 studs
 					let radius = (glam::Vec2::new(size[0] + size[1] * 0.04, size[2] + size[3] * 0.04).length() * 0.5).max(1.0);
-					for quads in gui_runs(document, referent) {
+					for quads in gui_runs(document, referent, [size[0] / 0.04 + size[1], size[2] / 0.04 + size[3]]) {
 						let base = ItemBase { bounds: (anchor - Vec3::splat(radius), anchor + Vec3::splat(radius)), center: anchor, path: path.clone() };
 						billboard_guis.insert(items.len(), referent);
 						items.push(effect(Kind::Billboard, Pass::Ui, 1, quads * 2, base, false, max_distance, props::bool(instance, "AlwaysOnTop", false)));
@@ -1494,7 +1506,7 @@ impl Analysis {
 					let corners = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].map(|(u, v)| surface.point(u, v));
 					let bounds = corners.iter().fold((corners[0], corners[0]), |(low, high), &corner| (low.min(corner), high.max(corner)));
 					let max_distance = if max_distance > 0.0 { max_distance } else { f32::INFINITY };
-					for quads in gui_runs(document, referent) {
+					for quads in gui_runs(document, referent, surface.canvas) {
 						let base = ItemBase { bounds, center: surface.point(0.5, 0.5), path: path.clone() };
 						surface_faces.insert(items.len(), (surface.point(0.5, 0.5), surface.normal()));
 						items.push(effect(Kind::Surface, Pass::Ui, 1, quads * 2, base, false, max_distance, always));
@@ -2264,7 +2276,8 @@ impl Analysis {
 				continue;
 			}
 			let box_tested = item.tested();
-			let tested = !item.always;
+			// (no wall hides a BillboardGui or a SurfaceGui: client 0.751, both behind one that hid the parts there)
+			let tested = !item.always && !matches!(item.kind, Kind::Billboard | Kind::Surface);
 			occlusion.tested += u64::from(tested);
 			let (level, triangles) = item_level(item, camera.eye, camera.fov);
 			let beam = (item.kind == Kind::Beam).then(|| self.beams.get(&index)).flatten().map(|beam| 2 * u64::from(beam_segments(beam, camera.eye)));
@@ -3136,7 +3149,7 @@ mod tests {
 		use rbx_dom_weak::types::{UDim, UDim2};
 
 		let size = UDim2::new(UDim::new(4.0, 0), UDim::new(2.0, 0));
-		// (an object without a Size takes no room and draws no background or image)
+		// (an object without a Size takes no room: at the canvas's corner nothing of it draws)
 		let full = UDim2::new(UDim::new(1.0, 0), UDim::new(1.0, 0));
 		let frame = || InstanceBuilder::new("Frame").with_property("BorderSizePixel", 0i32).with_property("Size", full);
 		let image = |uri: &str| InstanceBuilder::new("ImageLabel").with_property("BackgroundTransparency", 1.0f32).with_property("Size", full).with_property("Image", rbx_dom_weak::types::ContentId::from(uri));
@@ -3150,7 +3163,7 @@ mod tests {
 		// a frame, then ten glyphs (a space has none): two
 		let gui = model.child(part, InstanceBuilder::new("BillboardGui").with_property("Size", size));
 		model.child(gui, frame());
-		model.child(gui, InstanceBuilder::new("TextLabel").with_property("BackgroundTransparency", 1.0f32).with_property("Text", "Hello World"));
+		model.child(gui, InstanceBuilder::new("TextLabel").with_property("BackgroundTransparency", 1.0f32).with_property("Size", full).with_property("Text", "Hello World"));
 		// three images of one picture in one draw, another after them in its own
 		let gui = model.child(part, InstanceBuilder::new("BillboardGui").with_property("Size", size));
 		for uri in ["rbxasset://textures/a.png", "rbxasset://textures/a.png", "rbxasset://textures/a.png", "rbxasset://textures/b.png"] {
@@ -3173,9 +3186,9 @@ mod tests {
 		use rbx_dom_weak::types::{UDim, UDim2};
 
 		let size = UDim2::new(UDim::new(4.0, 0), UDim::new(2.0, 0));
-		// (an object without a Size takes no room and draws no background or image)
+		// (an object without a Size takes no room: at the canvas's corner nothing of it draws)
 		let full = UDim2::new(UDim::new(1.0, 0), UDim::new(1.0, 0));
-		let label = |text: &str| InstanceBuilder::new("TextLabel").with_property("BackgroundTransparency", 1.0f32).with_property("Text", text);
+		let label = |text: &str| InstanceBuilder::new("TextLabel").with_property("BackgroundTransparency", 1.0f32).with_property("Size", full).with_property("Text", text);
 		let frame = || InstanceBuilder::new("Frame").with_property("BorderSizePixel", 0i32).with_property("Size", full);
 		let mut model = ModelBuilder::new("Guis");
 		let part = model.part(&PartSpec { cframe: Affine3A::from_translation(Vec3::new(0.0, 2.0, 0.0)), size: Vec3::splat(4.0), transparency: 1.0, ..Default::default() });
@@ -3458,6 +3471,26 @@ mod tests {
 			.with_property("AlwaysOnTop", on_top)
 			.with_child(frame);
 		block_at(Vec3::ONE, position, 1.0).with_child(gui)
+	}
+
+	/// Client 0.751: a wall that hides a part hides neither a BillboardGui nor a SurfaceGui behind it.
+	#[test]
+	fn no_wall_hides_a_gui() {
+		let seen = |parts: Vec<InstanceBuilder>| {
+			let view = seen_from(Vec3::ZERO, parts, Vec::new());
+			[Pass::Opaque, Pass::Ui].map(|pass| view.passes.get(&pass).map_or((0, 0), |count| (count.draws, count.triangles)))
+		};
+		let far = Vec3::new(0.0, 0.0, -20.0);
+		let sign = || {
+			let sides = |scale: f32| rbx_dom_weak::types::UDim2::new(rbx_dom_weak::types::UDim::new(scale, 0), rbx_dom_weak::types::UDim::new(scale, 0));
+			let frame = InstanceBuilder::new("Frame").with_property("Size", sides(1.0)).with_property("BorderSizePixel", 0i32);
+			// (Enum.NormalId.Back, the face towards the camera)
+			block_at(Vec3::ONE, far, 1.0).with_child(InstanceBuilder::new("SurfaceGui").with_property("Face", rbx_dom_weak::types::Enum::from_u32(2)).with_child(frame))
+		};
+		let wall = || block_at(Vec3::new(60.0, 40.0, 0.5), Vec3::new(0.0, 0.0, -10.0), 0.0);
+		assert_eq!(seen(vec![wall(), block_at(Vec3::ONE, far, 0.0)]), [(1, 12), (0, 0)], "the wall hides a block");
+		assert_eq!(seen(vec![wall(), billboard_at(far, false)]), [(1, 12), (1, 2)], "not a billboard");
+		assert_eq!(seen(vec![wall(), sign()]), [(1, 12), (1, 2)], "nor a sign");
 	}
 
 	#[test]
