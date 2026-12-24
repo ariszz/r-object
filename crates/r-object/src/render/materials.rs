@@ -18,6 +18,8 @@ pub const SHADING_JOINT: u32 = 5;
 pub const SHADING_ADORN: u32 = 6;
 /// A SurfaceSelection's bars: `SHADING_UNLIT`, darker the more they turn from the camera (shaders/mesh.wgsl).
 pub const SHADING_FACING: u32 = 7;
+/// The terrain's water (`Enum.Material.Water`): its own light and reflection over what is behind it (shaders/mesh.wgsl).
+pub const SHADING_WATER: u32 = 8;
 
 /// `Enum.Material` values.
 pub const PLASTIC: u32 = 256;
@@ -235,6 +237,8 @@ pub fn params(material: u32) -> MaterialParams {
 		1088 => standard(0.35, 1.0),
 		// Ice, Glacier
 		1536 | 1552 => standard(0.2, 0.0),
+		// Water
+		2048 => MaterialParams { shading: SHADING_WATER, roughness: 0.2, metalness: 0.0, emissive: 0.0, f0: F0 },
 		// Glass
 		1568 => MaterialParams { shading: SHADING_GLASS, roughness: 0.05, metalness: 0.0, emissive: 0.0, f0: F0 },
 		// ForceField: unlit, emissive is its radiance per c² (the shader's forcefield())

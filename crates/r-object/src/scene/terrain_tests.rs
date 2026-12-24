@@ -273,7 +273,7 @@ fn water_takes_its_properties() {
 	assert!(!water.is_empty() && water.iter().all(|part| (part.transparency, part.reflectance) == (0.8, 0.25)));
 	assert!(vertices(water.into_iter()).iter().all(|(_, color)| color[..3] == [255, 0, 128]));
 	let clamped = drawn(&pool(), vec![("WaterTransparency", 3.0f32.into()), ("WaterReflectance", (-1.0f32).into())]);
-	assert!(terrain_parts(&clamped, WATER_SUFFIX).all(|part| (part.transparency, part.reflectance) == (1.0, 0.0)));
+	assert!(terrain_parts(&clamped, WATER_SUFFIX).all(|part| (part.transparency, part.reflectance) == (CLEAR_WATER, 0.0)));
 }
 
 fn top_heights(scene: &mut Scene, time: f32) -> Vec<f32> {

@@ -53,6 +53,9 @@ pub const MAX_CELL: i32 = 32000;
 /// The occupancy the surface passes through (own)
 const ISO: f32 = 0.5;
 const SMOOTH_PLASTIC: u32 = 272;
+const WATER: u32 = 2048;
+/// The most transparent a water part gets.
+pub(super) const CLEAR_WATER: f32 = 0.999;
 /// Slot 0 is Air and slot 1 is Water (Custom terrain materials)
 pub const AIR_SLOT: u8 = 0;
 pub const WATER_SLOT: u8 = 1;
@@ -566,7 +569,9 @@ fn water_part(path: &str, referent: Ref, mesh: &ChunkMesh, look: &Look, phase: f
 	let mut moved = waves(&mesh.water, wave_size, phase);
 	moved.colors.fill([color[0], color[1], color[2], 255]);
 	let key = hash_of((mesh.key, "water", color, wave_size.to_bits(), phase.to_bits()));
-	part(&format!("{path}{WATER_SUFFIX}"), referent, &moved, key, None, transparency, reflectance, false, false)
+	// (a part at Transparency 1 is not drawn: clear water still reflects, and hides what is far)
+	let transparency = transparency.min(CLEAR_WATER);
+	part(&format!("{path}{WATER_SUFFIX}"), referent, &moved, key, None, transparency, reflectance, false, false).map(|part| Part { material: WATER, ..part })
 }
 
 fn grass_part(path: &str, referent: Ref, mesh: &ChunkMesh, look: &Look, phase: f32) -> Option<Part> {

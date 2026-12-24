@@ -264,6 +264,8 @@ mod recorded_finish_tests;
 #[cfg(test)]
 mod recorded_terrain_tests;
 #[cfg(test)]
+mod recorded_water_tests;
+#[cfg(test)]
 mod recorded_sun_tests;
 #[cfg(test)]
 mod recorded_truss_tests;
@@ -8067,7 +8069,8 @@ impl Renderer {
 				// particles inside its legs' clothes, but the sparks pulled out in front of them
 				// (particle-model on a character; particle-occlusion still to be captured)
 				write_depth: !forcefield && opacity >= 1.0 && flags & TEX_ALPHA_TRANSPARENCY != 0 && !part.shadow_only,
-				glass: params.shading == materials::SHADING_GLASS && opacity < 1.0 && !part.shadow_only,
+				// (the terrain's water too: it mixes with what is behind it in linear light, which it reads as Glass does)
+				glass: matches!(params.shading, materials::SHADING_GLASS | materials::SHADING_WATER) && opacity < 1.0 && !part.shadow_only,
 				with_glass: part.material == materials::GLASS && params.shading != materials::SHADING_GLASS && opacity < 1.0 && !part.shadow_only && on_top.is_none(),
 				decal_order: (0, 0, 0),
 				highlight_only: highlight_only || part.shadow_only,

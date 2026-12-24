@@ -47,6 +47,9 @@ var<private> glass_sky_diffuse: vec3<f32>;
 var<private> glass_specular: vec3<f32>;
 var<private> glass_reflected: vec3<f32>;
 var<private> glass_mirror: vec3<f32>;
+var<private> water_body: vec3<f32>;
+var<private> water_share: f32;
+var<private> water_sky: vec3<f32>;
 
 // what of the open sky's specular the grid's share takes from 0 (lg-terms: 0.13 under a roof; Studio's own reading
 // under the roof changed between capture sessions, lg-sky)
@@ -1352,6 +1355,10 @@ fn shade_surface(input: VertexOutput, front_facing: bool, occluded: bool, is_dec
 		}
 		return forcefield(surface.albedo, instance.params.w, alpha, abs(dot(normalize(input.world_normal), view)), depth_gap(input.clip), band);
 	}
+	if (shading == SHADING_WATER) {
+		shade_water(input, surface.albedo, n, instance.params.z);
+		return vec4<f32>(water_light(1.0, vec3<f32>(0.0)), alpha);
+	}
 	if (shading == SHADING_JOINT) {
 		// a Hinge's or Motor's pin and disc: their colour as shown times their light by vertex (`joint_light`)
 		let shown = sqrt(surface.albedo) * input.light_or_ao_position;
@@ -1569,6 +1576,47 @@ fn shade_surface(input: VertexOutput, front_facing: bool, occluded: bool, is_dec
 	}
 	blacked_out = local.blackout;
 	return vec4<f32>(color, alpha);
+}
+
+// The terrain's water, from Studio 0.751 (flat pools under one light at a time, without waves). Its colour, WaterColor squared,
+// takes the sun's light whatever the angle it comes from, about as a surface facing it: grey water shows 131 of 255 at Brightness 2
+// at 12:00, 15:00 and 16:30, where a plate of its colour shows 142, 101 and 63. The ambient and the sky's light reach it as any
+// surface. What is behind it shows by WaterTransparency in linear light (`water_opacity`). Of the two, WaterReflectance times a share gives way to the
+// sky it reflects: 0.308 seen from above, more from where n·v is 0.315 down, all of it at the horizon.
+const WATER_SUN: f32 = 0.97;
+const WATER_AMBIENT: f32 = 0.977;
+const WATER_REFLECTED: f32 = 0.308;
+const WATER_GRAZING: vec2<f32> = vec2<f32>(1.07, 2.42);
+fn shade_water(input: VertexOutput, albedo: vec3<f32>, n: vec3<f32>, reflectance: f32) {
+	let v = normalize(frame.camera_position.xyz - input.world_position);
+	let reach = light_grid_sky(input.world_position, n);
+	let shadow = sun_shade(input.world_position, n) * cloud_sun(input.world_position);
+	let ambient = flat_ambient_light(reach) + light_grid_sky_light(n, sky_light(frame, n), reach.x) * frame.environment.x;
+	water_body = albedo * (WATER_AMBIENT * ambient + WATER_SUN / PI * frame.sun_color.rgb * shadow);
+	water_share = reflectance * clamp(WATER_GRAZING.x - WATER_GRAZING.y * abs(dot(n, v)), WATER_REFLECTED, 1.0);
+	water_sky = textureSampleLevel(environment_map, linear_sampler, reflect(-v, n), 0.0).rgb;
+}
+
+// How much of what is behind the water at `position` it hides, from 1 - WaterTransparency (`opacity`). By depth into the view, in
+// studs: every stud from the water to what is behind it takes 0.00048 of the light away, as far as 500 studs from the camera (so the
+// sky shows less than a floor near under the water), and from 250 studs off the water itself closes, to nothing seen through it at 500
+// (black water over white floors and the sky at 33 distances and depths, Studio 0.751). Not measured before an orthographic camera.
+const WATER_DEPTH_LOSS: f32 = 0.00048;
+const WATER_CLOSES: vec2<f32> = vec2<f32>(250.0, 500.0);
+fn water_opacity(opacity: f32, position: vec4<f32>) -> f32 {
+	if (frame.fog.w > 0.0) {
+		return opacity;
+	}
+	let near = frame.camera_position.w;
+	let own = near / max(position.z, 1e-9);
+	let behind = near / max(textureLoad(scene_depth, vec2<i32>(position.xy), 0), 1e-9);
+	let under = max(min(behind, WATER_CLOSES.y) - own, 0.0);
+	return saturate(opacity + WATER_DEPTH_LOSS * under + saturate((own - WATER_CLOSES.x) / (WATER_CLOSES.y - WATER_CLOSES.x)));
+}
+
+// `shade_water`'s water at `opacity` over the light behind it
+fn water_light(opacity: f32, behind: vec3<f32>) -> vec3<f32> {
+	return mix(mix(behind, water_body, opacity), water_sky, water_share);
 }
 
 // Whether the alpha of a part's colour map (not overlaid, nor a TintMask's) is its coverage: not a built-in pack's, nor
@@ -2027,6 +2075,12 @@ fn fs_glass(input: VertexOutput, @builtin(front_facing) front_facing: bool) -> @
 	// shading the surface leaves its normal, reflection and glint (glass_normal and the rest)
 	// (unfogged: the finished colour takes the fog below)
 	let surface = shade_surface(input, front_facing, false, false);
+	if (instance.flags.x == SHADING_WATER) {
+		let through = textureLoad(scene_color, vec2<i32>(input.clip.xy), 0);
+		let opacity = water_opacity(instance.color.a, input.clip);
+		let shown = fade(input, vec4<f32>(water_light(opacity, through.rgb * through.rgb), 1.0));
+		return vec4<f32>(sqrt(max(shown.rgb, vec3<f32>(0.0))), max(through.a, opacity));
+	}
 	// the view's axis: the w row of the view-projection
 	let forward = normalize(vec3<f32>(frame.view_proj[0].w, frame.view_proj[1].w, frame.view_proj[2].w));
 	let past = max(t - 1.0, 0.0);

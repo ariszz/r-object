@@ -55,8 +55,15 @@ Cell `(x, y, z)` spans `4x` to `4x + 4` studs on each axis; cells past ±32000 (
 ## Shape, water and grass (our own where the docs say nothing)
 
 - The surface is a surface net over the solid occupancy sampled at the cell centres, crossing at 0.5; normals follow the field.
-- Water is the surface between liquid cells and air, drawn with WaterColor, WaterTransparency and WaterReflectance (reflecting
-  the sky). Waves are two crossed sine trains whose trough-to-crest height is WaterWaveSize (at most 1) and which go up and down
+- Water is the surface between liquid cells and air. Its light was measured in Studio 0.751 (`shade_water` and `water_opacity` in
+  `shaders/mesh.wgsl`):
+  - WaterColor takes the sun's light whatever the sun's angle.
+  - WaterTransparency mixes it, in linear light, with what is behind it. Every stud under the water takes 0.00048 from the
+    transparency, counted to 500 studs from the camera. The water closes from 250 studs away to 500, where nothing shows through.
+  - WaterReflectance times 0.31 seen from above, up to 1 at grazing views, gives way to the sky.
+  - Parts with Transparency and Glass do not show through it, as in Studio.
+  - Studio also moves small ripples over the water, which bend what is behind it and glint in the sun; r-object does not draw them.
+- Waves are two crossed sine trains whose trough-to-crest height is WaterWaveSize (at most 1) and which go up and down
   WaterWaveSpeed times a minute (at most 100), drawn in 64 steps per cycle.
 - With Decoration on, each upward-facing Grass triangle grows blades in its own slot's tint, even at a boundary with another
   material. There are 1.5 blades per square stud, GrassLength studs tall (0.1 to 1).
