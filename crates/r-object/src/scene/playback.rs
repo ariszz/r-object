@@ -1921,6 +1921,14 @@ impl Timeline {
 		(index > 0).then(|| self.clears[index - 1])
 	}
 
+	/// Whether a Rate particle born in `frame` outlives a Clear in the frame `cleared`: one of a later frame does, and one of the
+	/// same frame while the emitter is on at its end. A client 0.751 emitter at one particle a frame went on at one a frame from
+	/// its Clear, and showed one more after it was switched off; switched off and cleared in one frame, in either order and from
+	/// any of the frame's events, it showed none.
+	fn outlives(&self, frame: f32, cleared: f32) -> bool {
+		frame > cleared || frame == cleared && self.enabled_at(frame)
+	}
+
 	fn cleared_between(&self, previous: f32, frame: f32) -> bool {
 		let Some(&last) = self.clears.last() else {
 			return false;
@@ -2696,7 +2704,7 @@ impl RateScan {
 	/// substeps taken.
 	#[allow(clippy::too_many_arguments)]
 	fn step(&mut self, frames: &[f32], timeline: &Timeline, start: f32, now: f32, cleared: f32, longest: f32, rate: f64, monotonic: bool, mut direct: impl FnMut(f32, f32, f32, u64)) -> u64 {
-		while self.live.front().is_some_and(|birth| birth.frame < cleared || (now - birth.pt).max(0.0) > longest) {
+		while self.live.front().is_some_and(|birth| !timeline.outlives(birth.frame, cleared) || (now - birth.pt).max(0.0) > longest) {
 			self.live.pop_front();
 		}
 		self.capped = false;
@@ -2747,7 +2755,7 @@ impl RateScan {
 					while self.accumulated > 1.0 + RATE_WHOLE {
 						self.accumulated -= 1.0;
 						self.stream += 1;
-						if frame >= cleared && age <= longest {
+						if timeline.outlives(frame, cleared) && age <= longest {
 							if monotonic && !self.capped {
 								if self.live.len() < 8192 {
 									self.live.push_back(RateBirth { frame, pt, cur_s, stream: self.stream });
@@ -8374,6 +8382,35 @@ mod tests {
 			}
 			assert!(wrong.is_empty(), "from {start} s, (emitted, set) of parts {names:?} with events in frames {frames:?}:\n{}", wrong.join("\n"));
 		}
+	}
+
+	/// An emitter at Rate 60 stopped in frame 40, two frames later: what client 0.751 showed of forty of them, each stopped alike.
+	#[test]
+	fn a_clear_takes_the_last_rate_particle_of_an_emitter_switched_off() {
+		use crate::scene::build::{ModelBuilder, PartSpec};
+		use rbx_dom_weak::InstanceBuilder;
+		use rbx_dom_weak::types::NumberRange;
+		let left = |stop: Vec<Action>| {
+			let mut model = ModelBuilder::new("Fx");
+			let part = model.part(&PartSpec { name: "Part".into(), ..PartSpec::default() });
+			model.child(part, InstanceBuilder::new("ParticleEmitter").with_name("Spark").with_property("Enabled", false).with_property("Rate", 60f32).with_property("Lifetime", NumberRange::new(5.0, 5.0)));
+			let mut document = model.into_document();
+			let at = |frame: f32| frame / 60.0;
+			let mut actions = vec![Action { at: at(6.0), target: "Fx.Part.Spark".into(), enabled: Some(true), ..Default::default() }];
+			actions.extend(stop.into_iter().map(|action| Action { at: at(40.0), target: "Fx.Part.Spark".into(), ..action }));
+			let playback = Playback { time: at(42.0), actions, ..Default::default() };
+			let resolved = playback.resolve(&document).unwrap();
+			let undo = resolved.apply_state(&mut document).unwrap();
+			let mut scene = crate::scene::extract::extract(&document);
+			resolved.apply_history(&document, &mut scene);
+			undo.restore(&mut document);
+			scene.particles.iter().filter_map(|emitter| emitter.births.as_ref()).map(|births| births.iter().count()).sum::<usize>()
+		};
+		let (off, clear) = (|| Action { enabled: Some(false), ..Default::default() }, || Action { clear: true, ..Default::default() });
+		assert_eq!(left(vec![off(), clear()]), 0, "off, then cleared");
+		assert_eq!(left(vec![clear(), off()]), 0, "cleared, then off");
+		assert_eq!(left(vec![clear()]), 3, "cleared alone: its own frame's and two more");
+		assert_eq!(left(vec![off()]), 33, "off alone: the frame it is switched off in still emits");
 	}
 
 	/// Rate emitters switched on in a frame of a 60-frames-a-second grid and frozen (TimeScale 0) 24
