@@ -18,7 +18,7 @@ use super::highlights::PreparedHighlights;
 use super::ids::IdPipelines;
 use super::{
 	ClipKept, DrawItem, EffectBindings, GPU_FULL, InstanceData, LightData, MaterialKey, ORGANIC_NOISE, PartContext, PartInput, PartMaterial, PartMesh, Renderer,
-	TEX_DECAL, TEX_DECAL_FACE_ONLY, TEX_DECAL_MESH_UV, TEX_DECAL_TILED, TEX_ORGANIC, TextureUse, ViewRequest, grid_sun_for, light_box, light_grid_enabled, lightgrid, names_local_file,
+	TEX_DECAL, TEX_DECAL_FACE_ONLY, TEX_DECAL_MESH_UV, TEX_DECAL_TILED, TEX_ORGANIC, TextureUse, ViewRequest, decal_runs, grid_sun_for, light_box, light_grid_enabled, lightgrid, names_local_file,
 	particles, prepared, residency, resources, reuse, sort_point, surface_groups, transformed_bounds,
 };
 use crate::scene::particles::ParticleEmitter;
@@ -1068,7 +1068,7 @@ fn patch_part_transform_in_place(
 			gdraw.hollow = hollow;
 			if draw.decal {
 				let inst = &prev.instances[draw.instance as usize];
-				let runs = Renderer::decal_runs(&draw.mesh, &prev.local, &projection_box, inst);
+				let runs = decal_runs(&draw.mesh, &prev.local, &projection_box, inst);
 				// Only eligibility can change on a transform-only update.
 				if runs.is_some() != draw.runs.is_some() {
 					draw.runs = runs.cloned();

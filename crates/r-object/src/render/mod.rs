@@ -2961,7 +2961,7 @@ struct DrawItem {
 	mesh: Arc<GpuMesh>,
 	indices: Range<u32>,
 	/// A decal's: the runs of `indices` it can draw on, drawn instead of them all
-	/// ([`Renderer::decal_runs`]; `None`: all of them)
+	/// ([`decal_runs`]; `None`: all of them)
 	runs: Option<Arc<[Range<u32>]>>,
 	instance: u32,
 	material: Arc<MaterialBinding>,
@@ -7733,7 +7733,7 @@ impl Renderer {
 					cluster_low: [0.0; 4],
 					cluster_high: [0.0; 4],
 				});
-				let runs = Self::decal_runs(&mesh, &local, &projection_box, &instances[instance_index as usize]).cloned();
+				let runs = decal_runs(&mesh, &local, &projection_box, &instances[instance_index as usize]).cloned();
 				// A part that casts no shadow of its own (Transparency past scene::SHADOW_CUT_TRANSPARENCY) still casts the sun's
 				// and the shadowed local lights' through its Decals and Textures, where their image's alpha times 1 - Transparency is over the cut
 				// (`fs_decal_shadow`). Two Studio Edit takes (tricks board, caster-t-1-with-*): a floating block at Transparency 1
@@ -9290,32 +9290,6 @@ impl Renderer {
 		}
 		pass.set_index_buffer(draw.mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
 		draw.draw_indexed(pass);
-	}
-
-	/// The triangles a decal on `face` of a part can draw on ([`resources::DecalFaces`]), where its
-	/// mesh says and the part's transform keeps that exact: `None` (every triangle) for a decal
-	/// projected from a posed skinned mesh's bind pose, wrapped by the mesh's uv, or drawn at another
-	/// level (`R_OBJECT_TUNE_LOD`); for one through the part's box only where the mesh's transform `local`
-	/// is a positive scale and the projection box keeps normal signs, with aspect at most 30:1.
-	fn decal_runs<'a>(mesh: &'a GpuMesh, local: &Affine3A, projection_box: &Affine3A, instance: &InstanceData) -> Option<&'a Arc<[Range<u32>]>> {
-		let faces = mesh.decal_faces.as_ref()?;
-		if mesh.bind.is_some() || mesh.lods.first() != Some(&draw_lod(mesh)) {
-			return None;
-		}
-		let [_, flags, face, _] = instance.flags;
-		if flags & TEX_DECAL_FACE_ONLY != 0 {
-			return Some(&faces.code[face as usize]);
-		}
-		if flags & TEX_DECAL_MESH_UV != 0 {
-			return None;
-		}
-		let m = local.matrix3;
-		let diagonal = Vec3::new(m.x_axis.x, m.y_axis.y, m.z_axis.z);
-		let off = [m.x_axis.y, m.x_axis.z, m.y_axis.x, m.y_axis.z, m.z_axis.x, m.z_axis.y];
-		let scaled = off.iter().all(|&value| value == 0.0) && diagonal.min_element() > 0.0;
-		let box_size = Vec3::from_slice(&instance.size);
-		(scaled && box_size.min_element() > 0.0 && box_size.max_element() <= 30.0 * box_size.min_element() && decal_box_preserves_normal_signs(projection_box))
-			.then_some(&faces.normal[face as usize])
 	}
 
 	#[allow(clippy::too_many_arguments)]
@@ -12057,6 +12031,32 @@ pub(crate) fn content_key_checked(uri: &str) -> (String, bool) {
 		},
 		_ => (uri.to_string(), false),
 	}
+}
+
+/// The triangles a decal on `face` of a part can draw on ([`resources::DecalFaces`]), where its
+/// mesh says and the part's transform keeps that exact: `None` (every triangle) for a decal
+/// projected from a posed skinned mesh's bind pose, wrapped by the mesh's uv, or drawn at another
+/// level (`R_OBJECT_TUNE_LOD`); for one through the part's box only where the mesh's transform `local`
+/// is a positive scale and the projection box keeps normal signs, with aspect at most 30:1.
+fn decal_runs<'a>(mesh: &'a GpuMesh, local: &Affine3A, projection_box: &Affine3A, instance: &InstanceData) -> Option<&'a Arc<[Range<u32>]>> {
+	let faces = mesh.decal_faces.as_ref()?;
+	if mesh.bind.is_some() || mesh.lods.first() != Some(&draw_lod(mesh)) {
+		return None;
+	}
+	let [_, flags, face, _] = instance.flags;
+	if flags & TEX_DECAL_FACE_ONLY != 0 {
+		return Some(&faces.code[face as usize]);
+	}
+	if flags & TEX_DECAL_MESH_UV != 0 {
+		return None;
+	}
+	let m = local.matrix3;
+	let diagonal = Vec3::new(m.x_axis.x, m.y_axis.y, m.z_axis.z);
+	let off = [m.x_axis.y, m.x_axis.z, m.y_axis.x, m.y_axis.z, m.z_axis.x, m.z_axis.y];
+	let scaled = off.iter().all(|&value| value == 0.0) && diagonal.min_element() > 0.0;
+	let box_size = Vec3::from_slice(&instance.size);
+	(scaled && box_size.min_element() > 0.0 && box_size.max_element() <= 30.0 * box_size.min_element() && decal_box_preserves_normal_signs(projection_box))
+		.then_some(&faces.normal[face as usize])
 }
 
 /// The index range a mesh draws: LOD0, or `R_OBJECT_TUNE_LOD=<level>` while measuring Studio's LODs.

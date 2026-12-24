@@ -96,7 +96,7 @@ pub struct GpuMesh {
 /// left out only where no fragment of it could pass that discard:
 /// - `normal`, a decal projected through its part's box (blocks, wedges, unions, MeshParts): in the
 ///   part's space the mesh's normals are its own divided by a positive scale per axis
-///   (`Renderer::decal_runs` checks both mesh scale and box axes), so a face can face the
+///   (`decal_runs` checks both mesh scale and box axes), so a face can face the
 ///   fragment, or be the one its normal points most nearly at, only where some vertex normal has a
 ///   positive component along it. Left out: every vertex normal's component along the face 0 or
 ///   against it, and the three normals' components of one sign or 0 on every axis (so no blend of
