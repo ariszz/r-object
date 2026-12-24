@@ -3417,6 +3417,34 @@ mod tests {
 		}
 	}
 
+	/// Emitters of a map with LockedToPart whose Acceleration, by the world's axes, would put them in or out of the view the other way:
+	/// whether client 0.751 took their particles in. Each part's up axis leans 80 degrees to a side, its particles fly out below it.
+	#[test]
+	fn a_locked_emitters_box_lies_along_its_own_axes() {
+		let mut model = ModelBuilder::new("Emitter");
+		let part = model.part(&PartSpec { size: Vec3::new(2.38, 0.41, 5.35), ..Default::default() });
+		particle_emitter(&mut model, part, 25.0, 0.0);
+		let plain = crate::scene::extract::extract(&model.into_document()).particles[0].clone();
+		let specks = crate::scene::particles::ParticleEmitter { emission_direction: 4, locked_to_part: true, speed: (15.52, 20.69), lifetime: (2.0, 2.5), drag: 5.0, acceleration: Vec3::new(0.0, 20.69, 0.0), size_keys: vec![(0.0, 0.724, 0.18), (1.0, 0.0, 0.0)], ..plain };
+		let lean = |to: f32| Affine3A::from_cols(glam::Vec3A::X * -to, glam::Vec3A::new(0.0, 0.1737, 0.9848 * to), glam::Vec3A::new(0.0, 0.9848, -0.1737 * to), glam::Vec3A::ZERO);
+		let (north, east, south, west) = (Vec3::NEG_Z, Vec3::X, Vec3::Z, Vec3::NEG_X);
+		// (where it stands, which way its up axis leans along Z, the camera's place and way, whether its particles counted)
+		for (at, leans, eye, way, counted) in [
+			(Vec3::new(-13.64, 37.87, -110.52), -1.0, Vec3::new(100.32, 64.88, -26.24), north, true),
+			(Vec3::new(-14.19, 37.87, 55.95), 1.0, Vec3::new(100.32, 64.88, -26.24), south, true),
+			(Vec3::new(71.31, 37.87, 55.95), 1.0, Vec3::new(30.87, 65.3, 31.86), south, true),
+			(Vec3::new(42.81, 37.87, 55.95), 1.0, Vec3::new(30.87, 65.3, 31.86), east, false),
+			(Vec3::new(14.31, 37.87, 55.95), 1.0, Vec3::new(30.87, 65.3, 31.86), west, false),
+			(Vec3::new(-70.64, 37.87, -110.52), -1.0, Vec3::new(30.87, 65.3, 31.86), west, false),
+			(Vec3::new(14.86, 37.87, -110.52), -1.0, Vec3::new(-34.01, 72.85, -31.05), east, false),
+		] {
+			let target = eye + way * 0.996_8 + Vec3::NEG_Y * 0.079_7;
+			let camera = crate::render::camera::CameraSpec::LookAt { eye: eye.to_array(), target: target.to_array(), fov: 70.0 }.place(None, 1920, 1080);
+			let bounds = specks.way().bounds(&Affine3A { translation: at.into(), ..lean(leans) }, specks.size);
+			assert_eq!(Culler::new(&camera, 1920.0 / 1080.0).in_frustum(bounds), counted, "at {at} from {eye} looking {way}");
+		}
+	}
+
 	#[test]
 	fn an_atmosphere_takes_the_skys_place() {
 		for (atmosphere, sky_draws) in [(false, true), (true, false)] {

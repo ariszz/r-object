@@ -299,7 +299,9 @@ pub struct Way {
 	/// A step's seconds, and the share of its speed Drag leaves a particle over one.
 	step: f32,
 	kept: f32,
+	/// Acceleration, and whether it goes by the emitter's own axes (LockedToPart) or the world's.
 	acceleration: Vec3,
+	own_axes: bool,
 }
 
 impl Way {
@@ -307,12 +309,19 @@ impl Way {
 	/// at the moment (client 0.751: where 80 emitters left the view, each to four sides; notes/cost.md "Effects"). In the emitter's own
 	/// axes: a stud each way round its place, and the box of its part grown by the largest Size, at each of [`WAY_STEPS`] steps along
 	/// the way of a particle of the longest Lifetime and Speed's Max, sent in 25 directions: the emission direction turned by none,
-	/// half and all of each SpreadAngle to either side. Drag takes its share after each step, and Acceleration moves all of them.
+	/// half and all of each SpreadAngle to either side. Drag takes its share after each step, and Acceleration moves all of them, by
+	/// the emitter's axes when it is LockedToPart (the emitters of two maps, in and out of 32 views). TimeScale changes nothing.
 	/// While no part of it is in the view the emitter stands still ([`super::playback::ViewerKey`]).
 	pub fn bounds(&self, cframe: &Affine3A, size: Vec3) -> (Vec3, Vec3) {
 		let half = size * 0.5 + Vec3::splat(self.largest);
 		let turn = cframe.matrix3;
-		let acceleration = if self.acceleration != Vec3::ZERO && turn.determinant().abs() > 1e-9 { Vec3::from(turn.inverse() * glam::Vec3A::from(self.acceleration)) } else { Vec3::ZERO };
+		let acceleration = if self.own_axes {
+			self.acceleration
+		} else if self.acceleration != Vec3::ZERO && turn.determinant().abs() > 1e-9 {
+			Vec3::from(turn.inverse() * glam::Vec3A::from(self.acceleration))
+		} else {
+			Vec3::ZERO
+		};
 		let (mut low, mut high) = (Vec3::NEG_ONE, Vec3::ONE);
 		self.steps(|run, drift| {
 			let (one, other, drift) = (self.least * run, self.most * run, acceleration * drift);
@@ -350,7 +359,7 @@ impl Way {
 		bits[..3].copy_from_slice(&least);
 		bits[3..6].copy_from_slice(&most);
 		bits[6..9].copy_from_slice(&acceleration);
-		bits[9..].copy_from_slice(&[self.largest, self.step, self.kept, 0.0].map(f32::to_bits));
+		bits[9..].copy_from_slice(&[self.largest, self.step, self.kept, f32::from(u8::from(self.own_axes))].map(f32::to_bits));
 		bits
 	}
 }
@@ -378,6 +387,7 @@ impl ParticleEmitter {
 			step,
 			kept: (-self.drag * step).exp2(),
 			acceleration: self.acceleration,
+			own_axes: self.locked_to_part,
 		}
 	}
 

@@ -1030,7 +1030,7 @@ impl CachedBirth {
 		let rotation = birth.cframe.matrix3;
 		let start = Vec3::from(birth.cframe.translation) + Vec3::from(rotation * glam::Vec3A::from(local));
 		let init_vel = Vec3::from(rotation * glam::Vec3A::from(direction)).normalize_or_zero() * speed + inherited(emitter, birth);
-		let acceleration = emitter.acceleration;
+		let acceleration = pull(emitter, &birth.cframe);
 		let terminal = if sim.has_drag { if emitter.locked_to_part { acceleration / sim.k } else { sim.terminal_world } } else { Vec3::ZERO };
 		let rot_base = rng.range(with.rotation);
 		let rot_speed = rng.range(with.rot_speed);
@@ -1383,6 +1383,12 @@ struct SpawnSample<'a> {
 	with: BornWith,
 }
 
+/// An emitter's Acceleration in the world for a particle born at `frame`: along the emitter's own axes there when it is LockedToPart (client
+/// 0.751: notes/render.md "Particles"), else as it is.
+fn pull(emitter: &ParticleEmitter, frame: &glam::Affine3A) -> Vec3 {
+	if emitter.locked_to_part { frame.transform_vector3(emitter.acceleration) } else { emitter.acceleration }
+}
+
 fn particle_with(emitter: &ParticleEmitter, sim: &EmitterSim, sample: SpawnSample<'_>, rng: &mut Rng) -> Option<Particle> {
 	let SpawnSample { frame, size, inherited, age, lived, index, with } = sample;
 	let lifetime = rng.range(with.lifetime).min(LONGEST_LIFE);
@@ -1395,7 +1401,7 @@ fn particle_with(emitter: &ParticleEmitter, sim: &EmitterSim, sample: SpawnSampl
 	let rotation = frame.matrix3;
 	let start = Vec3::from(frame.translation) + Vec3::from(rotation * glam::Vec3A::from(local));
 	let velocity = Vec3::from(rotation * glam::Vec3A::from(direction)).normalize_or_zero() * speed + inherited;
-	let acceleration = emitter.acceleration;
+	let acceleration = pull(emitter, frame);
 	let (position, velocity) = sim.motion(start, velocity, acceleration, emitter.wind, age, emitter.locked_to_part);
 	let (rotation, rot_speed) = (rng.range(with.rotation), rng.range(with.rot_speed));
 	let spin = turned(emitter, rotation, rot_speed, lifetime, age);

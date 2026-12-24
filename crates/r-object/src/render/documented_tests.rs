@@ -97,14 +97,16 @@ fn a_new_particle_is_turned_as_recorded() {
 }
 
 /// ParticleEmitter.Acceleration: "It is defined using a Vector3 to determine the acceleration on the global X/Y/Z axes and is measured
-/// in studs per second squared."
+/// in studs per second squared." So it is for a free emitter. A LockedToPart one accelerates its particles along its own axes, its part's or
+/// its attachment's: of 200 particles sped up by 40 along Y for their second, 5 studs before the camera with that axis turned at it, client
+/// 0.751 counted 101 still before it locked, and all of them free.
 #[test]
-fn acceleration_is_on_the_worlds_axes() {
+fn acceleration_is_on_the_worlds_axes_or_a_locked_emitters_own() {
 	let turned = Affine3A::from_rotation_translation(Quat::from_rotation_z(1.2), Vec3::new(1.0, 2.0, 3.0));
-	for locked in [false, true] {
+	for (locked, fallen) in [(false, Vec3::new(1.0, -3.0, 3.0)), (true, turned.transform_point3(Vec3::new(0.0, -5.0, 0.0)))] {
 		let emitter = one_particle(turned, 1.0, InstanceBuilder::new("ParticleEmitter").with_property("Lifetime", NumberRange::new(4.0, 4.0)).with_property("Speed", NumberRange::new(0.0, 0.0)).with_property("Acceleration", Vector3::new(0.0, -10.0, 0.0)).with_property("LockedToPart", locked));
 		let at = simulate(&emitter)[0].position;
-		assert!(at.distance(Vec3::new(1.0, -3.0, 3.0)) < 1e-3, "LockedToPart {locked}: {at}");
+		assert!(at.distance(fallen) < 1e-3, "LockedToPart {locked}: {at}");
 	}
 }
 
