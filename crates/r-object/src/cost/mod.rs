@@ -404,7 +404,7 @@ pub struct Item {
 	/// Drawn only within this distance of the camera (a BillboardGui's MaxDistance, a Humanoid's
 	/// NameDisplayDistance).
 	pub max_distance: f32,
-	/// Left out of occlusion culling (AlwaysOnTop Highlights and GUIs).
+	/// Left out of occlusion culling (AlwaysOnTop Highlights and GUIs, and what a Highlight covers).
 	pub always: bool,
 	/// Every draw of it is wasted: nothing of it shows (a Beam or emitter at Transparency 1, a Beam
 	/// of width 0).
@@ -1210,9 +1210,11 @@ impl Analysis {
 			let cull = (cluster == Cluster::Static).then(|| drawn_size.length());
 			let transparent = part.transparency > 0.0;
 			let seen = part.transparency < 1.0;
-			// an invisible part under a Highlight draws as the see-through ones do, whatever the Highlight shows and even with
-			// Enabled off, but in a Humanoid's model (client 0.751)
-			let drawn = seen || (cluster == Cluster::Static && part.referent.is_some_and(|referent| undrawn.highlighted.contains(&referent)));
+			// a part under a Highlight, whatever the Highlight shows and even with Enabled off, is never hidden by what stands
+			// before it, nor its decals, and draws as the see-through ones do when it is invisible; but not in a Humanoid's model
+			// (client 0.751)
+			let covered = cluster == Cluster::Static && part.referent.is_some_and(|referent| undrawn.highlighted.contains(&referent));
+			let drawn = seen || covered;
 			let forcefield = part.material == FORCEFIELD;
 			// a FastCluster holds 72 bones, a part one and each Bone under it one more; the next part
 			// that overflows it starts another, drawn apart (m11: skinned meshes of 17 Bones four to a
@@ -1266,7 +1268,7 @@ impl Analysis {
 					transparent,
 					cluster,
 					max_distance: f32::INFINITY,
-					always: false,
+					always: covered,
 					invisible: false,
 					cluster_bounds: None,
 					level_bounds: None,
@@ -1279,7 +1281,7 @@ impl Analysis {
 				if !transparent && cluster == Cluster::Static && matches!(part.geometry, Geometry::Block) {
 					for cylinders in part.surfaces.iter().filter_map(|&kind| match kind { HINGE => Some(1), MOTOR | STEPPING_MOTOR => Some(2), _ => None }) {
 						let base = ItemBase { bounds, center, path: part.path.clone() };
-						items.push(Item { queued: 0, ..effect(Kind::Adornment, Pass::Opaque, cylinders, CYLINDER_TRIANGLES, base, false, f32::INFINITY, false) });
+						items.push(Item { queued: 0, ..effect(Kind::Adornment, Pass::Opaque, cylinders, CYLINDER_TRIANGLES, base, false, f32::INFINITY, covered) });
 					}
 				}
 				// occluders: opaque static parts of any material and thickness (a5: Neon and Glass walls and
@@ -1349,7 +1351,7 @@ impl Analysis {
 					transparent: transparent && seen,
 					cluster,
 					max_distance: f32::INFINITY,
-					always: false,
+					always: covered,
 					invisible: false,
 					cluster_bounds: None,
 					level_bounds: None,
@@ -1389,6 +1391,7 @@ impl Analysis {
 				let base = part_labels[index].map(|label| labels.names[label as usize].clone()).unwrap_or_else(|| geometry_label(part));
 				let label = labels.of(format!("Highlight {} · {base}", number + 1));
 				let (drawn_at, drawn_size) = drawn_block(part, &meshes);
+				let covered = part.skeleton.is_none() && part.referent.is_some_and(|referent| character_of(document, referent).is_none());
 				items.push(Item {
 					kind: Kind::Highlight,
 					pass: Pass::Opaque,
@@ -1408,7 +1411,7 @@ impl Analysis {
 					transparent: false,
 					cluster: Cluster::Static,
 					max_distance: f32::INFINITY,
-					always: highlight.depth_mode == 0,
+					always: highlight.depth_mode == 0 || covered,
 					invisible: false,
 					cluster_bounds: None,
 					level_bounds: None,
@@ -4004,6 +4007,30 @@ mod tests {
 		let deep = |middle| [(block, Vec3::new(-3.0, 0.0, 0.0), 1.0), (middle, Vec3::new(0.0, 0.0, -5.0), 0.5), (block, Vec3::new(3.0, 0.0, -10.0), 1.0)];
 		assert_eq!(drawn("Model", false, Some(true), &deep(block)), row_drawn, "round a half-transparent block");
 		assert_eq!(drawn("Model", false, Some(true), &deep(wedge)).draws, 3, "round a half-transparent wedge");
+	}
+
+	/// A block with a Decal behind a wall in client 0.751, under a Highlight that shows nothing.
+	#[test]
+	fn what_a_highlight_covers_is_never_hidden() {
+		let behind = |highlight: Option<bool>, humanoid: bool, transparency: f32| {
+			let mut model = ModelBuilder::new("World");
+			model.part(&PartSpec { cframe: Affine3A::from_translation(Vec3::new(0.0, 0.0, -10.0)), size: Vec3::new(30.0, 20.0, 0.5), ..Default::default() });
+			let holder = model.child(model.model, InstanceBuilder::new("Model"));
+			let part = model.part(&PartSpec { cframe: Affine3A::from_translation(Vec3::new(0.0, 0.0, -40.0)), size: Vec3::splat(2.0), transparency, ..Default::default() });
+			model.child(part, InstanceBuilder::new("Decal").with_property("Texture", "rbxassetid://1").with_property("Face", Enum::from_u32(2)));
+			model.dom.transfer_within(part, holder);
+			if humanoid {
+				model.child(holder, InstanceBuilder::new("Humanoid"));
+			}
+			if let Some(enabled) = highlight {
+				model.child(holder, InstanceBuilder::new("Highlight").with_property("Enabled", enabled).with_property("FillTransparency", 1f32).with_property("OutlineTransparency", 1f32));
+			}
+			opaque(&view_north(&analyze(model).0)).triangles - 12
+		};
+		assert_eq!(behind(None, false, 0.0), 0, "without a Highlight");
+		assert_eq!([true, false].map(|enabled| behind(Some(enabled), false, 0.0)), [14; 2], "with one, enabled or not");
+		assert_eq!(behind(Some(false), false, 0.5), 14, "see-through");
+		assert_eq!(behind(Some(true), true, 0.0), 0, "a Humanoid's model");
 	}
 
 	#[test]
