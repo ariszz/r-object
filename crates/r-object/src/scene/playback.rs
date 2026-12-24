@@ -123,9 +123,11 @@ pub struct Playback {
 /// the emitter since then and the burst still a heap at the emitter, at 0.1, 0.5 and 1.5 s; one watched
 /// for 1.5 s, unseen for 1 s and frozen as the camera came back holds its 1.5 s column, no gap at its
 /// foot; an emitter 2 studs past the view's edge sending its particles across it runs). What counts is
-/// how far its particles can reach ([`reach_terms`]; particle-offscreen-reach: emitters 1, 5 and 10 studs past
-/// the edge whose particles fly 15 studs in their life run, one 20 studs past does not, and one 20
-/// studs past whose particles fly 30 does). A cutscene
+/// the box it is culled by ([`super::particles::Way`]; client 0.751, three seconds beside the view: one 10
+/// studs past the edge whose particles fly 40 along it stands still, one 70 past whose particles Drag stops
+/// at 48 runs, for its box reaches 166; particle-offscreen-reach: emitters 1, 5 and 10 studs past the edge
+/// whose particles fly 15 studs in their life run, one 20 studs past does not, and one 20 studs past whose
+/// particles fly 30 does). One behind a wall runs. A cutscene
 /// that builds its scene away from the camera and runs its emitters while it loads (one ran six seconds
 /// so in Studio) shows them starting as its camera arrives.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -137,19 +139,13 @@ pub struct ViewerKey {
 	pub aspect: f32,
 }
 
-/// Precomputed camera frustum parameters for [`ViewerKey::sees`], preserving exact `f32` arithmetic
-/// while hoisting `tan()` and `sqrt()` out of per-emitter loops.
+/// Precomputed camera frustum parameters for [`ViewerKey::sees`], hoisting `tan()` and `sqrt()` out of
+/// per-emitter loops.
 #[derive(Clone, Copy, Debug)]
 struct PreparedViewer {
 	eye: Vec3,
-	right: Vec3,
-	up: Vec3,
-	back: Vec3,
-	half_width: f32,
-	half_height: f32,
-	norm_x: f32,
-	norm_y: f32,
-	lipschitz: f32,
+	/// The normals of the view's four sides and its near plane, into it, of length 1.
+	planes: [Vec3; 5],
 }
 
 impl PreparedViewer {
@@ -161,64 +157,31 @@ impl PreparedViewer {
 		let back = Vec3::new(c[5], c[8], c[11]);
 		let half_height = (key.fov.clamp(1.0, 179.0).to_radians() * 0.5).tan();
 		let half_width = half_height * key.aspect.max(1e-3);
-		let norm_x = (1.0 + half_width * half_width).sqrt();
-		let norm_y = (1.0 + half_height * half_height).sqrt();
-		let r_len = right.length();
-		let u_len = up.length();
-		let b_len = back.length();
-		let lipschitz = b_len.max((half_width * b_len + r_len) / norm_x).max((half_height * b_len + u_len) / norm_y).max(1e-6);
-		Self { eye, right, up, back, half_width, half_height, norm_x, norm_y, lipschitz }
+		let (across, down) = (back * -half_width, back * -half_height);
+		Self { eye, planes: [across - right, across + right, down - up, down + up, -back].map(Vec3::normalize_or_zero) }
 	}
 
+	/// How far a box (its least and greatest corner) reaches past the side of the view it reaches least past, in studs: above 0 some
+	/// of it is in the view (its four sides and its near plane). So far, at least, it has to move or grow for that to change.
 	#[inline]
-	fn sees(&self, center: Vec3, radius: f32) -> bool {
-		let offset = center - self.eye;
-		let (x, y, depth) = (offset.dot(self.right), offset.dot(self.up), -offset.dot(self.back));
-		if depth < -radius {
-			return false;
+	fn depth_in(&self, (low, high): (Vec3, Vec3)) -> f32 {
+		if !(low.is_finite() && high.is_finite()) {
+			return f32::INFINITY;
 		}
-		(self.half_width * depth - x.abs()) / self.norm_x > -radius && (self.half_height * depth - y.abs()) / self.norm_y > -radius
+		let (offset, half) = ((low + high) * 0.5 - self.eye, (high - low) * 0.5);
+		self.planes.iter().map(|plane| plane.dot(offset) + plane.abs().dot(half)).fold(f32::INFINITY, f32::min)
 	}
 
-	/// Returns `(sees, margin_studs)` where `sees` is bit-identical to [`ViewerKey::sees`] and
-	/// `margin_studs` is a conservative lower bound on `||center' - center||` required to flip `sees`.
 	#[inline]
-	fn sees_with_margin(&self, center: Vec3, radius: f32) -> (bool, f32) {
-		let offset = center - self.eye;
-		let (x, y, depth) = (offset.dot(self.right), offset.dot(self.up), -offset.dot(self.back));
-		let sx = (self.half_width * depth - x.abs()) / self.norm_x;
-		let sy = (self.half_height * depth - y.abs()) / self.norm_y;
-		let inside0 = depth >= -radius;
-		let inside1 = sx > -radius;
-		let inside2 = sy > -radius;
-		let seen = inside0 && inside1 && inside2;
-		let d0 = (depth + radius).abs();
-		let d1 = (sx + radius).abs();
-		let d2 = (sy + radius).abs();
-		let dist = if seen {
-			d0.min(d1).min(d2)
-		} else {
-			let mut worst = 0.0f32;
-			if !inside0 {
-				worst = worst.max(d0);
-			}
-			if !inside1 {
-				worst = worst.max(d1);
-			}
-			if !inside2 {
-				worst = worst.max(d2);
-			}
-			worst
-		};
-		let margin = if dist.is_finite() && self.lipschitz.is_finite() { dist / self.lipschitz } else { 0.0 };
-		(seen, margin)
+	fn sees(&self, bounds: (Vec3, Vec3)) -> bool {
+		self.depth_in(bounds) > 0.0
 	}
 }
 
 impl ViewerKey {
-	/// Whether a ball reaches into this camera's view (its four sides and its near plane).
-	fn sees(&self, center: Vec3, radius: f32) -> bool {
-		PreparedViewer::of(self).sees(center, radius)
+	/// Whether some of a box is in this camera's view.
+	fn sees(&self, bounds: (Vec3, Vec3)) -> bool {
+		PreparedViewer::of(self).sees(bounds)
 	}
 }
 
@@ -2007,19 +1970,6 @@ impl Timeline {
 		}
 		total + (t - previous).max(0.0) * scale
 	}
-}
-
-/// Emitter-constant terms of how far an emitter's particles can reach, hoisted outside per-frame loops while preserving exact
-/// floating-point evaluation order (`size.length() * 0.5 + a + b + c`).
-fn reach_terms(emitter: &super::particles::ParticleEmitter) -> (f32, f32, f32) {
-	let life = emitter.lifetime.0.max(emitter.lifetime.1).max(0.0);
-	let speed = emitter.speed.0.abs().max(emitter.speed.1.abs());
-	// the wind carries a particle at most its own speed for its life (WindAffectsDrag: render::particles::motion)
-	let flight = if emitter.drag > 0.0 { (speed / (emitter.drag * std::f32::consts::LN_2)).min(speed * life) + emitter.wind.length() * life } else { speed * life };
-	let pull = 0.5 * emitter.acceleration.length() * life * life;
-	let largest = emitter.size_keys.iter().map(|&(_, value, envelope)| value + envelope.abs()).fold(0.0f32, f32::max);
-	let stretch = 1.0 + emitter.squash.iter().map(|&(_, value, envelope)| value.abs() + envelope.abs()).fold(0.0f32, f32::max);
-	(largest * stretch * std::f32::consts::SQRT_2, flight, pull)
 }
 
 /// Two step functions of time multiplied (each as [`Timeline::integral`] reads one: a value from its
@@ -3918,7 +3868,7 @@ impl Resolved<'_> {
 
 	/// An emitter's viewer-masked timeline over the grid ([`Playback::viewer`]), none without a
 	/// viewer: from each frame of the grid's previous one on, 1 where the viewer's camera at that
-	/// frame could draw the emitter's particles (a ball about where it emits as far as they reach),
+	/// frame has some of the box the emitter is culled by in view ([`super::particles::Way::bounds`]),
 	/// else 0, masked into `time_scale` and `spawn_scale` with precomputed [`ScaleCurve`]s. Worked
 	/// out once per grid.
 	fn watched_timeline(&self, referent: Ref, base: &Timeline, emitter: &super::particles::ParticleEmitter, mount: EmitterFrames<'_>, size_channel: Option<&Channel>) -> Option<std::sync::Arc<Timeline>> {
@@ -3933,16 +3883,14 @@ impl Resolved<'_> {
 		if let Some(cached) = self.views.lock().get(&view_key) {
 			return Some(cached.clone());
 		}
-		let (reach_a, reach_b, reach_c) = reach_terms(emitter);
+		let way = emitter.way();
 		let mut view: Vec<(f32, f32)> = Vec::new();
 		let mut viewer_idx = 0usize;
 		let static_emitter = mount.source.is_none() && matches!(mount.anchor, TrailAnchor::Static { .. }) && size_channel.is_none();
-		let static_center = match mount.anchor {
-			TrailAnchor::Static { cframe } => Vec3::from(cframe.translation),
-			_ => Vec3::ZERO,
+		let static_bounds = match mount.anchor {
+			TrailAnchor::Static { cframe } => way.bounds(cframe, emitter.size),
+			_ => (Vec3::ZERO, Vec3::ZERO),
 		};
-		// a Cylinder past ShapePartial 1 or below 0 starts particles past its part's ends (0 for the rest)
-		let static_radius = emitter.size.length() * 0.5 + emitter.spawn_spill(emitter.size) + reach_a + reach_b + reach_c;
 		let mut last_viewer_idx = usize::MAX;
 		let mut last_seen = 0.0f32;
 		for (index, &frame) in self.grid.iter().enumerate() {
@@ -3952,14 +3900,12 @@ impl Resolved<'_> {
 			let seen = if static_emitter {
 				if viewer_idx != last_viewer_idx {
 					last_viewer_idx = viewer_idx;
-					last_seen = if viewer[viewer_idx].sees(static_center, static_radius) { 1.0 } else { 0.0 };
+					last_seen = if viewer[viewer_idx].sees(static_bounds) { 1.0 } else { 0.0 };
 				}
 				last_seen
 			} else {
-				let center = Vec3::from(mount.sample(self, frame).translation);
-				let size = mount.size_at(self, emitter, size_channel, frame);
-				let radius = size.length() * 0.5 + emitter.spawn_spill(size) + reach_a + reach_b + reach_c;
-				if viewer[viewer_idx].sees(center, radius) { 1.0 } else { 0.0 }
+				let bounds = way.bounds(&mount.sample(self, frame), mount.size_at(self, emitter, size_channel, frame));
+				if viewer[viewer_idx].sees(bounds) { 1.0 } else { 0.0 }
 			};
 			let from = if index == 0 { f32::NEG_INFINITY } else { self.grid[index - 1] };
 			if view.last().is_none_or(|&(_, last)| last != seen) {
@@ -6882,8 +6828,47 @@ mod tests {
 		// watched all along, nothing changes
 		let (stream, burst) = drawn(vec![ViewerKey { at: 0.0, ..watching }]);
 		assert!((14..=16).contains(&stream) && (burst - 1.3).abs() < 0.02, "watched: {stream} particles, the burst {burst} s old");
-		// a ball reaches into the view by its radius
-		assert!(!away.sees(Vec3::ZERO, 1.0) && away.sees(Vec3::ZERO, 31.0));
+		// a box reaches into the view by its sides
+		assert!(!away.sees((Vec3::splat(-1.0), Vec3::splat(1.0))) && away.sees((Vec3::splat(-31.0), Vec3::splat(31.0))));
+	}
+
+	/// Emitters beside the view for three seconds in client 0.751, by how far they stand past its right side.
+	#[test]
+	fn an_emitter_runs_while_some_of_its_box_is_in_view() {
+		use crate::scene::build::{ModelBuilder, PartSpec};
+		use rbx_dom_weak::InstanceBuilder;
+		use rbx_dom_weak::types::{Enum, NumberRange, Vector2};
+		const TOP: u32 = 1;
+		const LEFT: u32 = 3;
+		let aspect = 1920.0 / 1080.0;
+		let side = 35f32.to_radians().tan() * aspect;
+		let runs = |beside: f32, direction: u32, speed: f32, drag: f32| {
+			let mut model = ModelBuilder::new("Beside");
+			let place = Vec3::new(side * 40.0 + beside * side.hypot(1.0), 0.0, -40.0);
+			let part = model.part(&PartSpec { cframe: Affine3A::from_translation(place), size: Vec3::splat(0.2), ..Default::default() });
+			model.child(
+				part,
+				InstanceBuilder::new("ParticleEmitter")
+					.with_property("Rate", 50.0f32)
+					.with_property("Lifetime", NumberRange::new(2.0, 2.0))
+					.with_property("Speed", NumberRange::new(speed, speed))
+					.with_property("Drag", drag)
+					.with_property("SpreadAngle", Vector2::new(0.0, 0.0))
+					.with_property("EmissionDirection", Enum::from_u32(direction)),
+			);
+			let document = model.into_document();
+			let viewer = vec![ViewerKey { at: 0.0, cframe: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], fov: 70.0, aspect }];
+			let playback = Playback { time: 3.0, viewer, ..Default::default() };
+			let resolved = playback.resolve(&document).unwrap();
+			let mut scene = crate::scene::extract::extract(&document);
+			resolved.apply_history(&document, &mut scene);
+			scene.particles[0].births.as_ref().is_some_and(|births| !births.is_empty())
+		};
+		assert!(runs(10.0, LEFT, 20.0, 0.0), "its particles fly into the view");
+		assert!(!runs(10.0, TOP, 20.0, 0.0), "they fly 40 studs along its side");
+		assert!(!runs(30.0, LEFT, 20.0, 0.0), "they end short of it");
+		assert!(runs(70.0, LEFT, 400.0, 12.0), "Drag stops them far short of it, and the box reaches in");
+		assert!(!runs(70.0, TOP, 400.0, 12.0), "the same, along its side");
 	}
 
 	/// ParticleEmitter.Speed: "Each particle's velocity is chosen upon emission"; Lifetime, Rotation and RotSpeed are for "newly emitted
@@ -9219,7 +9204,7 @@ mod tests {
 	}
 
 	/// Legacy `Fire` expands into two `ParticleEmitter` systems (flame + secondary wisps) sharing one
-	/// `Ref` with distinct seeds and reach radii. Near the viewer frustum edge, per-system viewer
+	/// `Ref` with distinct seeds and boxes. Near the viewer frustum edge, per-system viewer
 	/// masking keyed by `(referent, emitter.seed)` must produce identical births regardless of
 	/// emitter evaluation order or parallel execution.
 	#[test]
@@ -9241,33 +9226,23 @@ mod tests {
 		let doc = model.into_document();
 		let base_scene = crate::scene::extract::extract(&doc);
 		assert!(base_scene.particles.len() >= 2, "Fire must expand into flame + secondary systems");
-		let reaches: Vec<(u64, f32)> = base_scene
-			.particles
-			.iter()
-			.map(|e| {
-				let (a, b, c) = reach_terms(e);
-				(e.seed, e.size.length() * 0.5 + a + b + c)
-			})
-			.collect();
-		let r_min = reaches.iter().map(|&(_, r)| r).fold(f32::INFINITY, f32::min);
-		let r_max = reaches.iter().map(|&(_, r)| r).fold(0.0f32, f32::max);
-		assert!(r_max > r_min + 0.5, "Fire sub-systems must have distinct reach radii: {reaches:?}");
-		// Position viewer strictly outside the smaller-reach system's frustum boundary and strictly
-		// inside the larger-reach system's frustum boundary, accounting for the side plane's normal
-		// factor `sqrt(1 + half_width^2)` used by `ViewerKey::sees`.
-		let mid_r = (r_min + r_max) * 0.5;
 		let z = 10.0f32;
 		let aspect = 16.0 / 9.0;
 		let half_width = (35.0f32.to_radians()).tan() * aspect;
-		let cam_x = half_width * z + mid_r * (1.0 + half_width * half_width).sqrt();
+		// Where along x the viewer's left side just touches each system's box, and the viewer between the two:
+		// strictly outside the smaller one, strictly inside the larger.
+		let boxes: Vec<(Vec3, Vec3)> = base_scene.particles.iter().map(|e| e.way().bounds(&e.cframe, e.size)).collect();
+		let touches = |&(low, high): &(Vec3, Vec3)| high.x + half_width * (z - low.z);
+		let (least, most) = boxes.iter().map(touches).fold((f32::INFINITY, f32::NEG_INFINITY), |(least, most), at| (least.min(at), most.max(at)));
+		assert!(most > least + 0.5, "Fire sub-systems must have distinct boxes: {boxes:?}");
+		let cam_x = (least + most) * 0.5;
 		let viewer_key = ViewerKey {
 			at: 0.0,
 			cframe: [cam_x, 0.0, z, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
 			fov: 70.0,
 			aspect,
 		};
-		assert!(!viewer_key.sees(Vec3::ZERO, r_min), "smaller-reach Fire system (r={r_min}) must be outside frustum");
-		assert!(viewer_key.sees(Vec3::ZERO, r_max), "larger-reach Fire system (r={r_max}) must overlap frustum");
+		assert!(boxes.iter().any(|&bounds| !viewer_key.sees(bounds)) && boxes.iter().any(|&bounds| viewer_key.sees(bounds)), "one box outside the frustum, one overlapping it");
 		let playback = Playback {
 			time: 0.8,
 			viewer: vec![viewer_key],

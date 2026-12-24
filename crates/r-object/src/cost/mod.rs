@@ -556,51 +556,6 @@ impl EmitterItem {
 	}
 }
 
-/// The steps in which Roblox follows a particle's way for its emitter's box ([`emitter_box`]).
-const EMITTER_BOX_STEPS: u32 = 5;
-
-/// The box Roblox culls a ParticleEmitter by, in the world, whatever particles it holds at the moment (client 0.751:
-/// where 80 emitters left the view, each to four sides; notes/cost.md "Effects"). In the emitter's own axes: a
-/// stud each way round its place, and the box of its part grown by the largest Size its particles ever have, envelope
-/// included, at each of [`EMITTER_BOX_STEPS`] steps along the way of a particle of the longest Lifetime and Speed's Max, sent
-/// in 25 directions: the emission direction turned by none, half and all of each SpreadAngle to either side. Drag takes its
-/// share after each step, and Acceleration moves all of them.
-fn emitter_box(emitter: &crate::scene::particles::ParticleEmitter) -> (Vec3, Vec3) {
-	let largest = emitter.size_keys.iter().map(|key| key.1 + key.2.abs()).fold(0.0, f32::max);
-	let half = emitter.size * 0.5 + Vec3::splat(largest);
-	let step = emitter.lifetime.0.max(emitter.lifetime.1).max(0.0) / EMITTER_BOX_STEPS as f32;
-	let kept = (-emitter.drag * step).exp2();
-	let turn = emitter.cframe.matrix3;
-	let acceleration = if turn.determinant().abs() > 1e-9 { Vec3::from(turn.inverse() * glam::Vec3A::from(emitter.acceleration)) } else { Vec3::ZERO };
-	// SpreadAngle's X turns the direction about the first axis across it, its Y about the second (render::particles)
-	let normal = crate::render::particles::emission_normal(emitter.emission_direction);
-	let first = if normal.x.abs() > 0.9 { Vec3::Z } else { Vec3::X };
-	let second = normal.cross(first);
-	let (mut least, mut most) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
-	for x in [-1.0, -0.5, 0.0, 0.5, 1.0] {
-		for y in [-1.0, -0.5, 0.0, 0.5, 1.0] {
-			let turned = glam::Quat::from_axis_angle(first, (emitter.spread_angle.x * x).to_radians()) * normal;
-			let way = glam::Quat::from_axis_angle(second, (emitter.spread_angle.y * y).to_radians()) * turned;
-			(least, most) = (least.min(way), most.max(way));
-		}
-	}
-	let (mut low, mut high) = (Vec3::NEG_ONE, Vec3::ONE);
-	// how far a particle of speed 1 has gone and how fast it still is, and what the acceleration has added
-	let (mut run, mut pace, mut drift, mut drift_speed) = (0.0f32, 1.0f32, Vec3::ZERO, Vec3::ZERO);
-	for _ in 0..EMITTER_BOX_STEPS {
-		run += pace * step;
-		pace *= kept;
-		drift += drift_speed * step + acceleration * (0.5 * step * step);
-		drift_speed = (drift_speed + acceleration * step) * kept;
-		let (one, other) = (least * emitter.speed.1 * run, most * emitter.speed.1 * run);
-		low = low.min(one.min(other) + drift - half);
-		high = high.max(one.max(other) + drift + half);
-	}
-	let middle = emitter.cframe.transform_point3((low + high) * 0.5);
-	let reach = Vec3::from(glam::Mat3A::from_cols(turn.x_axis.abs(), turn.y_axis.abs(), turn.z_axis.abs()) * glam::Vec3A::from((high - low) * 0.5));
-	(middle - reach, middle + reach)
-}
-
 /// The box Roblox culls a Beam by, in the world: its two ends, grown every way by half the largest of Width0, Width1, CurveSize0
 /// and CurveSize1 (client 0.751: where 25 beams left the view, each to four sides, to a twentieth of a stud).
 /// Where the curve really runs, a curve that bends the other way (a CurveSize below 0), Segments, FaceCamera and ZOffset change
@@ -1433,7 +1388,7 @@ impl Analysis {
 			}
 			// (and where its particles are, which may fly out of that box; a legacy effect's alone, whose box is not known)
 			let legacy = emitter.mount.is_some();
-			let (mut low, mut high) = Some(emitter_box(emitter)).filter(|(low, high)| !legacy && low.is_finite() && high.is_finite()).unwrap_or((Vec3::INFINITY, Vec3::NEG_INFINITY));
+			let (mut low, mut high) = Some(emitter.way().bounds(&emitter.cframe, emitter.size)).filter(|(low, high)| !legacy && low.is_finite() && high.is_finite()).unwrap_or((Vec3::INFINITY, Vec3::NEG_INFINITY));
 			for particle in &particles {
 				let around = Vec3::splat(if legacy { particle.size } else { 0.0 });
 				low = low.min(particle.position - around);
@@ -3432,7 +3387,7 @@ mod tests {
 			let mut emitter = ParticleEmitter { emission_direction: 0, size_keys: flat(1.0), ..plain.clone() };
 			set(&mut emitter);
 			emitter.cframe = if turned { quarter } else { Affine3A::IDENTITY };
-			let (low, high) = emitter_box(&emitter);
+			let (low, high) = emitter.way().bounds(&emitter.cframe, emitter.size);
 			// (the view widens with the depth of the box's far side)
 			let found = [-low.x - right * low.z, high.x - right * low.z, -low.y - up * low.z, high.y - up * low.z];
 			assert!(found.iter().zip(edges).all(|(found, edge)| (found - edge).abs() < 0.1), "{name}: {found:?}, the client's {edges:?}");

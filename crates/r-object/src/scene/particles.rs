@@ -285,7 +285,102 @@ pub fn number_integral(keys: &[(f32, f32, f32)], t: f32, offsets: &[f32]) -> f32
 	total + value(keys.len() - 1) * (t - keys[keys.len() - 1].0).max(0.0)
 }
 
+/// The steps in which Roblox follows a particle's way for its emitter's box ([`Way`]).
+const WAY_STEPS: u32 = 5;
+
+/// The way an emitter's particles may take, of which Roblox makes the box it culls the emitter by ([`Way::bounds`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Way {
+	/// The least and the most of the directions they are sent in, on each of the emitter's axes, times Speed's Max.
+	least: Vec3,
+	most: Vec3,
+	/// The largest Size they ever have, envelope included.
+	largest: f32,
+	/// A step's seconds, and the share of its speed Drag leaves a particle over one.
+	step: f32,
+	kept: f32,
+	acceleration: Vec3,
+}
+
+impl Way {
+	/// The box Roblox culls the emitter by, in the world, as it stands at `cframe` in a part of `size`, whatever particles it holds
+	/// at the moment (client 0.751: where 80 emitters left the view, each to four sides; notes/cost.md "Effects"). In the emitter's own
+	/// axes: a stud each way round its place, and the box of its part grown by the largest Size, at each of [`WAY_STEPS`] steps along
+	/// the way of a particle of the longest Lifetime and Speed's Max, sent in 25 directions: the emission direction turned by none,
+	/// half and all of each SpreadAngle to either side. Drag takes its share after each step, and Acceleration moves all of them.
+	/// While no part of it is in the view the emitter stands still ([`super::playback::ViewerKey`]).
+	pub fn bounds(&self, cframe: &Affine3A, size: Vec3) -> (Vec3, Vec3) {
+		let half = size * 0.5 + Vec3::splat(self.largest);
+		let turn = cframe.matrix3;
+		let acceleration = if self.acceleration != Vec3::ZERO && turn.determinant().abs() > 1e-9 { Vec3::from(turn.inverse() * glam::Vec3A::from(self.acceleration)) } else { Vec3::ZERO };
+		let (mut low, mut high) = (Vec3::NEG_ONE, Vec3::ONE);
+		self.steps(|run, drift| {
+			let (one, other, drift) = (self.least * run, self.most * run, acceleration * drift);
+			low = low.min(one.min(other) + drift - half);
+			high = high.max(one.max(other) + drift + half);
+		});
+		let middle = cframe.transform_point3((low + high) * 0.5);
+		let reach = Vec3::from(glam::Mat3A::from_cols(turn.x_axis.abs(), turn.y_axis.abs(), turn.z_axis.abs()) * glam::Vec3A::from((high - low) * 0.5));
+		(middle - reach, middle + reach)
+	}
+
+	/// At least as far as any corner of that box stands from the emitter's place, however the emitter is turned.
+	pub(crate) fn reach(&self, size: Vec3) -> f32 {
+		let (mut far, mut drifted) = (0.0f32, 0.0f32);
+		self.steps(|run, drift| (far, drifted) = (far.max(run), drifted.max(drift)));
+		size.length() * 0.5 + 2.0 * (1.0 + self.largest) + self.least.abs().max(self.most.abs()).length() * far + self.acceleration.length() * drifted
+	}
+
+	/// How far a particle of speed 1 has gone after each step, and how far an acceleration of 1 has moved it.
+	fn steps(&self, mut each: impl FnMut(f32, f32)) {
+		let (mut run, mut pace, mut drift, mut drift_speed) = (0.0f32, 1.0f32, 0.0f32, 0.0f32);
+		for _ in 0..WAY_STEPS {
+			run += pace * self.step;
+			pace *= self.kept;
+			drift += drift_speed * self.step + 0.5 * self.step * self.step;
+			drift_speed = (drift_speed + self.step) * self.kept;
+			each(run, drift);
+		}
+	}
+
+	/// All of it, bit for bit.
+	pub(crate) fn bits(&self) -> [u32; 13] {
+		let [least, most, acceleration] = [self.least, self.most, self.acceleration].map(|v| v.to_array().map(f32::to_bits));
+		let mut bits = [0; 13];
+		bits[..3].copy_from_slice(&least);
+		bits[3..6].copy_from_slice(&most);
+		bits[6..9].copy_from_slice(&acceleration);
+		bits[9..].copy_from_slice(&[self.largest, self.step, self.kept, 0.0].map(f32::to_bits));
+		bits
+	}
+}
+
 impl ParticleEmitter {
+	/// The way its particles may take.
+	pub fn way(&self) -> Way {
+		// SpreadAngle's X turns the direction about the first axis across it, its Y about the second (render::particles)
+		let normal = crate::render::particles::emission_normal(self.emission_direction);
+		let first = if normal.x.abs() > 0.9 { Vec3::Z } else { Vec3::X };
+		let second = normal.cross(first);
+		let (mut least, mut most) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+		for x in [-1.0, -0.5, 0.0, 0.5, 1.0] {
+			for y in [-1.0, -0.5, 0.0, 0.5, 1.0] {
+				let turned = glam::Quat::from_axis_angle(first, (self.spread_angle.x * x).to_radians()) * normal;
+				let way = glam::Quat::from_axis_angle(second, (self.spread_angle.y * y).to_radians()) * turned;
+				(least, most) = (least.min(way), most.max(way));
+			}
+		}
+		let step = self.lifetime.0.max(self.lifetime.1).max(0.0) / WAY_STEPS as f32;
+		Way {
+			least: least * self.speed.1,
+			most: most * self.speed.1,
+			largest: self.size_keys.iter().map(|key| key.1 + key.2.abs()).fold(0.0, f32::max),
+			step,
+			kept: (-self.drag * step).exp2(),
+			acceleration: self.acceleration,
+		}
+	}
+
 	/// The URIs of the textures its detail and warp read, where it has them.
 	pub fn layer_textures(&self) -> (Option<&str>, Option<&str>) {
 		let Some(layers) = self.layers.as_deref() else {
@@ -401,27 +496,6 @@ impl ParticleEmitter {
 		let flights = sides.into_iter().fold((Vec3::ZERO, Vec3::ZERO), |(min, max), (axis, low, high)| (min + (axis * low).min(axis * high), max + (axis * low).max(axis * high)));
 		let from = Vec3::from(self.cframe.translation);
 		alive.into_iter().fold(flights, |(min, max), place| (min.min(place - from), max.max(place - from)))
-	}
-
-	/// How far beyond its part's half diagonal (`size`) the emitter's particles can start: a Cylinder
-	/// past ShapePartial 1 or below 0 carries on past its wider end ([`cylinder_beyond`]), wider as it
-	/// goes; 0 for every other emitter.
-	pub fn spawn_spill(&self, size: glam::Vec3) -> f32 {
-		let partial = self.shape_partial;
-		if size == Vec3::ZERO || self.shape != 2 || (0.0..=1.0).contains(&partial) {
-			return 0.0;
-		}
-		// the Cylinder's axis by EmissionDirection (render::particles' SHAPE_FRAMES: Right and Left run
-		// along Z, the others along X), round across the other two sides
-		let axis = if matches!(self.emission_direction, 0 | 3) { 2 } else { 0 };
-		let length = size[axis];
-		let across = (0..3).filter(|&side| side != axis).map(|side| size[side] * 0.5).fold(0.0, f32::max);
-		let surface = self.shape_style == 1;
-		let reach = [cylinder_beyond(partial, surface, 0.0), cylinder_beyond(partial, surface, 1.0), 0.0, 1.0]
-			.iter()
-			.map(|&along| ((along - 0.5) * length).hypot((1.0 + (partial - 1.0) * along).abs() * across))
-			.fold(0.0, f32::max);
-		(reach - size.length() * 0.5).max(0.0)
 	}
 }
 

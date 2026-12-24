@@ -21,7 +21,7 @@ use std::sync::Arc;
 use glam::{Affine3A, Vec3};
 use rbx_dom_weak::types::Ref;
 
-use super::{BeamScan, TrailScan, Birth, Births, ChannelState, Document, EmitterPlace, RateScan, Resolved, Timeline, TrailAnchor, affine_bits_eq, live, reach_terms, system_key};
+use super::{BeamScan, TrailScan, Birth, Births, ChannelState, Document, EmitterPlace, RateScan, Resolved, Timeline, TrailAnchor, affine_bits_eq, live, system_key};
 use crate::scene::beams::Beam;
 use crate::scene::trails::Trail;
 use crate::scene::particles::ParticleEmitter;
@@ -125,16 +125,14 @@ pub(super) struct Worked {
 }
 
 /// What an emitter's history reads of its properties, bit for bit ([`signature`]).
-pub(super) type Signature = [u32; 18];
+pub(super) type Signature = [u32; 28];
 
-/// An emitter's properties its history reads: its particles' reach, its size and shape (its view), its lifetimes, Rate,
+/// An emitter's properties its history reads: its particles' way, its size and shape (its view), its lifetimes, Rate,
 /// a legacy system's emit count, whether its particles are locked to its part and whether it has a mount.
 pub(super) fn signature(emitter: &ParticleEmitter) -> Signature {
-	let (reach_a, reach_b, reach_c) = reach_terms(emitter);
-	[
-		reach_a.to_bits(),
-		reach_b.to_bits(),
-		reach_c.to_bits(),
+	let mut signature = [0; 28];
+	signature[..13].copy_from_slice(&emitter.way().bits());
+	signature[13..].copy_from_slice(&[
 		emitter.size.x.to_bits(),
 		emitter.size.y.to_bits(),
 		emitter.size.z.to_bits(),
@@ -150,7 +148,8 @@ pub(super) fn signature(emitter: &ParticleEmitter) -> Signature {
 		emitter.emit_count.unwrap_or(u32::MAX),
 		u32::from(emitter.emit_count.is_some()),
 		u32::from(emitter.mount.is_some()),
-	]
+	]);
+	signature
 }
 
 /// The instances an emitter's place is worked out from ([`Worked::chain`]): its parent, and on up to its moving target

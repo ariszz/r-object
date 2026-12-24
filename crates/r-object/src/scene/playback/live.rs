@@ -22,7 +22,7 @@ use rbx_dom_weak::types::{Ref, Variant};
 
 use super::{
 	Action, Channel, ChannelState, Document, Emit, Event, Movers, Mover, PathCache, Paths, Playback, PreparedViewer, Resolved, StateEvents, StateTouched, Timeline, TimelineSink, Track, TrailAnchor, Burst,
-	descendants, effect_events, file_timeline, masked, out_of_world_timeline, props, quantize, reach_terms, rest_cframe, system_key, track_key, world_runs, world_spans,
+	descendants, effect_events, file_timeline, masked, out_of_world_timeline, props, quantize, rest_cframe, system_key, track_key, world_runs, world_spans,
 };
 
 /// What a live scene's resolution keeps beside its own fields ([`Resolved::live`]).
@@ -112,12 +112,17 @@ const DYNAMIC_BORDER_BAND: f32 = 1.0;
 /// outside [`DYNAMIC_BORDER_BAND`] keep the exact same visibility under ULP-level `(inv, cframe)` drift,
 /// and re-evaluates only the few border frames.
 struct DynamicViewState {
-	/// Non-`(inv, cframe)` inputs (track, size channel index, reach/shape properties).
-	base_key: [u32; 14],
-	/// Reference `(inv * cframe).translation` from when the scan started at frame 0.
-	ref_local: Vec3,
-	/// Max `||(inv_k * cframe_k).translation - ref_local||` over all frames scanned since frame 0.
+	/// Non-`(inv, cframe)` inputs (track, size channel index, the particles' way, the part's size).
+	base_key: [u32; 19],
+	/// Reference `inv * cframe` from when the scan started at frame 0.
+	ref_local: Affine3A,
+	/// Max `||(inv_k * cframe_k).translation - ref_local.translation||` over all frames scanned since frame 0.
 	max_local_drift: f32,
+	/// Max `||(inv_k * cframe_k).matrix3 - ref_local.matrix3||_F` over all frames scanned since frame 0.
+	max_turn: f32,
+	/// Max [`crate::scene::particles::Way::reach`] of the box over `0..scan.frames`: a turn moves its middle and its
+	/// sides by less than four times that.
+	max_reach: f32,
 	/// Max `||inv.matrix3||_F * ||cframe.translation|| + ||inv.translation||` over all frames scanned since frame 0.
 	max_cf_scale: f32,
 	/// Max `||tracks[track].pose(frame).matrix3||_F` over `0..scan.frames`.
@@ -138,8 +143,8 @@ pub(super) struct ViewScan {
 	take: u64,
 	/// What it was worked out for: the emitter's reach and frame, bit for bit ([`view_key`])
 	key: Vec<u32>,
-	/// Cached `(reach_terms, static_center, static_radius)` valid while `key` holds.
-	cached_reach: Option<((f32, f32, f32), Vec3, f32)>,
+	/// Cached `(way, a static emitter's box)` valid while `key` holds.
+	cached_way: Option<(crate::scene::particles::Way, (Vec3, Vec3))>,
 	/// Margin-verified state for incremental `TrailAnchor::Dynamic` scanning.
 	dynamic: Option<DynamicViewState>,
 	/// The grid's frames scanned
@@ -2812,9 +2817,8 @@ impl Paths<'_> {
 }
 
 /// What an emitter's view is worked out for, bit for bit: whether it stands still, where (its anchor: its frame, or its
-/// track and its place on it), its size channel and how far its particles reach.
+/// track and its place on it), its size channel and its particles' way.
 pub(super) fn view_key(r: &Resolved<'_>, emitter: &crate::scene::particles::ParticleEmitter, mount: super::EmitterFrames<'_>, size_channel: Option<&Channel>) -> Vec<u32> {
-	let (reach_a, reach_b, reach_c) = reach_terms(emitter);
 	let mut key: Vec<u32> = Vec::with_capacity(48);
 	key.push(u32::from(mount.source.is_none() && matches!(mount.anchor, TrailAnchor::Static { .. }) && size_channel.is_none()));
 	match *mount.anchor {
@@ -2834,8 +2838,8 @@ pub(super) fn view_key(r: &Resolved<'_>, emitter: &crate::scene::particles::Part
 		}
 	}
 	key.push(size_channel.and_then(|channel| r.channel_by_key.get(&(channel.referent, channel.property)).map(|&index| index as u32)).unwrap_or(u32::MAX));
-	key.extend([reach_a, reach_b, reach_c, emitter.size.x, emitter.size.y, emitter.size.z, emitter.shape_partial].map(f32::to_bits));
-	key.extend([u32::from(emitter.attachment), emitter.shape, emitter.emission_direction, emitter.shape_style]);
+	key.extend(emitter.way().bits());
+	key.extend([emitter.size.x, emitter.size.y, emitter.size.z].map(f32::to_bits));
 	key
 }
 
@@ -2860,7 +2864,7 @@ impl ViewScan {
 	}
 
 	pub(super) fn new() -> Self {
-		ViewScan { take: 0, key: Vec::new(), cached_reach: None, dynamic: None, frames: 0, viewer: 0, last_viewer: usize::MAX, last_seen: 0.0, view: Vec::new(), masked: None }
+		ViewScan { take: 0, key: Vec::new(), cached_way: None, dynamic: None, frames: 0, viewer: 0, last_viewer: usize::MAX, last_seen: 0.0, view: Vec::new(), masked: None }
 	}
 
 	/// Scans the view on through the frames not scanned yet, from where a track's new keys may have moved the emitter
@@ -2897,7 +2901,7 @@ impl ViewScan {
 		// the view may have missed an earlier change, even at the same pose.
 		if live.take.saturating_sub(scan.take) > 1 {
 			from = 0;
-			scan.cached_reach = None;
+			scan.cached_way = None;
 			scan.dynamic = None;
 		}
 		scan.take = live.take;
@@ -2906,26 +2910,19 @@ impl ViewScan {
 		{
 			let size_idx = size_channel.and_then(|channel| r.channel_by_key.get(&(channel.referent, channel.property)).copied());
 			let size_dirty = size_idx.is_some_and(|idx| live.channels.contains(&idx));
-			let (reach_a, reach_b, reach_c) = scan.cached_reach.filter(|_| key.is_none()).map_or_else(|| reach_terms(emitter), |(reach, _, _)| reach);
-			let base_key: [u32; 14] = [
+			let way = scan.cached_way.filter(|_| key.is_none()).map_or_else(|| emitter.way(), |(way, _)| way);
+			let mut base_key = [0; 19];
+			base_key[..13].copy_from_slice(&way.bits());
+			base_key[13..].copy_from_slice(&[
 				track as u32,
 				size_idx.map_or(u32::MAX, |idx| idx as u32),
-				reach_a.to_bits(),
-				reach_b.to_bits(),
-				reach_c.to_bits(),
 				emitter.size.x.to_bits(),
 				emitter.size.y.to_bits(),
 				emitter.size.z.to_bits(),
-				emitter.shape_partial.to_bits(),
-				u32::from(emitter.attachment),
-				emitter.shape,
-				emitter.emission_direction,
-				emitter.shape_style,
 				u32::from(size_channel.is_some()),
-			];
-			let cur_local = Vec3::from((inv * cframe).translation);
+			]);
+			let cur_local = inv * cframe;
 			let cur_cf_scale = mat3a_frob(inv.matrix3) * Vec3::from(cframe.translation).length() + Vec3::from(inv.translation).length();
-			let static_radius = emitter.size.length() * 0.5 + emitter.spawn_spill(emitter.size) + reach_a + reach_b + reach_c;
 			let effective_from = match live.track_from.get(&track) {
 				Some(&moved) => from.min(r.grid.partition_point(|&frame| frame <= moved)),
 				None => from,
@@ -2935,9 +2932,11 @@ impl ViewScan {
 				&& !size_dirty
 				&& dyn_state.base_key == base_key
 			{
-				let local_diff = (cur_local - dyn_state.ref_local).length();
-				let fp_slack = 5e-6 * (1.0 + dyn_state.max_p_mat_norm * (cur_cf_scale + dyn_state.max_cf_scale) + dyn_state.max_p_trans_norm);
-				let delta_bound = dyn_state.max_p_mat_norm * (local_diff + dyn_state.max_local_drift) + fp_slack;
+				let local_diff = Vec3::from(cur_local.translation - dyn_state.ref_local.translation).length();
+				let turn_diff = mat3a_frob(cur_local.matrix3 - dyn_state.ref_local.matrix3);
+				let fp_slack = 5e-6 * (1.0 + dyn_state.max_p_mat_norm * (cur_cf_scale + dyn_state.max_cf_scale + dyn_state.max_reach) + dyn_state.max_p_trans_norm);
+				let turned = 4.0 * dyn_state.max_reach * (turn_diff + dyn_state.max_turn);
+				let delta_bound = dyn_state.max_p_mat_norm * (local_diff + dyn_state.max_local_drift + turned) + fp_slack;
 				if delta_bound.is_finite() && delta_bound < DYNAMIC_BORDER_BAND {
 					let mut all_borders_hold = true;
 					for &(j, v_idx, was_seen) in &dyn_state.border_frames {
@@ -2945,15 +2944,9 @@ impl ViewScan {
 							continue;
 						}
 						let frame = r.grid[j];
-						let center = Vec3::from(((r.tracks[track].pose(frame) * inv) * cframe).translation);
-						let radius = match size_channel {
-							Some(channel) => {
-								let size = channel.part_size_at(frame).unwrap_or(emitter.size);
-								size.length() * 0.5 + emitter.spawn_spill(size) + reach_a + reach_b + reach_c
-							}
-							None => static_radius,
-						};
-						if prepared_viewer[v_idx].sees(center, radius) != was_seen {
+						let size = size_channel.and_then(|channel| channel.part_size_at(frame)).unwrap_or(emitter.size);
+						let bounds = way.bounds(&((r.tracks[track].pose(frame) * inv) * cframe), size);
+						if prepared_viewer[v_idx].sees(bounds) != was_seen {
 							all_borders_hold = false;
 							break;
 						}
@@ -2965,6 +2958,7 @@ impl ViewScan {
 						}
 						if from < r.grid.len() {
 							dyn_state.max_local_drift = dyn_state.max_local_drift.max(local_diff);
+							dyn_state.max_turn = dyn_state.max_turn.max(turn_diff);
 							dyn_state.max_cf_scale = dyn_state.max_cf_scale.max(cur_cf_scale);
 						}
 						reused = true;
@@ -2973,11 +2967,13 @@ impl ViewScan {
 			}
 			if !reused {
 				from = 0;
-				scan.cached_reach = Some(((reach_a, reach_b, reach_c), Vec3::ZERO, static_radius));
+				scan.cached_way = Some((way, (Vec3::ZERO, Vec3::ZERO)));
 				scan.dynamic = Some(DynamicViewState {
 					base_key,
 					ref_local: cur_local,
 					max_local_drift: 0.0,
+					max_turn: 0.0,
+					max_reach: 0.0,
 					max_cf_scale: cur_cf_scale,
 					max_p_mat_norm: 0.0,
 					max_p_trans_norm: 0.0,
@@ -2988,7 +2984,7 @@ impl ViewScan {
 			scan.dynamic = None;
 			if key.as_ref().is_some_and(|key| *key != scan.key) {
 				from = 0;
-				scan.cached_reach = None;
+				scan.cached_way = None;
 			} else if mount.source.is_some() {
 				let changed = mount.changed_from(r, live);
 				// Appending a key can change interpolation after the old key. A
@@ -3015,14 +3011,13 @@ impl ViewScan {
 		if let Some(key) = key {
 			scan.key = key;
 		}
-		let ((reach_a, reach_b, reach_c), static_center, static_radius) = *scan.cached_reach.get_or_insert_with(|| {
-			let reach = reach_terms(emitter);
-			let center = match anchor {
-				TrailAnchor::Static { cframe } => Vec3::from(cframe.translation),
-				_ => Vec3::ZERO,
+		let (way, static_bounds) = *scan.cached_way.get_or_insert_with(|| {
+			let way = emitter.way();
+			let bounds = match anchor {
+				TrailAnchor::Static { cframe } => way.bounds(cframe, emitter.size),
+				_ => (Vec3::ZERO, Vec3::ZERO),
 			};
-			let radius = emitter.size.length() * 0.5 + emitter.spawn_spill(emitter.size) + reach.0 + reach.1 + reach.2;
-			(reach, center, radius)
+			(way, bounds)
 		});
 		let static_emitter = mount.source.is_none() && matches!(anchor, TrailAnchor::Static { .. }) && size_channel.is_none();
 		let mut track_cursor = if scan.frames < r.grid.len() {
@@ -3045,7 +3040,7 @@ impl ViewScan {
 			let seen = if static_emitter {
 				if scan.viewer != scan.last_viewer {
 					scan.last_viewer = scan.viewer;
-					scan.last_seen = if prepared_viewer[scan.viewer].sees(static_center, static_radius) { 1.0 } else { 0.0 };
+					scan.last_seen = if prepared_viewer[scan.viewer].sees(static_bounds) { 1.0 } else { 0.0 };
 				}
 				scan.last_seen
 			} else if let TrailAnchor::Dynamic { track, inv, cframe } = *anchor
@@ -3054,28 +3049,23 @@ impl ViewScan {
 				let p = r.tracks[track].pose_cursor(frame, &mut track_cursor);
 				dyn_state.max_p_mat_norm = dyn_state.max_p_mat_norm.max(mat3a_frob(p.matrix3));
 				dyn_state.max_p_trans_norm = dyn_state.max_p_trans_norm.max(Vec3::from(p.translation).length());
-				let center = Vec3::from(((p * inv) * cframe).translation);
-				let radius = match size_channel {
-					Some(channel) => {
-						let size = channel.part_size_at(frame).unwrap_or(emitter.size);
-						size.length() * 0.5 + emitter.spawn_spill(size) + reach_a + reach_b + reach_c
-					}
-					None => static_radius,
-				};
-				let (visible, margin) = prepared_viewer[scan.viewer].sees_with_margin(center, radius);
-				if margin <= DYNAMIC_BORDER_BAND {
+				let size = size_channel.and_then(|channel| channel.part_size_at(frame)).unwrap_or(emitter.size);
+				dyn_state.max_reach = dyn_state.max_reach.max(way.reach(size));
+				let bounds = way.bounds(&((p * inv) * cframe), size);
+				let depth = prepared_viewer[scan.viewer].depth_in(bounds);
+				let visible = depth > 0.0;
+				if depth.abs() <= DYNAMIC_BORDER_BAND {
 					dyn_state.border_frames.push((index, scan.viewer, visible));
 				}
 				if visible { 1.0 } else { 0.0 }
 			} else {
-				let center = match anchor {
-					_ if mount.source.is_some() => Vec3::from(mount.sample(r, frame).translation),
-					TrailAnchor::Static { .. } => static_center,
-					moving => Vec3::from(moving.sample_cursor(&r.tracks, frame, &mut track_cursor).translation),
+				let at = match anchor {
+					_ if mount.source.is_some() => mount.sample(r, frame),
+					TrailAnchor::Static { cframe } => *cframe,
+					moving => moving.sample_cursor(&r.tracks, frame, &mut track_cursor),
 				};
-				let size = mount.size_at(r, emitter, size_channel, frame);
-				let radius = size.length() * 0.5 + emitter.spawn_spill(size) + reach_a + reach_b + reach_c;
-				if prepared_viewer[scan.viewer].sees(center, radius) { 1.0 } else { 0.0 }
+				let bounds = way.bounds(&at, mount.size_at(r, emitter, size_channel, frame));
+				if prepared_viewer[scan.viewer].sees(bounds) { 1.0 } else { 0.0 }
 			};
 			let from = if index == 0 { f32::NEG_INFINITY } else { r.grid[index - 1] };
 			if scan.view.last().is_none_or(|&(_, last, _)| last != seen) {

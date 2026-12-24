@@ -3160,15 +3160,6 @@ pub(super) mod tests {
 		// the surface style carries on less: at 3, 52 % up to 0.14 out
 		let past = (0..4000).filter(|_| taper(3.0, true, rng.unit()).0 > 1.0).count();
 		assert!((2000..2180).contains(&past), "{past}");
-		// only such Cylinders start particles past their part (what a viewer's culling must allow): a 12 x 2 x
-		// 2 one at ShapePartial 5 up to 1.18 lengths past its wide end, 9.7 studs from its axis there
-		let size = Vec3::new(12.0, 2.0, 2.0);
-		assert_eq!(part(2, 0.5, 1).spawn_spill(size), 0.0);
-		assert_eq!(part(1, 5.0, 1).spawn_spill(size), 0.0);
-		let spill = part(2, 5.0, 1).spawn_spill(size);
-		assert!((spill - (20.21f32.hypot(9.736) - size.length() * 0.5)).abs() < 0.05, "{spill}");
-		let reach = (0..2000).map(|_| leave(&part(2, 5.0, 1), size, &mut rng).0.length()).fold(0.0, f32::max);
-		assert!(reach <= size.length() * 0.5 + spill + 1e-3 && reach > size.length() * 0.5 + spill - 1.0, "{reach}");
 		// across a flat part a Cylinder's particles leave along the stretched radius, mostly along its
 		// wide side (a 2 x 1 x 8 part from Top: 92 % of them nearer Z than Y)
 		let flat = part(2, 1.0, 1);
