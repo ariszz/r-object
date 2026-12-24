@@ -48,7 +48,6 @@ pub(crate) struct LiveTerrain {
 	made: Option<Made>,
 	parts: Vec<Arc<Part>>,
 	/// The chunks meshed so far
-	#[cfg(test)]
 	pub(crate) meshed: usize,
 }
 
@@ -164,10 +163,7 @@ impl LiveTerrain {
 		let redress = std::mem::take(&mut self.slots_changed) || old.as_ref().is_none_or(|old| old.materials != *materials);
 		let path = old.as_ref().map_or_else(|| document.path_of(terrain), |old| old.path.clone());
 		let stale: Vec<Key> = std::mem::take(&mut self.stale).into_iter().collect();
-		#[cfg(test)]
-		{
-			self.meshed += stale.len();
-		}
+		self.meshed += stale.len();
 		let mut changed = redress || !stale.is_empty();
 		if changed {
 			let dresses = dresses(&self.voxels, &look, materials);

@@ -7,7 +7,14 @@ fn session(test: &str) -> Session {
 	Session::new(directory).unwrap()
 }
 
-impl Session {
+/// What the tests ask of a session
+trait Asked {
+	fn send(&mut self, request: Value) -> Value;
+	fn ok(&mut self, request: Value) -> Value;
+	fn reject(&mut self, request: Value);
+}
+
+impl Asked for Session {
 	fn send(&mut self, request: Value) -> Value {
 		let mut output = Vec::new();
 		self.run(request.to_string().as_bytes(), &mut output).unwrap();

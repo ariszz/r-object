@@ -2979,6 +2979,9 @@ fn update_sky_rectangle(through: &[u32], entering: &mut [u8], transmission: &[f3
 const SERIAL_EDITS: usize = 8;
 const SERIAL_FILLERS: usize = 128;
 
+/// How many grids came from a kept one ([`update`]), in a test's process
+static UPDATES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// [`full`]'s grid from a kept one with the same bounds: the voxels
 /// the changed fillers covered or cover now get their transmission again ([`voxel_transmission`]),
 /// and where one changed, the light below it is propagated again over the columns it can reach (a
@@ -3042,8 +3045,9 @@ fn update(fillers: &[Filler], (keys, ranges): (&[u8], &[std::ops::Range<usize>])
 		let blocks = Blocks::new(fillers, &detail.filled, min, dims);
 		affected.par_iter().map(|&voxel| voxel_transmission(voxel, blocks.near(voxel), fillers, &detail.filled, min, dims, top)).collect()
 	};
-	#[cfg(test)]
-	tests::UPDATES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+	if crate::testing::on() {
+		UPDATES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+	}
 	// the voxels whose transmission changed
 	let mut through: Vec<u32> = Vec::new();
 	for (&voxel, transmission) in affected.iter().zip(transmissions) {
@@ -4694,9 +4698,6 @@ pub(super) mod tests {
 		}
 		assert!(updated >= 15, "only {updated} steps updated a kept grid");
 	}
-
-	/// How many grids came from a kept one ([`update`]).
-	pub(super) static UPDATES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 	/// Parts of every kind the grid fills, moved, turned, resized, faded, parked on top of one another, taken
 	/// out and put back at random: each grid updated from the one before is the grid built anew, voxel for

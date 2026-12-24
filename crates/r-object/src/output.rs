@@ -347,7 +347,7 @@ static STATE_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 /// They differ in where macOS keeps the cache. The first call decides, so r-object's binary calls
 /// [`init_binary`] before it.
 pub fn store_dir() -> Option<PathBuf> {
-	if cfg!(test) {
+	if crate::testing::on() {
 		return None;
 	}
 	static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();

@@ -2579,9 +2579,7 @@ pub struct Resolved<'a> {
 	/// The history's fast forms ([`history_fast`]), a live scene's only ([`Self::for_live`]); off, it works out every
 	/// moment as before them
 	fast: bool,
-	#[cfg(test)]
 	trail_full_scans: std::sync::atomic::AtomicUsize,
-	#[cfg(test)]
 	trail_frames_scanned: std::sync::atomic::AtomicUsize,
 	/// (made from the playback; it reads nothing of it after: [`Settings`])
 	_playback: std::marker::PhantomData<&'a Playback>,
@@ -3654,9 +3652,7 @@ impl Playback {
 			chrome: Default::default(),
 			live: None,
 			fast: false,
-			#[cfg(test)]
 			trail_full_scans: Default::default(),
-			#[cfg(test)]
 			trail_frames_scanned: Default::default(),
 			_playback: std::marker::PhantomData,
 		})
@@ -5019,14 +5015,14 @@ impl Resolved<'_> {
 			}
 			_ => (Vec::new(), f32::NEG_INFINITY, true, None, self.frames.partition_point(|&frame| frame < from - 1e-6), 0.0f32, f32::INFINITY),
 		};
-		#[cfg(test)]
-		if first == 0 {
+		if first == 0 && crate::testing::on() {
 			self.trail_full_scans.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 		}
 		let mut idx = first;
 		while idx < self.frames.len() {
-			#[cfg(test)]
-			self.trail_frames_scanned.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+			if crate::testing::on() {
+				self.trail_frames_scanned.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+			}
 			let frame = self.frames[idx];
 			// Clear() drops what the trail left so far
 			if timeline.cleared_between(previous, frame) {

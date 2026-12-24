@@ -299,16 +299,14 @@ static IN_PROCESS: std::sync::OnceLock<Arc<dyn InProcess>> = std::sync::OnceLock
 
 /// What draws this process's GUIs in place of the r-interface a call names, once [`draw_in_process`] has set it.
 fn in_process() -> Option<&'static Arc<dyn InProcess>> {
-	#[cfg(test)]
-	if ASKS_R_INTERFACE.get() {
+	if crate::testing::on() && ASKS_R_INTERFACE.get() {
 		return None;
 	}
 	IN_PROCESS.get()
 }
 
-#[cfg(test)]
 thread_local! {
-	/// Whether this thread's calls go to the r-interface they name whatever else is set ([`AsksRInterface`])
+	/// A test's: whether this thread's calls go to the r-interface they name whatever else is set ([`AsksRInterface`])
 	static ASKS_R_INTERFACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 

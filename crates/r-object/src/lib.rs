@@ -41,6 +41,8 @@ pub mod scene;
 pub mod script;
 pub mod service;
 pub mod studio;
+#[doc(hidden)]
+pub mod testing;
 pub mod video;
 pub mod viewport;
 #[cfg(r_object_x264)]
@@ -169,7 +171,7 @@ pub fn available_memory() -> Option<u64> {
 }
 
 /// Linux estimates what can be allocated without swapping, including reclaimable cache.
-#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
 fn mem_available(meminfo: &str) -> Option<u64> {
 	let value = meminfo.lines().find_map(|line| line.strip_prefix("MemAvailable:"))?;
 	value.trim().strip_suffix("kB")?.trim_end().parse::<u64>().ok()?.checked_mul(1024)
@@ -222,6 +224,20 @@ mod child_environment_tests {
 		assert!(spawns >= 10, "the scan found only {spawns} child processes");
 		assert!(unguarded.is_empty(), "child processes started with the Open Cloud API key in their environment (r_object_assets::hide_api_key): {unguarded:?}");
 	}
+}
+
+/// Marks a unit-test process before `main` (testing.rs)
+#[cfg(test)]
+mod unit_test_mark {
+	extern "C" fn mark() {
+		crate::testing::mark();
+	}
+	// SAFETY: each section is the platform's list of `extern "C" fn()` run before `main`; `mark` only stores to an atomic
+	#[used]
+	#[cfg_attr(windows, unsafe(link_section = ".CRT$XCU"))]
+	#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__mod_init_func"))]
+	#[cfg_attr(not(any(windows, target_vendor = "apple")), unsafe(link_section = ".init_array"))]
+	static MARK: extern "C" fn() = mark;
 }
 
 #[cfg(test)]

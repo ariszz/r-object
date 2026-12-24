@@ -53,8 +53,7 @@ fn local_lane() -> bool {
 /// one that re-prepared every part that had waited. `R_OBJECT_INLINE_LOCAL=0`: the draw only asks, as before.
 fn inline_local() -> bool {
 	static ON: OnceLock<bool> = OnceLock::new();
-	#[cfg(test)]
-	if tests::QUEUE_ONLY.with(std::cell::Cell::get) {
+	if crate::testing::on() && QUEUE_ONLY.with(std::cell::Cell::get) {
 		return false;
 	}
 	*ON.get_or_init(|| std::env::var("R_OBJECT_INLINE_LOCAL").as_deref() != Ok("0"))
@@ -66,6 +65,8 @@ const INLINE_BUDGET: Duration = Duration::from_millis(2);
 const INLINE_WINDOW: Duration = Duration::from_millis(16);
 
 thread_local! {
+	/// A test's: this thread's draws only ask, as `R_OBJECT_INLINE_LOCAL=0` has them ([`inline_local`])
+	static QUEUE_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 	/// This thread's [`INLINE_WINDOW`]: when it began, and what was spent in it
 	static INLINE_SPENT: std::cell::Cell<(Option<Instant>, Duration)> = const { std::cell::Cell::new((None, Duration::ZERO)) };
 }
@@ -121,7 +122,7 @@ pub(super) struct Loads {
 	requests: AtomicU64,
 	// A shared material input changed. Unlike a part map this can affect the whole scene.
 	geometry_pending: AtomicBool,
-	#[cfg(test)]
+	/// Told of every load that ends, for the tests
 	done: parking_lot::Condvar,
 }
 
@@ -304,14 +305,10 @@ impl Renderer {
 			// Every lookup of a window's draw goes through its stream. One that does not is a bug: it fails
 			// a test, and in an app its asset is missing from this picture, which the log says once.
 			if let Some(asset) = window.assets.blocked_fetch() {
-				#[cfg(test)]
-				panic!("a window draw reached a blocking asset lookup: {asset}");
-				#[cfg(not(test))]
-				{
-					static SAID: AtomicBool = AtomicBool::new(false);
-					if !SAID.swap(true, Ordering::Relaxed) {
-						eprintln!("r-object: a window draw reached a blocking asset lookup: {asset}");
-					}
+				assert!(!crate::testing::on(), "a window draw reached a blocking asset lookup: {asset}");
+				static SAID: AtomicBool = AtomicBool::new(false);
+				if !SAID.swap(true, Ordering::Relaxed) {
+					eprintln!("r-object: a window draw reached a blocking asset lookup: {asset}");
 				}
 			}
 			drawn
@@ -539,8 +536,9 @@ impl Loads {
 		let mut pending = self.pending.lock();
 		pending.remove(key);
 		self.changed.store(true, Ordering::Release);
-		#[cfg(test)]
-		self.done.notify_all();
+		if crate::testing::on() {
+			self.done.notify_all();
+		}
 	}
 
 	pub(super) fn defer_capture(&self) {
@@ -1010,11 +1008,6 @@ mod tests {
 			assert!(parse_load_line(&load_line(&key).unwrap()) == Some(key.clone()), "a load line did not read back");
 		}
 		assert!(load_line(&Key::Sky).is_none() && parse_load_line("sky").is_none() && parse_load_line("image Bogus x").is_none());
-	}
-
-	thread_local! {
-		/// This test thread's draws only ask, as `R_OBJECT_INLINE_LOCAL=0` has them ([`inline_local`]).
-		pub(super) static QUEUE_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 	}
 
 	/// A file on disk is read by the draw that asks for it and drawn by it, nothing queued; with the draws only asking,

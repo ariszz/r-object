@@ -129,7 +129,6 @@ struct Lights {
 	/// What drew them, with the static casters kept apart: the lights drawn whole, the faces drawn again in part, the
 	/// draws, the texels those faces drew again of all theirs ([`Frame::split_done`]; what the tests read of a frame's
 	/// R_OBJECT_PROFILE note)
-	#[cfg(test)]
 	counts: [usize; 5],
 }
 
@@ -488,7 +487,6 @@ impl Frame<'_> {
 			kept,
 			statics: None,
 			split: Vec::new(),
-			#[cfg(test)]
 			counts: [0; 5],
 		});
 	}
@@ -560,7 +558,6 @@ impl Frame<'_> {
 			kept: Vec::new(),
 			statics: Some(statics),
 			split: lights,
-			#[cfg(test)]
 			counts,
 		});
 	}

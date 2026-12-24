@@ -227,7 +227,6 @@ mod recorded_blur_tests;
 mod recorded_post_tests;
 #[cfg(test)]
 mod recorded_sky_tests;
-#[cfg(test)]
 mod kept_skies;
 #[cfg(test)]
 mod recorded_pictures;
@@ -767,7 +766,7 @@ const SCENE_STEP: f32 = 2.784 / 1023.0;
 /// Whether surfaces get the noise of a Roblox client's scene target ([`SCENE_STEP`]): `R_OBJECT_SCENE_STEPS=0` leaves it out. The tests
 /// leave it out too, as they compare exact values; the noise's own ask for it ([`Renderer::with_scene_steps`]).
 fn scene_steps_from_env() -> bool {
-	!cfg!(test) && !std::env::var("R_OBJECT_SCENE_STEPS").is_ok_and(|value| value == "0")
+	!crate::testing::on() && !std::env::var("R_OBJECT_SCENE_STEPS").is_ok_and(|value| value == "0")
 }
 
 /// The texture flags `fs_opaque_simple` draws as `fs_opaque` does: maps, a material's tiling, vertex colours, how its
@@ -2527,10 +2526,7 @@ fn build_specular_chain(source: &CubeImage, haze: Option<&environment::Atmospher
 	}
 	let haze = haze.map(|hazed| hazed.haze_cube(base.size));
 	let make = || filtered_chain(&base, haze.as_ref(), levels);
-	#[cfg(test)]
-	return kept_skies::chain(&base, haze.as_ref(), levels, make);
-	#[cfg(not(test))]
-	make()
+	if crate::testing::on() { kept_skies::chain(&base, haze.as_ref(), levels, make) } else { make() }
 }
 
 /// The chain filtered from `base`, its alpha from `haze` filtered as it is.
@@ -2840,7 +2836,6 @@ pub struct RendererInner {
 	/// When a live frame the GPU had no room for last let go of what the renderer keeps ([`Renderer::make_room`])
 	room_made: Mutex<Option<Instant>>,
 	/// Every load refused as if the GPU were full ([`Renderer::refuse_room_for_tests`])
-	#[cfg(test)]
 	refuse_room: std::sync::atomic::AtomicBool,
 }
 
@@ -4516,7 +4511,6 @@ impl Renderer {
 				indirect_pipelines,
 				prewarm,
 				room_made: Mutex::new(None),
-				#[cfg(test)]
 				refuse_room: Default::default(),
 			}),
 		})
@@ -4759,7 +4753,6 @@ impl Renderer {
 	/// system's (a render of 932 models at once took 47.6 GB of it, the machine's RAM down to 1 GB,
 	/// and the driver then failed allocations anyway). The job fails with [`GPU_FULL`].
 	fn gpu_room(&self, bytes: u64) -> Result<()> {
-		#[cfg(test)]
 		if self.refuse_room.load(std::sync::atomic::Ordering::Relaxed) {
 			return Err(anyhow!("{GPU_FULL} (a test's: no room)"));
 		}
@@ -11954,10 +11947,8 @@ fn proof_matches(uri: &str, proof: &resources::StampProof, local_keys: &HashMap<
 	}
 }
 
-#[cfg(test)]
 type ReadHook = Box<dyn FnMut() + Send>;
 
-#[cfg(test)]
 static TEST_READ_HOOKS: std::sync::OnceLock<Mutex<HashMap<std::path::PathBuf, ReadHook>>> = std::sync::OnceLock::new();
 
 /// Registers a one-shot hook that runs deterministically after stamping a local file and right
@@ -11967,8 +11958,10 @@ pub(crate) fn set_test_read_hook(path: std::path::PathBuf, hook: impl FnMut() + 
 	TEST_READ_HOOKS.get_or_init(Default::default).lock().insert(path, Box::new(hook));
 }
 
-#[cfg(test)]
 pub(crate) fn run_test_read_hook(path: &std::path::Path) {
+	if !crate::testing::on() {
+		return;
+	}
 	let Some(hooks) = TEST_READ_HOOKS.get() else {
 		return;
 	};
@@ -11977,10 +11970,6 @@ pub(crate) fn run_test_read_hook(path: &std::path::Path) {
 		f();
 	}
 }
-
-#[cfg(not(test))]
-#[inline]
-pub(crate) fn run_test_read_hook(_path: &std::path::Path) {}
 
 pub(crate) fn content_key(uri: &str) -> String {
 	content_key_checked(uri).0
