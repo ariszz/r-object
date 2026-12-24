@@ -2163,18 +2163,18 @@ impl Analysis {
 	}
 
 	/// How far around its middle a see-through thing reaches, as a far blur takes it: a part to its box's corners, a GUI
-	/// nowhere, a beam to its ends, an emitter to its farthest particle and a trail to its farthest point, their widths and
-	/// sizes aside (client 0.751).
+	/// nowhere, a beam to its ends, an emitter and a trail to the farthest corner of the box round their particles' and points'
+	/// places, whatever their sizes and widths (client 0.751).
 	fn reach(&self, index: usize, item: &Item) -> f32 {
+		let corner = |middle: Vec3, places: &mut dyn Iterator<Item = Vec3>| places.fold(Vec3::ZERO, |far, place| far.max((place - middle).abs())).length();
 		match item.kind {
 			Kind::Billboard | Kind::Surface => 0.0,
 			Kind::Beam => self.beams.get(&index).map_or(0.0, |beam| (beam.attachment1.translation - beam.attachment0.translation).length() * 0.5),
 			Kind::Emitter => self.emitters.get(&index).map_or(0.0, |emitter| {
-				let middle = Vec3::from(emitter.emitter.cframe.translation);
-				emitter.particles.iter().map(|particle| particle.position.distance(middle)).fold(0.0, f32::max)
+				corner(Vec3::from(emitter.emitter.cframe.translation), &mut emitter.particles.iter().map(|particle| particle.position))
 			}),
 			Kind::Trail => self.trails.get(&index).map_or(0.0, |trail| {
-				trail.points.iter().flat_map(|point| [point.position0, point.position1]).map(|end| end.distance(item.center)).fold(0.0, f32::max)
+				corner(item.center, &mut trail.points.iter().flat_map(|point| [point.position0, point.position1]))
 			}),
 			_ => (item.bounds.1 - item.bounds.0).length() * 0.5,
 		}
@@ -3554,6 +3554,22 @@ mod tests {
 		assert_eq!(cards(&[15.0]), Count { draws: 1, triangles: 96 });
 		assert_eq!(cards(&[15.0, 210.0]), Count { draws: 2, triangles: 192 });
 		assert_eq!(cards(&[15.0, 100.0, 210.0]), Count { draws: 2, triangles: 384 });
+	}
+
+	/// 300 particles standing on a part 40 studs wide and deep drew twice from 28.2 studs before the focus ends in client 0.751: from the
+	/// corner of the box round them, farther than any of them stands from the part's middle.
+	#[test]
+	fn an_emitter_reaches_to_the_corner_of_its_particles_box_under_a_far_blur() {
+		let twice = |ahead: f32| {
+			let emitter = InstanceBuilder::new("ParticleEmitter")
+				.with_property("Rate", 300f32)
+				.with_property("Lifetime", rbx_dom_weak::types::NumberRange::new(1.0, 1.0))
+				.with_property("Speed", rbx_dom_weak::types::NumberRange::new(0.0, 0.0));
+			let field = InstanceBuilder::new("DepthOfFieldEffect").with_property("FocusDistance", 100f32).with_property("InFocusRadius", 0f32).with_property("FarIntensity", 0.5f32);
+			let plate = block_at(Vec3::new(40.0, 0.2, 40.0), Vec3::new(0.0, 0.0, -ahead), 1.0).with_child(emitter);
+			seen_from(Vec3::ZERO, vec![plate], vec![field]).passes.get(&Pass::Transparent).copied().unwrap_or_default().draws == 2
+		};
+		assert_eq!([71.0, 72.4].map(twice), [false, true]);
 	}
 
 	#[test]
