@@ -16,8 +16,17 @@ use crate::render::camera::Camera;
 /// Width of the occlusion buffer (its height follows the view's aspect).
 pub const BUFFER_WIDTH: u32 = 256;
 
-/// The cells of the grid Roblox tests boxes on, across and down ([`Culler::measured`]).
-pub const GRID: (u32, u32) = (512, 256);
+/// The cells of the grid Roblox tests boxes on, across and down, in a view `aspect` times as wide as it is high ([`Culler::measured`]):
+/// a multiple of 32 along the view's short side, and along the long one as many as 512 x 256 cells together leave, a multiple of 16
+/// and at most 512 (client 0.751, in windows of thirteen shapes: notes/occlusion.md "The grid").
+pub fn grid(aspect: f32) -> (u32, u32) {
+	const CELLS: u32 = 512 * 256;
+	let aspect = aspect.clamp(0.01, 100.0);
+	// (355: any from 352 to 357 gives every shape measured)
+	let short = ((355.0 / aspect.max(aspect.recip()).sqrt() / 32.0) as u32).max(1) * 32;
+	let long = (CELLS / short / 16 * 16).min(512);
+	if aspect < 1.0 { (short, long) } else { (long, short) }
+}
 
 /// How far outside a triangle (in barycentric weight) a pixel centre still counts as inside it.
 const EDGE: f32 = 1e-5;
@@ -67,8 +76,10 @@ pub struct Culler {
 	/// The furthest depth in each tile of TILE x TILE pixels, row by row: made when a box is first tested
 	/// after an occluder was drawn ([`Culler::furthest`]).
 	tiles: std::sync::OnceLock<Vec<f32>>,
-	/// Whether boxes are tested by the cells of [`GRID`], two pixels of the buffer each way ([`Culler::measured`]).
+	/// Whether boxes are tested by the cells of [`grid`], two pixels of the buffer each way ([`Culler::measured`]).
 	cells: bool,
+	/// That grid's cells across and down.
+	grid: (u32, u32),
 	/// A view [`BUFFER_WIDTH`] pixels wide in its pixels, which extents are given in ([`Culler::screen_extent`]).
 	extent: (f32, f32),
 	/// Frustum planes (inward normals, w the offset) in world space.
@@ -384,12 +395,13 @@ impl Culler {
 		Self::sized(camera, aspect, (BUFFER_WIDTH, height), height, false)
 	}
 
-	/// A culler that hides what client 0.751 does in a 1920 x 1080 view (notes/occlusion.md "The grid"): a grid of 512 x 256
-	/// cells, a cell hiding when the middles of its four quarters are covered, and a box tested by every cell within half a
+	/// A culler that hides what client 0.751 does (notes/occlusion.md "The grid"): a grid of 512 x 256 cells in a view of 16:9
+	/// ([`grid`]), a cell hiding when the middles of its four quarters are covered, and a box tested by every cell within half a
 	/// cell of its rectangle.
 	pub fn measured(camera: &Camera, aspect: f32) -> Self {
 		let height = ((BUFFER_WIDTH as f32 / aspect.max(0.01)).round() as u32).clamp(16, 4096);
-		Self::sized(camera, aspect, (GRID.0 * 2, GRID.1 * 2), height, true)
+		let (across, down) = grid(aspect);
+		Self::sized(camera, aspect, (across * 2, down * 2), height, true)
 	}
 
 	fn sized(camera: &Camera, aspect: f32, (width, height): (u32, u32), extent_height: u32, cells: bool) -> Self {
@@ -413,6 +425,7 @@ impl Culler {
 			reads: None,
 			tiles: std::sync::OnceLock::new(),
 			cells,
+			grid: grid(aspect),
 			extent: (BUFFER_WIDTH as f32, extent_height as f32),
 			planes,
 			eye: camera.eye,
@@ -649,11 +662,11 @@ impl Culler {
 		(width.max(0.0) * height.max(0.0), wide.max(tall), wide * tall)
 	}
 
-	/// The cells of [`GRID`] the rectangle on screen around a box's `corners` takes inside the view, half a one more each way
+	/// The cells of [`grid`] the rectangle on screen around a box's `corners` takes inside the view, half a one more each way
 	/// than it measures (it takes whole cells); all of them for a box reaching the near plane.
 	pub fn cells(&self, corners: [Vec3; 8]) -> f32 {
-		let (across, down) = (GRID.0 as f32 / self.width as f32, GRID.1 as f32 / self.height as f32);
-		let Some((low, high)) = self.around(corners) else { return (GRID.0 * GRID.1) as f32 };
+		let (across, down) = (self.grid.0 as f32 / self.width as f32, self.grid.1 as f32 / self.height as f32);
+		let Some((low, high)) = self.around(corners) else { return (self.grid.0 * self.grid.1) as f32 };
 		let wide = (high.0.min(self.width as f32) - low.0.max(0.0)).max(0.0) * across;
 		let tall = (high.1.min(self.height as f32) - low.1.max(0.0)).max(0.0) * down;
 		(wide + 0.5) * (tall + 0.5)
@@ -1173,6 +1186,28 @@ mod tests {
 			}
 		}
 		assert!(shown > 5000 && hidden > 5000 && wide > 5000, "{shown} boxes shown, {hidden} hidden, {wide} wide enough for the tiles");
+	}
+
+	/// The grid's cells in windows of these pixels, as client 0.751 spaced the places a wall hides to.
+	#[test]
+	fn the_grid_follows_the_windows_shape() {
+		for ((wide, high), cells) in [
+			((540, 960), (256, 512)),
+			((720, 720), (368, 352)),
+			((900, 720), (448, 288)),
+			((960, 720), (448, 288)),
+			((1030, 720), (448, 288)),
+			((1152, 720), (512, 256)),
+			((1600, 900), (512, 256)),
+			((1920, 1080), (512, 256)),
+			((1688, 780), (512, 224)),
+			((1600, 720), (512, 224)),
+			((1706, 720), (512, 224)),
+			((1800, 600), (512, 192)),
+			((1800, 540), (512, 192)),
+		] {
+			assert_eq!(grid(wide as f32 / high as f32), cells, "{wide} x {high}");
+		}
 	}
 
 	/// A block 60 studs away behind walls at 10, as client 0.751 showed and hid it in a 1920 x 1080 view (pixels from the

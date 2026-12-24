@@ -128,13 +128,13 @@ Measured in Studio 0.742 with `Workspace.MeshStreamingAndImprovedLods = Disabled
 
 ## Occlusion
 
-Roblox runs a software occlusion rasterizer on CPU worker threads. It rasterizes front-facing triangles of qualifying occluders into a depth buffer, then tests each object's 2D screen-space bounding box per instance, on a grid of 512 x 256 cells. A batched draw call is eliminated only when every copy in the batch is hidden. Because Roblox adapts occlusion workload to host CPU timing, individual views can vary by tens of percent while multi-view averages stay consistent.
+Roblox runs a software occlusion rasterizer on CPU worker threads. It rasterizes front-facing triangles of qualifying occluders into a depth buffer, then tests each object's 2D screen-space bounding box per instance, on a grid of 512 x 256 cells in a 16:9 view, of other cells in a view of another shape (448 x 288 at 4:3, 512 x 224 on a wide phone, 256 x 512 on one held upright at 9:16). A batched draw call is eliminated only when every copy in the batch is hidden. Because Roblox adapts occlusion workload to host CPU timing, individual views can vary by tens of percent while multi-view averages stay consistent.
 
 A part is tested by its own box, turned as it is. The view takes it in by the box around it in the world: a part in view by that box alone is never hidden.
 
 **Counts as an occluder:**
 - Opaque parts (`Transparency == 0`, any material, any thickness): Blocks, Wedges, Cylinders, and Balls.
-- Opaque `MeshPart`s with at most ~2,048 distinct vertex positions, provided they are large enough on screen for their detail: their box must take about 4.1 cells of the 512 x 256 grid for each flat face (two triangles in one plane count as one), more for a mesh that fills little of its box. A wall of 100 flat faces hides from 410 cells: 6 % of the view's width by 6 % of its height. Only camera-facing triangles are rasterized.
+- Opaque `MeshPart`s with at most ~2,048 distinct vertex positions, provided they are large enough on screen for their detail: their box must take about 4.1 cells of that grid for each flat face (two triangles in one plane count as one), more for a mesh that fills little of its box. A wall of 100 flat faces hides from 410 cells: 6 % of the view's width by 6 % of its height. Only camera-facing triangles are rasterized.
 
 **Does NOT occlude:**
 - Unions, Trusses, `SpecialMesh`es, `Humanoid` models, skinned meshes, `SurfaceAppearance` with `AlphaMode = Transparency`, any part with `Transparency > 0`, any part containing the camera, and parts smaller than ~2 pixels on a 256-pixel-wide view.
