@@ -1115,8 +1115,8 @@ impl Analysis {
 		let mut cells = Cells::default();
 		// each model or cell's clusters so far: (number of the last, bones in it)
 		let mut cluster_fill: HashMap<Cluster, (u16, u32)> = HashMap::new();
-		// each part's batch label, for its Highlights
-		let mut part_labels: Vec<Option<u32>> = vec![None; scene.parts.len()];
+		// each part's batch label, the cell of the world it stands in and its cluster, for its Highlight
+		let mut part_labels: Vec<(Option<u32>, Option<u32>, Cluster)> = vec![(None, None, Cluster::Static); scene.parts.len()];
 		let mut geometry_meshes = HashMap::new();
 
 		// (and what the scene leaves out, where a Highlight covers it)
@@ -1198,7 +1198,7 @@ impl Analysis {
 					Cluster::Static => (Pass::Opaque, Some(labels.of(format!("{} · {}{suffix}", labels.names[geometry as usize], labels.names[appearance as usize]))), false),
 				};
 				if let Some(index) = index {
-					part_labels[index] = label;
+					part_labels[index] = (label, cell, cluster);
 				}
 				// ForceField's two passes are two queue entries of one draw each (a1, t1: a row across the
 				// view two draws, along it two a part); a character's see-through parts are in no queue (client
@@ -1335,23 +1335,29 @@ impl Analysis {
 			}
 		}
 
-		// Highlights: each draws its opaque parts again, a draw per batch at each depth (x1, v2), one with neither
-		// a fill nor an outline nothing (Studio 0.751)
-		for (number, highlight) in scene.highlights.iter().enumerate() {
-			if highlight.fill_transparency >= 1.0 && highlight.outline_transparency >= 1.0 {
-				continue;
+		// Highlights: each draws again the opaque parts that it is the one to show on, in the batches those make in each cell of
+		// the world and each character (client 0.751), one with neither a fill nor an outline nothing (Studio 0.751)
+		let mut shown_on: HashMap<rbx_dom_weak::types::Ref, Vec<usize>> = HashMap::new();
+		for (index, part) in scene.parts.iter().enumerate() {
+			if let Some(highlight) = part.referent.and_then(|referent| undrawn.highlight_on(document, referent)).filter(|_| crate::scene::extract::takes_highlight(part)) {
+				shown_on.entry(highlight).or_default().push(index);
 			}
-			for &index in &highlight.parts {
+		}
+		let highlights = undrawn.highlights.iter().filter_map(|&referent| Some((document.dom.get_by_ref(referent)?, shown_on.get(&referent)?)));
+		let highlights = highlights.filter(|(highlight, _)| props::bool(highlight, "Enabled", true) && (props::f32(highlight, "FillTransparency", 0.5) < 1.0 || props::f32(highlight, "OutlineTransparency", 0.0) < 1.0));
+		for (number, (highlight, parts)) in highlights.enumerate() {
+			for &index in parts {
 				let part = &scene.parts[index];
-				let base = part_labels[index].map(|label| labels.names[label as usize].clone()).unwrap_or_else(|| geometry_label(part));
-				let label = labels.of(format!("Highlight {} · {base}", number + 1));
+				let (label, cell, cluster) = part_labels[index];
+				let base = label.map(|label| labels.names[label as usize].clone()).unwrap_or_else(|| geometry_label(part));
+				let label = labels.of(format!("Highlight {} · {base}{}", number + 1, cell.map_or(String::new(), |cell| format!(" · cell {cell}"))));
 				let (drawn_at, drawn_size) = drawn_block(part, &meshes);
 				let covered = part.skeleton.is_none() && part.referent.is_some_and(|referent| character_of(document, referent).is_none());
 				items.push(Item {
 					kind: Kind::Highlight,
 					pass: Pass::Opaque,
 					label: Some(label),
-					sorted: true,
+					sorted: false,
 					draws: 1,
 					triangles: part_triangles(part, &meshes),
 					lod: None,
@@ -1364,9 +1370,9 @@ impl Analysis {
 					geometry: None,
 					appearance: None,
 					transparent: false,
-					cluster: Cluster::Static,
+					cluster,
 					max_distance: f32::INFINITY,
-					always: highlight.depth_mode == 0 || covered,
+					always: props::enum_value(highlight, "DepthMode", 0) == 0 || covered,
 					invisible: false,
 					cluster_bounds: None,
 					level_bounds: None,
@@ -3949,6 +3955,52 @@ mod tests {
 			opaque(&view(&analyze(model).0))
 		};
 		assert_eq!((drawn(1.0), drawn(0.5)), (Count { draws: 1, triangles: 12 }, Count { draws: 2, triangles: 24 }));
+	}
+
+	/// The draws and triangles that Highlights add in client 0.751, each one's alone and all together, the parts standing on
+	/// both sides of a cell's edge.
+	#[test]
+	fn a_part_shows_one_highlight_and_batches_by_cell_under_it() {
+		// (what holds the parts, from which each Highlight hangs: 0 the Model, 1 a Model in it, 2 the last part, 3 the World with
+		// the Model its Adornee)
+		let added = |parts: &[(u32, f32)], inner: usize, over: &[u8], enabled: &[bool]| {
+			let make = |enabled: &[bool]| {
+				let mut model = ModelBuilder::new("World");
+				let elsewhere = over.iter().zip(enabled).find(|(over, _)| **over == 3).map(|(_, &on)| model.child(model.model, InstanceBuilder::new("Highlight").with_property("Enabled", on)));
+				let holder = model.child(model.model, InstanceBuilder::new("Model").with_name("Holder"));
+				let within = model.child(holder, InstanceBuilder::new("Model").with_name("Within"));
+				let mut last = holder;
+				for (index, &(material, x)) in parts.iter().enumerate() {
+					let part = model.part(&PartSpec { cframe: Affine3A::from_translation(Vec3::new(x, 4.0, -30.0)), size: Vec3::splat(1.5), ..Default::default() });
+					model.set(part, "Material", Enum::from_u32(material));
+					model.dom.transfer_within(part, if index < inner { within } else { holder });
+					last = part;
+				}
+				if let Some(elsewhere) = elsewhere {
+					model.set(elsewhere, "Adornee", holder);
+				}
+				for (over, &on) in over.iter().zip(enabled).filter(|(over, _)| **over != 3) {
+					model.child([holder, within, last][*over as usize], InstanceBuilder::new("Highlight").with_property("Enabled", on).with_property("FillTransparency", 1f32));
+				}
+				opaque(&view_north(&analyze(model).0))
+			};
+			let (off, on) = (make(&vec![false; enabled.len()]), make(enabled));
+			(on.draws - off.draws, on.triangles - off.triangles)
+		};
+		let (plastic, wood) = (272, 512); // Enum.Material
+		let row: Vec<(u32, f32)> = (1..=3).map(|i| (plastic, (i - 2) as f32 * 2.5)).collect();
+		let seven: Vec<(u32, f32)> = (1..=7).map(|i| (plastic, (i - 4) as f32 * 2.5)).collect();
+		assert_eq!(added(&seven, 0, &[0], &[true]), (2, 84), "seven alike in two cells");
+		assert_eq!(added(&[(plastic, 2.0), (wood, 4.0), (plastic, 6.0)], 0, &[0], &[true]), (2, 36), "two materials in one");
+		assert_eq!(added(&row, 0, &[0, 0], &[true, false]), (0, 0), "two in one Model, the first enabled");
+		assert_eq!(added(&row, 0, &[0, 0], &[false, true]), (2, 36), "the second enabled");
+		assert_eq!(added(&row, 0, &[0, 0], &[true, true]), (2, 36), "both");
+		assert_eq!(added(&row, 0, &[3, 0], &[true, true]), (2, 36), "one elsewhere, over the Model");
+		assert_eq!(added(&row, 0, &[0, 2], &[true, false]), (2, 24), "one over a part of it");
+		assert_eq!(added(&row, 0, &[0, 2], &[true, true]), (3, 36), "both of those");
+		let (inner, outer) = ([(plastic, -2.5), (plastic, 0.0), (plastic, 2.5), (plastic, 5.0)], [true, true]);
+		assert_eq!(added(&inner, 3, &[1, 0], &[false, true]), (1, 12), "a Model in the Model: the outer one's");
+		assert_eq!(added(&inner, 3, &[1, 0], &outer), (3, 48), "and both");
 	}
 
 	/// What client 0.751 drew of the parts of a Model or Folder under a Highlight whose fill and outline are both transparent.

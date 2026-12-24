@@ -1233,8 +1233,23 @@ pub(super) fn material_variant_name(instance: &Instance) -> String {
 pub(crate) struct Undrawn {
 	/// The parts left out, but for those of a Humanoid's model.
 	pub parts: Vec<UndrawnPart>,
-	/// The parts that a Highlight covers, in the scene or left out ([`covered`]).
+	/// The parts that a Highlight covers, in the scene or left out.
 	pub highlighted: std::collections::HashSet<Ref>,
+	/// The Highlights that Roblox heeds, in the file's order: the first [`MAX_HIGHLIGHTS`], those that are not enabled counted.
+	pub highlights: Vec<Ref>,
+	/// What each is over ([`adornee`]), and the last of several over one.
+	over: std::collections::HashMap<Ref, Ref>,
+}
+
+impl Undrawn {
+	/// The one Highlight that shows on a part: the one over the nearest of the part and what holds it, the last of several over
+	/// one, and so none while that one is not enabled (client 0.751).
+	pub fn highlight_on(&self, document: &Document, part: Ref) -> Option<Ref> {
+		if self.over.is_empty() {
+			return None;
+		}
+		std::iter::successors(Some(part), |&at| document.dom.get_by_ref(at).map(|instance| instance.parent())).find_map(|at| self.over.get(&at).copied())
+	}
 }
 
 /// A part that the scene leaves out ([`Undrawn`]).
@@ -1252,18 +1267,27 @@ pub(crate) struct UndrawnPart {
 /// themselves (crate::cost).
 pub(crate) fn undrawn(document: &Document, drawn: &std::collections::HashSet<Ref>) -> Undrawn {
 	let (mut skeletons, mut characters, mut scratch) = (Skeletons::default(), Characters::default(), Scene::default());
-	let (mut left_out, mut highlighted) = (Vec::new(), std::collections::HashSet::new());
+	let (mut left_out, mut highlights) = (Vec::new(), Vec::new());
 	let mut stack = document.held_roots();
+	stack.reverse();
 	while let Some(referent) = stack.pop() {
 		let Some(instance) = document.dom.get_by_ref(referent) else { continue };
 		let class = instance.class.as_str();
 		if class == "Highlight" {
-			highlighted.extend(covered(document, referent));
+			highlights.push(referent);
 		} else if props::class_is_a(class, "BasePart") && class != "Terrain" && !drawn.contains(&referent) {
 			left_out.push((referent, instance));
 		}
 		if !walk_stops(document, referent, class) {
-			stack.extend(instance.children().iter().copied());
+			stack.extend(instance.children().iter().rev().copied());
+		}
+	}
+	highlights.truncate(MAX_HIGHLIGHTS);
+	let (mut highlighted, mut over) = (std::collections::HashSet::new(), std::collections::HashMap::new());
+	for &highlight in &highlights {
+		if let Some(adornee) = adornee(document, highlight) {
+			highlighted.extend(adorned_parts(document, highlight));
+			over.insert(adornee, highlight);
 		}
 	}
 	let mut parts = Vec::new();
@@ -1276,14 +1300,14 @@ pub(crate) fn undrawn(document: &Document, drawn: &std::collections::HashSet<Ref
 		let part = if highlighted || !blank_decals(document, instance).is_empty() { read_part(document, referent, instance, &mut skeletons, &mut characters, &mut scratch) } else { None };
 		parts.push(UndrawnPart { cframe, size: part_size(instance), part: part.map(Arc::new), highlighted });
 	}
-	Undrawn { parts, highlighted }
+	Undrawn { parts, highlighted, highlights, over }
 }
 
-/// What a Highlight covers, enabled or not: its adornee, a part or a Model, and all under it (over a Folder it covers nothing).
-fn covered(document: &Document, highlight: Ref) -> Vec<Ref> {
-	let adorned = adorned_parts(document, highlight);
-	let adornee = adorned.first().and_then(|&adornee| document.dom.get_by_ref(adornee));
-	if adornee.is_some_and(|adornee| props::is_a(adornee, "BasePart") || props::is_a(adornee, "Model")) { adorned } else { Vec::new() }
+/// What a Highlight is over, enabled or not, and so covers with all under it: its Adornee, else its parent, when that is a part
+/// or a Model (over a Folder it covers nothing).
+fn adornee(document: &Document, highlight: Ref) -> Option<Ref> {
+	let adornee = adorned_parts(document, highlight).first().copied()?;
+	document.dom.get_by_ref(adornee).filter(|instance| props::is_a(instance, "BasePart") || props::is_a(instance, "Model")).map(|_| adornee)
 }
 
 /// The Decals and Textures of a part that have no image nor any other map: the face of each, and whether it is a Texture.
