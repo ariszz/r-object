@@ -30,7 +30,7 @@ r-object cost Map.rbxm --paths 4 --check              # Compare against Studio c
 | `--no-occlusion` | Count frustum culling only (upper bound on what Roblox can draw). |
 | `--no-images` / `--no-pixels` | `--no-images` skips writing per-view PNGs; `--no-pixels` skips pixel attribution rendering. |
 | `--top N` | Number of top batches, occluders, missed occluders, and tested groups included in `summary.json` (default: 24; `cost.json` always contains all). |
-| `--items` | Write `items.json`: every drawable item (path, part index, mesh, pass, triangles per LOD, bounds) and per-view draw/LOD/occlusion status. |
+| `--items` | Write `items.json`: every drawable item (path, part index, mesh, batch, pass, triangles per LOD, bounds) and per-view draw/LOD/occlusion status. |
 | `--mesh-levels FILE` | Take the levels of detail measured in Roblox for the place's meshes ([Levels of detail](#levels-of-detail)). |
 | `--memory` | Estimate deduplicated mesh and texture memory in bytes (`memory` in `cost.json`/`analysis.json`, one summary line on stdout, and per-id warning lines for missing textures; opt-in so runs without `--memory` never read or download texture packs). |
 | `--technology TECH` | Override `Lighting.Technology` (affects transparent Glass and character costs). |

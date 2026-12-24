@@ -1981,6 +1981,9 @@ struct ItemEntry<'a> {
 	/// The mesh's asset id or content key (MeshParts and unions), if any.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	mesh: Option<&'a str>,
+	/// The name of the batch it draws in: things of one name draw together where their order allows.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	batch: Option<&'a str>,
 	/// Triangles per level of detail (one draw's).
 	triangles: &'a [u32],
 	draws: u32,
@@ -2015,6 +2018,7 @@ fn write_items(path: &std::path::Path, scene: &Scene, analysis: &Analysis, costs
 				kind: item.kind,
 				pass: item.pass,
 				mesh: item.geometry.and_then(|geometry| analysis.geometry_meshes.get(&geometry)).map(|(key, _)| key.as_str()),
+				batch: item.label.map(|label| analysis.labels[label as usize].as_str()),
 				triangles: &item.triangles,
 				draws: item.draws,
 				fidelity: item.lod.map(|lod| lod.fidelity),

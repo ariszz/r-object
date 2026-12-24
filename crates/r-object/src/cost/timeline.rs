@@ -197,6 +197,8 @@ pub struct FrameCost {
 	pub time: f64,
 	pub draws: u64,
 	pub triangles: u64,
+	/// The same by render pass, as a view of `cost.json` lists them (`Shadows` and `UI2D` stay out of `draws`).
+	pub passes: BTreeMap<super::Pass, super::Count>,
 	pub parts: u64,
 	pub emitters: u64,
 	pub particles: u64,
@@ -721,6 +723,7 @@ pub fn run(
 				time: t,
 				draws: view_cost.total.draws,
 				triangles: view_cost.total.triangles,
+				passes: view_cost.passes.clone(),
 				parts: view_cost.visible.parts,
 				emitters: view_cost.visible.emitters,
 				particles: view_cost.visible.particles,
@@ -1461,6 +1464,7 @@ mod tests {
 			let sv = &sreport.views[0];
 			assert_eq!(frames[fi]["draws"].as_u64().unwrap(), sv.total.draws, "frame {fi} draws");
 			assert_eq!(frames[fi]["triangles"].as_u64().unwrap(), sv.total.triangles, "frame {fi} tris");
+			assert_eq!(frames[fi]["passes"], serde_json::to_value(&sv.passes).unwrap(), "frame {fi} passes");
 			assert_eq!(frames[fi]["particles"].as_u64().unwrap(), sv.visible.particles, "frame {fi} particles");
 			assert_eq!(frames[fi]["beams"].as_u64().unwrap(), sv.visible.beams, "frame {fi} beams");
 			assert_eq!(frames[fi]["trails"].as_u64().unwrap(), sv.visible.trails, "frame {fi} trails");
