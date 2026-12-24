@@ -15287,6 +15287,38 @@ mod pipeline_tests {
 		assert!(renderer.pipelines.is_made(Key::Transparent(samples, false)) || renderer.pipelines.is_made(Key::Transparent(samples, true)), "{:?}", renderer.pipelines.made_keys());
 		assert!(made() > count);
 	}
+	/// Renderers on one device draw with the same pipelines, kept in the device as a value of any type: a second
+	/// renderer makes none, and once the last one is gone the next makes them all again.
+	#[test]
+	fn a_devices_pipelines_go_with_its_last_renderer() {
+		let state = FixtureState::new("device-pipelines");
+		let gpu = Arc::new(Gpu::new().expect("a GPU (or the software adapter)"));
+		let made = || gpu.pipelines_made.load(std::sync::atomic::Ordering::Acquire);
+		let mut model = crate::scene::build::ModelBuilder::new("Plate");
+		model.part(&crate::scene::build::PartSpec { name: "Plate".into(), size: glam::Vec3::new(8.0, 1.0, 8.0), ..Default::default() });
+		let scene = crate::scene::extract::extract(&model.into_document());
+		let views = [ViewRequest { width: 160, height: 90, camera: CameraSpec::LookAt { eye: [12.0, 10.0, -12.0], target: [0.0; 3], fov: 70.0 }, ..Default::default() }];
+		let drawn = || {
+			let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
+			let renderer = Renderer::new(gpu.clone(), assets).expect("a renderer");
+			let (mut images, _) = renderer.render(&scene, &views).unwrap();
+			(renderer, images.remove(0).rgba)
+		};
+		let (first, picture) = drawn();
+		let count = made();
+		assert!(count > 0, "the first renderer's view made no pipeline");
+		assert!(gpu.pipelines.lock().is::<DevicePipelines>(), "the device holds something else than the renderers' pipelines");
+		let (second, same) = drawn();
+		assert_eq!(made(), count, "a second renderer on the device made its own pipelines");
+		assert!(Arc::ptr_eq(&first.pipelines, &second.pipelines) && picture == same);
+		drop(first);
+		let (third, _) = drawn();
+		assert_eq!(made(), count, "the pipelines went although a renderer still held them");
+		drop((second, third));
+		let (_last, again) = drawn();
+		assert_eq!(made(), 2 * count, "after the last renderer the next one makes them all again");
+		assert!(picture == again, "the same pixels with the pipelines made again");
+	}
 	/// A clip's frames leave the pipelines they made to the clip's end: the driver's cache is asked for once,
 	/// at [`Renderer::save_clip_pipelines`], not after each frame that made one.
 	#[test]
