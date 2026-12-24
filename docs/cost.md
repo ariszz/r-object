@@ -68,11 +68,12 @@ Roblox exposes renderer statistics in both edit and play mode. Scripts can read 
 Roblox batches static world geometry so that all copies sharing the same geometry and appearance submit as a single draw call, however many there are. Their position matters only in relation to the camera: copies at different levels of detail, or in different distance bands from the camera, go in separate batches (listed below).
 
 **Merged into one draw call:**
-- Parts differing only in `Color`, `Size`, rotation, `Anchored`, `CastShadow`, surface types, or non-zero transparency value (tested up to 6,000 meshes in a single draw call with no batch cap).
+- Parts differing only in `Color`, `Size`, rotation, `Anchored`, `CastShadow`, or non-zero transparency value (tested up to 6,000 meshes in a single draw call with no batch cap).
 - Copies sharing identical `SurfaceAppearance` maps across separate `SurfaceAppearance` instances (when `SurfaceAppearance` is present, `Material` and `TextureID` no longer split batches; a different normal map does).
 
 **Split into separate draw calls:**
 - Different geometry (primitive shape, `MeshId`, `SpecialMesh` mesh, or distinct union; identical copies of one union do batch).
+- On `Plastic`, different surface types on the same face of a block, ball, cylinder or wedge (`TopSurface` `Studs` beside `Smooth`, `Inlet` beside `Weld`); on every other material they make no difference.
 - Different appearance (`Material`, `MaterialVariant`, `MeshPart.TextureID`, or `SurfaceAppearance` maps).
 - `DoubleSided` meshes vs. others, and, of the materials `Plastic` and `SmoothPlastic` without a `SurfaceAppearance`, parts with a `Reflectance` of about 0.016 or more vs. less.
 - Opaque (`Transparency == 0`) vs. transparent (`Transparency > 0`).

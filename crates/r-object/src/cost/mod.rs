@@ -720,6 +720,28 @@ fn appearance_label(part: &Part, scene: &Scene) -> String {
 	label
 }
 
+/// `Enum.SurfaceType`s that Roblox draws as cylinders on the face, and the triangles of each.
+const HINGE: u32 = 6;
+const MOTOR: u32 = 7;
+const STEPPING_MOTOR: u32 = 8;
+const CYLINDER_TRIANGLES: u32 = 96;
+
+/// The surface types of a Plastic part's faces, but for the Smooth ones, as its batch takes them (client 0.751): two parts share
+/// a draw only with the same type on the same face. So for a part's own shapes and the SpecialMeshes that show its surface; a Head,
+/// a BlockMesh and a file's mesh do not, and in the other materials surface types split nothing. Decals on them split alike.
+fn surface_types(part: &Part, scene: &Scene) -> String {
+	let shows = match &part.geometry {
+		Geometry::Block | Geometry::Ball | Geometry::Cylinder | Geometry::Wedge | Geometry::CornerWedge => true,
+		Geometry::Special { mesh_type: kind, .. } => matches!(*kind, mesh_type::BRICK | mesh_type::SPHERE | mesh_type::CYLINDER | mesh_type::WEDGE),
+		_ => false,
+	};
+	if !shows || part.material != PLASTIC || scene.materials.variant(part.material, &part.material_variant).is_some() {
+		return String::new();
+	}
+	let named = |(face, &kind): (usize, &u32)| (kind != 0).then(|| format!(" {} {}", props::enum_name("SurfaceType", kind).unwrap_or("?"), face_name(face as u32)));
+	part.surfaces.iter().enumerate().filter_map(named).collect()
+}
+
 /// Triangles a part's shape draws (a1, g1), per level of detail for meshes.
 fn part_triangles(part: &Part, meshes: &Meshes) -> Vec<u32> {
 	match &part.geometry {
@@ -1170,7 +1192,12 @@ impl Analysis {
 			if let Some(key) = meshes::mesh_key(&part.geometry) {
 				geometry_meshes.entry(geometry).or_insert((key, matches!(part.geometry, Geometry::Union { .. })));
 			}
-			let appearance = labels.of(appearance_label(part, scene));
+			let mut look = appearance_label(part, scene);
+			// (a character's or a skinned cluster's: not measured)
+			if cluster == Cluster::Static {
+				look.push_str(&surface_types(part, scene));
+			}
+			let appearance = labels.of(look);
 			// characters and skinned meshes keep full detail and cull with their clusters (not measured)
 			let lod = match &part.geometry {
 				Geometry::MeshPart { fidelity, .. } if !options.full_detail && part.class == "MeshPart" && part.skeleton.is_none() && part.body_part.is_none() => {
@@ -1247,6 +1274,14 @@ impl Analysis {
 					glass: twice && !forcefield,
 					cell,
 				});
+				// a Hinge, Motor or SteppingMotor surface has cylinders that no batch takes (client 0.751: one, two and three
+				// blocks with one on top, in every material)
+				if !transparent && cluster == Cluster::Static && matches!(part.geometry, Geometry::Block) {
+					for cylinders in part.surfaces.iter().filter_map(|&kind| match kind { HINGE => Some(1), MOTOR | STEPPING_MOTOR => Some(2), _ => None }) {
+						let base = ItemBase { bounds, center, path: part.path.clone() };
+						items.push(Item { queued: 0, ..effect(Kind::Adornment, Pass::Opaque, cylinders, CYLINDER_TRIANGLES, base, false, f32::INFINITY, false) });
+					}
+				}
 				// occluders: opaque static parts of any material and thickness (a5: Neon and Glass walls and
 				// walls of 0.01 studs hid like any), not a SurfaceAppearance whose alpha cuts holes (m17: an
 				// AlphaMode Transparency one hid nothing, even without a map), nor unions or trusses (staff:
@@ -1288,6 +1323,9 @@ impl Analysis {
 				let mut material = if seen { format!(" {}", material_name(part.material)) } else { String::new() };
 				if let Some(variant) = scene.materials.variant(part.material, &part.material_variant).filter(|_| seen) {
 					material.push_str(&format!(" ({})", variant.name));
+				}
+				if seen && cluster == Cluster::Static {
+					material.push_str(&surface_types(part, scene));
 				}
 				let state = if !seen { " invisible" } else if transparent { " transparent" } else { "" };
 				let label = labels.of(format!("{class} {image} · {} face · on {}{material}{state}", face_name(face), labels.names[geometry as usize]));
@@ -3535,6 +3573,64 @@ mod tests {
 		};
 		assert_eq!(opaque(&seen_from(Vec3::ZERO, vec![mesh(0.0, false), mesh(4.0, false)], Vec::new())).draws, 1);
 		assert_eq!(opaque(&seen_from(Vec3::ZERO, vec![mesh(0.0, false), mesh(4.0, true)], Vec::new())).draws, 2);
+	}
+
+	/// Two parts side by side as client 0.751 drew them: surface types split a Plastic batch, face by face.
+	#[test]
+	fn plastic_with_other_surface_types_batches_apart() {
+		const STUDS: u32 = 3;
+		const INLET: u32 = 4;
+		const WELD: u32 = 2;
+		const NEON: u32 = 288;
+		let number = rbx_dom_weak::types::Enum::from_u32;
+		// (a file that leaves the types out means a Part's defaults, studs on top and inlets below)
+		let smoothed = |part: InstanceBuilder| ["Top", "Bottom", "Front", "Back", "Left", "Right"].iter().fold(part, |part, face| part.with_property(format!("{face}Surface").as_str(), number(0)));
+		let draws = |material: u32, shape: u32, mesh: Option<(&str, u32)>, faces: [&[(&str, u32)]; 2]| {
+			let parts = faces.iter().enumerate().map(|(i, faces)| {
+				let part = smoothed(block_at(Vec3::splat(2.0), Vec3::new(i as f32 * 4.0, 0.0, -20.0), 0.0)).with_property("Material", number(material)).with_property("Shape", number(shape));
+				let part = faces.iter().fold(part, |part, &(face, kind)| part.with_property(face, number(kind)));
+				match mesh {
+					Some(("SpecialMesh", kind)) => part.with_child(InstanceBuilder::new("SpecialMesh").with_property("MeshType", number(kind))),
+					Some((class, _)) => part.with_child(InstanceBuilder::new(class)),
+					None => part,
+				}
+			});
+			opaque(&seen_from(Vec3::ZERO, parts.collect(), Vec::new())).draws
+		};
+		let smooth: &[(&str, u32)] = &[];
+		let studs: &[(&str, u32)] = &[("TopSurface", STUDS)];
+		assert_eq!(draws(PLASTIC, 1, None, [smooth, studs]), 2, "studs on one");
+		assert_eq!(draws(PLASTIC, 1, None, [studs, studs]), 1, "on both");
+		assert_eq!(draws(PLASTIC, 1, None, [studs, &[("FrontSurface", STUDS)]]), 2, "on another face");
+		assert_eq!(draws(PLASTIC, 1, None, [studs, &[("TopSurface", STUDS), ("BottomSurface", INLET)]]), 2, "and inlets below");
+		assert_eq!(draws(PLASTIC, 1, None, [&[("LeftSurface", WELD)], &[("RightSurface", WELD)]]), 2, "types that look smooth too");
+		assert_eq!([0, 2, 3, 4].map(|shape| draws(PLASTIC, shape, None, [smooth, studs])), [2; 4], "a ball, a cylinder and wedges");
+		assert_eq!([SMOOTH_PLASTIC, WOOD, NEON].map(|material| draws(material, 1, None, [smooth, studs])), [1; 3], "other materials");
+		let special = |kind: u32| Some(("SpecialMesh", kind));
+		assert_eq!([mesh_type::BRICK, mesh_type::SPHERE, mesh_type::CYLINDER, mesh_type::WEDGE].map(|kind| draws(PLASTIC, 1, special(kind), [smooth, studs])), [2; 4], "SpecialMeshes that show the surface");
+		assert_eq!(draws(PLASTIC, 1, special(mesh_type::HEAD), [smooth, studs]), 1, "a Head");
+		assert_eq!(draws(PLASTIC, 1, Some(("BlockMesh", 0)), [smooth, studs]), 1, "a BlockMesh");
+		// and the decals on them
+		let pictures = |kind: u32| {
+			let part = |i: usize| smoothed(block_at(Vec3::splat(2.0), Vec3::new(i as f32 * 4.0, 0.0, -20.0), 0.0)).with_property("Material", number(PLASTIC));
+			let decal = || InstanceBuilder::new("Decal").with_property("Texture", "rbxassetid://1").with_property("Face", number(2));
+			let parts = vec![part(0).with_child(decal()), part(1).with_property("TopSurface", number(kind)).with_child(decal())];
+			opaque(&seen_from(Vec3::ZERO, parts, Vec::new()))
+		};
+		assert_eq!([0, STUDS].map(pictures), [Count { draws: 2, triangles: 28 }, Count { draws: 4, triangles: 28 }]);
+	}
+
+	/// One, two and three blocks with a hinge or a motor on top in client 0.751.
+	#[test]
+	fn hinges_and_motors_draw_cylinders_of_their_own() {
+		let number = rbx_dom_weak::types::Enum::from_u32;
+		let drawn = |kind: u32, count: usize| {
+			let part = |i: usize| block_at(Vec3::splat(2.0), Vec3::new(i as f32 * 4.0 - 4.0, 0.0, -20.0), 0.0).with_property("TopSurface", number(kind));
+			let count = opaque(&seen_from(Vec3::ZERO, (0..count).map(part).collect(), Vec::new()));
+			(count.draws, count.triangles)
+		};
+		assert_eq!([1, 2, 3].map(|count| drawn(HINGE, count)), [(2, 108), (3, 216), (4, 324)]);
+		assert_eq!([1, 2, 3].map(|count| drawn(MOTOR, count)), [(3, 204), (5, 408), (7, 612)]);
 	}
 
 	#[test]
