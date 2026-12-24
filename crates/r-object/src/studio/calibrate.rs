@@ -164,6 +164,33 @@ fn setup_script(model: &ModelBuilder) -> Option<String> {
 	})
 }
 
+/// For live runs, r-object's mean image over its setup's `seeds` snapshots (each emitter's seed varied).
+#[cfg(windows)]
+fn mean_renders(setup: &particles::Setup, renderer: &Renderer, scene: &scene::Scene, request: &ViewRequest, dir: &Path) -> Result<()> {
+	if setup.seeds == 0 {
+		return Ok(());
+	}
+	let mut sum: Vec<f32> = Vec::new();
+	let (mut width, mut height) = (0, 0);
+	for index in 0..setup.seeds {
+		let mut scene = scene.clone();
+		for emitter in &mut scene.particles {
+			emitter.seed ^= (index as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+		}
+		let (images, _) = renderer.render(&scene, std::slice::from_ref(request))?;
+		let image = images.into_iter().next().context("no image")?;
+		(width, height) = (image.width, image.height);
+		if sum.is_empty() {
+			sum = vec![0.0; image.rgba.len()];
+		}
+		for (total, &value) in sum.iter_mut().zip(&image.rgba) {
+			*total += value as f32;
+		}
+	}
+	let mean: Vec<u8> = sum.iter().map(|total| (total / setup.seeds as f32).round() as u8).collect();
+	output::write_png(&dir.join("r-object-mean.png"), width, height, &mean, true)
+}
+
 #[cfg(windows)]
 pub fn run(renderer: &Renderer, experiment: Experiment, out: &Path) -> Result<()> {
 	// long exposures play and average a whole timeline (exposure.rs)
@@ -312,7 +339,7 @@ pub fn run(renderer: &Renderer, experiment: Experiment, out: &Path) -> Result<()
 		}
 		// random particles: r-object's mean over several snapshots, against Studio's burst of frames
 		if let Some(setup) = &setup {
-			setup.mean_renders(renderer, &scene, &request, &out.join(&run.label))?;
+			mean_renders(setup, renderer, &scene, &request, &out.join(&run.label))?;
 		}
 		// offline the frames of the last run with a Studio stay
 		if let Some((count, interval)) = burst(&experiment.name)

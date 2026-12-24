@@ -28,33 +28,6 @@ pub struct Setup {
 }
 
 impl Setup {
-	/// For live runs, r-object's mean image over `seeds` snapshots (each emitter's seed varied).
-	#[cfg(windows)]
-	pub fn mean_renders(&self, renderer: &crate::render::Renderer, scene: &Scene, request: &crate::render::ViewRequest, dir: &std::path::Path) -> anyhow::Result<()> {
-		if self.seeds == 0 {
-			return Ok(());
-		}
-		let mut sum: Vec<f32> = Vec::new();
-		let (mut width, mut height) = (0, 0);
-		for index in 0..self.seeds {
-			let mut scene = scene.clone();
-			for emitter in &mut scene.particles {
-				emitter.seed ^= (index as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-			}
-			let (images, _) = renderer.render(&scene, std::slice::from_ref(request))?;
-			let image = images.into_iter().next().ok_or_else(|| anyhow::anyhow!("no image"))?;
-			(width, height) = (image.width, image.height);
-			if sum.is_empty() {
-				sum = vec![0.0; image.rgba.len()];
-			}
-			for (total, &value) in sum.iter_mut().zip(&image.rgba) {
-				*total += value as f32;
-			}
-		}
-		let mean: Vec<u8> = sum.iter().map(|total| (total / self.seeds as f32).round() as u8).collect();
-		crate::output::write_png(&dir.join("r-object-mean.png"), width, height, &mean, true)
-	}
-
 	/// Gives r-object's emitters the particles the setup emits in Studio.
 	pub fn apply(&self, scene: &mut Scene) {
 		for emitter in &mut scene.particles {
