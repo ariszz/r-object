@@ -4120,7 +4120,6 @@ fn shared_graze_ranges(lights: &mut [LightData]) {
 /// runner; a service's first still and clip took 8.5 min where the system's shader cache held none of them, and
 /// 38 s once two views of fixtures/shapes.rbxmx made the 17 they draw with).
 /// They are the compiled shaders and their layouts alone: what a renderer caches stays its own.
-#[derive(Default)]
 pub(crate) struct DevicePipelines {
 	pipelines: std::sync::Weak<Pipelines>,
 	post: std::sync::Weak<Lazy<post::PostPipelines>>,
@@ -4144,14 +4143,10 @@ impl DevicePipelines {
 	/// The pipelines of the renderers on `gpu`: their layouts, made when no renderer holds them
 	fn take(gpu: &Gpu) -> SharedPipelines {
 		let mut kept = gpu.pipelines.lock();
-		if let (Some(pipelines), Some(post), Some(beams), Some(particles), Some(guis), Some(indirect)) = (
-			kept.pipelines.upgrade(),
-			kept.post.upgrade(),
-			kept.beams.upgrade(),
-			kept.particles.upgrade(),
-			kept.guis.upgrade(),
-			kept.indirect.upgrade(),
-		) {
+		if let Some(kept) = kept.downcast_ref::<Self>()
+			&& let (Some(pipelines), Some(post), Some(beams), Some(particles), Some(guis), Some(indirect)) =
+				(kept.pipelines.upgrade(), kept.post.upgrade(), kept.beams.upgrade(), kept.particles.upgrade(), kept.guis.upgrade(), kept.indirect.upgrade())
+		{
 			return (pipelines, post, beams, particles, guis, indirect);
 		}
 		let pipelines = Pipelines::new(&gpu.device, gpu.pipeline_cache.as_ref(), gpu.pipelines_made.clone(), gpu.bindless_texture_capacity());
@@ -4176,14 +4171,14 @@ impl DevicePipelines {
 		};
 		let indirect = indirect::IndirectPipelines::new(maker);
 		let shared = (Arc::new(pipelines), Arc::new(post), Arc::new(beams), Arc::new(particles), Arc::new(guis), Arc::new(indirect));
-		*kept = Self {
+		*kept = Box::new(Self {
 			pipelines: Arc::downgrade(&shared.0),
 			post: Arc::downgrade(&shared.1),
 			beams: Arc::downgrade(&shared.2),
 			particles: Arc::downgrade(&shared.3),
 			guis: Arc::downgrade(&shared.4),
 			indirect: Arc::downgrade(&shared.5),
-		};
+		});
 		shared
 	}
 }

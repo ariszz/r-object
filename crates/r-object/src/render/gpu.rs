@@ -52,8 +52,9 @@ pub struct Gpu {
 	poller: Mutex<Option<std::thread::JoinHandle<()>>>,
 	/// What the whole adapter has in use, opened by the first [`Gpu::free_memory`]
 	adapter_memory: std::sync::OnceLock<Option<AdapterMemory>>,
-	/// The pipelines renderers on this device draw with, while one holds them ([`super::Renderer::new`])
-	pub(super) pipelines: Mutex<super::DevicePipelines>,
+	/// The pipelines renderers on this device draw with, while one holds them: the renderer's own type (`DevicePipelines`),
+	/// put here by the first of them. A device knows nothing of what is drawn on it.
+	pub(super) pipelines: Mutex<Box<dyn std::any::Any + Send>>,
 	/// The targets its renderers draw into, kept while one of them lives ([`super::reuse::Reuse::of`])
 	pub(super) reuse: Mutex<std::sync::Weak<super::reuse::Reuse>>,
 	/// Capacity of the bindless sampled-texture descriptor array (`0` when unsupported).
@@ -1019,7 +1020,7 @@ impl Gpu {
 			tracker,
 			poller: Mutex::new(None),
 			adapter_memory: std::sync::OnceLock::new(),
-			pipelines: Mutex::default(),
+			pipelines: Mutex::new(Box::new(())),
 			reuse: Mutex::default(),
 			bindless_texture_capacity: if bindless_texture_capacity >= 256 { bindless_texture_capacity } else { 0 },
 		})
