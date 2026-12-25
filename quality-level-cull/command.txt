@@ -1,0 +1,3 @@
+r-object render cull.luau --offline --no-service --size 3418x1546 --camera '{"mode":"lookAt","eye":[0,1000,0],"target":[0,1000,-1],"fov":70}' --lod roblox:8 --out lod
+r-object render cull.luau --offline --no-service --size 3418x1546 --camera '{"mode":"lookAt","eye":[0,1000,0],"target":[0,1000,-1],"fov":70}' --quality 8 --out quality
+# the script wrapped as return function(Context) ... end
