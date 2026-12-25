@@ -10,7 +10,7 @@
 // breakaway, so a daemon that asks to leave it starts inside it). The job's completion port names each process as it
 // starts and ends, so each one is opened at once and read again after it exits: its peak working set, peak private
 // bytes, page faults, I/O, CPU time and handle count. Every --interval-ms the live processes are sampled for the summed
-// working set and private bytes and their handle counts. At the end the job's own accounting gives the exact totals
+// working set and their handle counts. At the end the job's own accounting gives the exact totals
 // (CPU, page faults, I/O, processes) and its peak commit. Processes still running --linger-ms after the command
 // exited are named in "leftRunning" and then ended with the job. --affinity holds every process of the tree to those
 // CPUs (a decimal mask), so a run on a large machine uses as many as a CI runner has.
@@ -23,8 +23,6 @@ using System.Text;
 
 static class JobWatch
 {
-	const int JobObjectBasicAccountingInformation = 1;
-	const int JobObjectBasicProcessIdList = 3;
 	const int JobObjectAssociateCompletionPortInformation = 7;
 	const int JobObjectBasicAndIoAccountingInformation = 8;
 	const int JobObjectExtendedLimitInformation = 9;
@@ -99,17 +97,16 @@ static class JobWatch
 		public IntPtr Handle;
 		public string Image = "";
 		public bool Exited;
-		public long PeakWorkingSet, PeakPrivate, WorkingSet, Private, PageFaults;
-		public long ReadBytes, WriteBytes, OtherBytes, ReadOps, WriteOps, OtherOps;
+		public long PeakWorkingSet, PeakPrivate, WorkingSet, PageFaults;
+		public long ReadBytes, WriteBytes;
 		public long UserTicks, KernelTicks;
-		public long StartMs = -1, EndMs = -1;
-		public uint Handles, PeakHandles;
+		public uint PeakHandles;
 	}
 
 	static readonly Dictionary<uint, Proc> procs = new Dictionary<uint, Proc>();
 	static readonly List<Proc> all = new List<Proc>();
-	static long peakSumWorkingSet, peakSumPrivate, peakSumHandles;
-	static int peakLive, unopened, samples;
+	static long peakSumWorkingSet;
+	static int peakLive;
 	static IntPtr memInfo = Marshal.AllocHGlobal(80);
 	static IntPtr ioInfo = Marshal.AllocHGlobal(48);
 	static System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
@@ -241,13 +238,8 @@ static class JobWatch
 		Field(json, "cpuKernelMs", Marshal.ReadInt64(accounting, 8) / 10000);
 		Field(json, "pageFaults", (long)(uint)Marshal.ReadInt32(accounting, 32));
 		Field(json, "processes", (long)(uint)Marshal.ReadInt32(accounting, 36));
-		Field(json, "ioReadOps", Marshal.ReadInt64(accounting, 48));
-		Field(json, "ioWriteOps", Marshal.ReadInt64(accounting, 56));
-		Field(json, "ioOtherOps", Marshal.ReadInt64(accounting, 64));
 		Field(json, "ioReadBytes", Marshal.ReadInt64(accounting, 72));
 		Field(json, "ioWriteBytes", Marshal.ReadInt64(accounting, 80));
-		Field(json, "ioOtherBytes", Marshal.ReadInt64(accounting, 88));
-		Field(json, "peakPrivateMax", Marshal.ReadInt64(limits, 128));
 		Field(json, "peakPrivateSum", Marshal.ReadInt64(limits, 136));
 		long peakWs = 0;
 		uint peakHandles = 0;
@@ -258,13 +250,8 @@ static class JobWatch
 		}
 		Field(json, "peakWorkingSetMax", peakWs);
 		Field(json, "peakWorkingSetSum", peakSumWorkingSet);
-		Field(json, "peakPrivateSumSampled", peakSumPrivate);
 		Field(json, "peakHandlesMax", (long)peakHandles);
-		Field(json, "peakHandlesSum", peakSumHandles);
 		Field(json, "peakProcesses", (long)peakLive);
-		Field(json, "unopenedProcesses", (long)unopened);
-		Field(json, "samples", (long)samples);
-		Field(json, "intervalMs", (long)interval);
 		json.Append(",\"leftRunning\":[");
 		for (int i = 0; i < leftRunning.Count; i++)
 		{
@@ -276,16 +263,13 @@ static class JobWatch
 		{
 			var proc = all[i];
 			if (i > 0) json.Append(',');
-			json.Append("{\"pid\":").Append(proc.Pid).Append(",\"image\":");
+			json.Append("{\"image\":");
 			Text(json, Path.GetFileName(proc.Image));
-			Field(json, "startMs", proc.StartMs - started);
-			Field(json, "endMs", proc.EndMs < 0 ? -1 : proc.EndMs - started);
 			Field(json, "peakWorkingSet", proc.PeakWorkingSet);
 			Field(json, "peakPrivate", proc.PeakPrivate);
 			Field(json, "pageFaults", proc.PageFaults);
 			Field(json, "readBytes", proc.ReadBytes);
 			Field(json, "writeBytes", proc.WriteBytes);
-			Field(json, "otherBytes", proc.OtherBytes);
 			Field(json, "cpuUserMs", proc.UserTicks / 10000);
 			Field(json, "cpuKernelMs", proc.KernelTicks / 10000);
 			Field(json, "peakHandles", (long)proc.PeakHandles);
@@ -300,14 +284,12 @@ static class JobWatch
 	{
 		var proc = new Proc();
 		proc.Pid = pid;
-		proc.StartMs = clock.ElapsedMilliseconds;
 		if (handle == IntPtr.Zero) handle = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | SYNCHRONIZE, false, pid);
 		if (handle == IntPtr.Zero) handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, false, pid);
 		proc.Handle = handle;
 		if (handle == IntPtr.Zero)
 		{
 			// gone before it could be opened: the job's totals still hold what it used
-			unopened++;
 			proc.Exited = true;
 		}
 		else
@@ -333,16 +315,11 @@ static class JobWatch
 			proc.PeakWorkingSet = Math.Max(proc.PeakWorkingSet, Marshal.ReadInt64(memInfo, 8));
 			proc.WorkingSet = Marshal.ReadInt64(memInfo, 16);
 			proc.PeakPrivate = Math.Max(proc.PeakPrivate, Marshal.ReadInt64(memInfo, 64));
-			proc.Private = Marshal.ReadInt64(memInfo, 72);
 		}
 		if (GetProcessIoCounters(proc.Handle, ioInfo))
 		{
-			proc.ReadOps = Marshal.ReadInt64(ioInfo, 0);
-			proc.WriteOps = Marshal.ReadInt64(ioInfo, 8);
-			proc.OtherOps = Marshal.ReadInt64(ioInfo, 16);
 			proc.ReadBytes = Marshal.ReadInt64(ioInfo, 24);
 			proc.WriteBytes = Marshal.ReadInt64(ioInfo, 32);
-			proc.OtherBytes = Marshal.ReadInt64(ioInfo, 40);
 		}
 		long creation, exit, kernel, user;
 		if (GetProcessTimes(proc.Handle, out creation, out exit, out kernel, out user))
@@ -353,7 +330,6 @@ static class JobWatch
 		uint handles;
 		if (!proc.Exited && GetProcessHandleCount(proc.Handle, out handles))
 		{
-			proc.Handles = handles;
 			proc.PeakHandles = Math.Max(proc.PeakHandles, handles);
 		}
 	}
@@ -365,9 +341,7 @@ static class JobWatch
 		if (procs.TryGetValue(proc.Pid, out listed) && listed == proc) procs.Remove(proc.Pid);
 		if (proc.Handle == IntPtr.Zero) return;
 		proc.Exited = true;
-		proc.EndMs = clock.ElapsedMilliseconds;
 		proc.WorkingSet = 0;
-		proc.Private = 0;
 		Read(proc);
 		// the root's handle stays open for its exit code
 		if (all.Count > 0 && all[0] != proc)
@@ -379,21 +353,16 @@ static class JobWatch
 
 	static void Sample()
 	{
-		long sumWs = 0, sumPrivate = 0, sumHandles = 0;
+		long sumWs = 0;
 		int live = 0;
 		foreach (var proc in all)
 		{
 			if (proc.Exited || proc.Handle == IntPtr.Zero) continue;
 			Read(proc);
 			sumWs += proc.WorkingSet;
-			sumPrivate += proc.Private;
-			sumHandles += proc.Handles;
 			live++;
 		}
-		samples++;
 		peakSumWorkingSet = Math.Max(peakSumWorkingSet, sumWs);
-		peakSumPrivate = Math.Max(peakSumPrivate, sumPrivate);
-		peakSumHandles = Math.Max(peakSumHandles, sumHandles);
 		peakLive = Math.Max(peakLive, live);
 	}
 

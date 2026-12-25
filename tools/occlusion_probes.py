@@ -3,7 +3,7 @@ after occ.luau (scene builders and Studio's Stats counters), its lines printed. 
 notes/occlusion.md; the case names are the notes'.
 
     R_OBJECT_CAPTURE_PLACE=r-object-capture-drawcalls r-object studio open --technology future
-    python tools/occlusion_probes.py a2 b7      # Edit mode, through `r-object studio luau`
+    python tools/occlusion_probes.py a4 b7     # Edit mode, through `r-object studio luau`
 
 A case builds in Workspace.OccProbe, with the loaded map (Workspace.RObjectCapture) moved to
 ServerStorage meanwhile, and reports what Studio draws (Stats.SceneDrawcallCount, SceneTriangleCount,
@@ -29,7 +29,7 @@ def script(case):
 
 def main():
 	parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-	parser.add_argument("cases", nargs="+", help="case names in tools/occlusion-probes (a2, b7, ...)")
+	parser.add_argument("cases", nargs="+", help="case names in tools/occlusion-probes (a4, b7, ...)")
 	args = parser.parse_args()
 	for case in args.cases:
 		print(f"== {case}")

@@ -5,7 +5,6 @@
 // tools/analysis/vfx_attribution.py (which group draws what, and how Studio's image weighs it):
 //   cargo run -p r-object --release --example tools -- vfx_groups <run dir> <out dir> [scale]
 
-#[cfg(windows)]
 pub fn main() -> anyhow::Result<()> {
 	use std::collections::BTreeMap;
 	use std::sync::Arc;
@@ -101,6 +100,3 @@ pub fn main() -> anyhow::Result<()> {
 	println!("{} groups -> {}", listing.len(), out.display());
 	Ok(())
 }
-
-#[cfg(not(windows))]
-pub fn main() {}

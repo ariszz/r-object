@@ -49,11 +49,9 @@ end
 -- a Studio whose window is covered stops drawing: its counters stay as they were
 if drawn <= 0 then error("the capture Studio is not drawing (its window is covered or minimized): its counts would be stale") end
 local passes = {}
-local ok, composition = pcall(function() return game:GetService("SceneAnalysisService"):GetTriangleCompositionAsync() end)
-if ok then
-	for _, child in composition.Children or {} do
-		passes[child.Name] = { draws = child.Sizes.Drawcalls, triangles = child.Sizes.Triangles }
-	end
+local composition = game:GetService("SceneAnalysisService"):GetTriangleCompositionAsync()
+for _, child in composition.Children or {} do
+	passes[child.Name] = { draws = child.Sizes.Drawcalls, triangles = child.Sizes.Triangles }
 end
 return game:GetService("HttpService"):JSONEncode({
 	scene = { draws = Stats.SceneDrawcallCount, triangles = Stats.SceneTriangleCount },

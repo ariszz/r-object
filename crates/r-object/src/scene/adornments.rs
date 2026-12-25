@@ -667,14 +667,19 @@ mod tests {
 		CFrame::new(Vector3::new(x, y, z), Matrix3::identity())
 	}
 
+	/// What `adornment` draws about `adornee`
+	fn pieces_of(adornee: PartSpec, adornment: InstanceBuilder) -> Vec<std::sync::Arc<crate::scene::Part>> {
+		let mut model = ModelBuilder::new("Adorned");
+		let target = model.part(&adornee);
+		let adornment = model.child(model.model, adornment);
+		model.set(adornment, "Adornee", target);
+		let scene = crate::scene::extract::extract(&model.into_document());
+		scene.parts.iter().filter(|part| super::is_piece(part)).cloned().collect()
+	}
+
 	#[test]
 	fn an_unlit_sphere_handle_projects_eighteen_sides_about_its_z_axis() {
-		let mut model = ModelBuilder::new("Adorned");
-		let target = model.part(&PartSpec::default());
-		let sphere = model.child(model.model, InstanceBuilder::new("SphereHandleAdornment").with_property("Radius", 2.0f32));
-		model.set(sphere, "Adornee", target);
-		let scene = crate::scene::extract::extract(&model.into_document());
-		let part = scene.parts.iter().find(|part| super::is_piece(part)).unwrap();
+		let part = &pieces_of(PartSpec::default(), InstanceBuilder::new("SphereHandleAdornment").with_property("Radius", 2.0f32))[0];
 		let Geometry::Collision { mesh, .. } = &part.geometry else { panic!("missing sphere handle mesh") };
 		// adorn-sphere-front, 720 pixels high at 30 degrees, 12 studs away. Check the corners and the flats.
 		let focal = 360.0 / 15.0f32.to_radians().tan();
@@ -713,16 +718,11 @@ mod tests {
 		let Geometry::Collision { mesh: shared, key: shared_key, .. } = &*super::SPHERE_HANDLE else { panic!("missing sphere handle mesh") };
 		// Default with and without the legacy override, Shaded, XRay, XRayShaded and AlwaysOnTop.
 		for (shading, on_top, layer) in [(0, false, None), (0, true, Some(3)), (1, false, None), (2, false, Some(-1)), (3, false, Some(-1)), (4, false, Some(3))] {
-			let mut model = ModelBuilder::new("Adorned");
-			let target = model.part(&PartSpec::default());
-			let handle = model.child(model.model, InstanceBuilder::new("SphereHandleAdornment")
+			let part = &pieces_of(PartSpec::default(), InstanceBuilder::new("SphereHandleAdornment")
 				.with_property("Radius", if on_top { 2.0f32 } else { 1.0 })
 				.with_property("AlwaysOnTop", on_top)
 				.with_property("ZIndex", 3i32)
-				.with_property("Shading", Enum::from_u32(shading)));
-			model.set(handle, "Adornee", target);
-			let scene = crate::scene::extract::extract(&model.into_document());
-			let part = scene.parts.iter().find(|part| super::is_piece(part)).unwrap();
+				.with_property("Shading", Enum::from_u32(shading)))[0];
 			let lit = matches!(shading, 1 | 3);
 			let adorned = part.adorned.unwrap();
 			assert_eq!((adorned.lit, adorned.on_top), (lit, layer), "Shading {shading}, AlwaysOnTop {on_top}");
@@ -741,14 +741,10 @@ mod tests {
 		use crate::scene::build::cframe;
 		use glam::Vec2;
 
-		let mut model = ModelBuilder::new("Adorned");
 		let shift = Affine3A::from_translation(Vec3::Y * 1.5);
-		let target = model.part(&PartSpec { size: Vec3::splat(2.0), cframe: shift * Affine3A::from_rotation_y(25f32.to_radians()), ..Default::default() });
+		let adornee = PartSpec { size: Vec3::splat(2.0), cframe: shift * Affine3A::from_rotation_y(25f32.to_radians()), ..Default::default() };
 		let offset = shift * Affine3A::from_rotation_y(45f32.to_radians()) * Affine3A::from_rotation_z(30f32.to_radians());
-		let handle = model.child(model.model, InstanceBuilder::new("SphereHandleAdornment").with_property("Radius", 1.5f32).with_property("CFrame", cframe(offset)));
-		model.set(handle, "Adornee", target);
-		let scene = crate::scene::extract::extract(&model.into_document());
-		let part = scene.parts.iter().find(|part| super::is_piece(part)).unwrap();
+		let part = &pieces_of(adornee, InstanceBuilder::new("SphereHandleAdornment").with_property("Radius", 1.5f32).with_property("CFrame", cframe(offset)))[0];
 		let Geometry::Collision { mesh, .. } = &part.geometry else { panic!("missing sphere handle mesh") };
 		let camera = CameraSpec::LookAt { eye: [5.0, 4.0, 7.0], target: [0.0, 1.5, 0.0], fov: 50.0 }.place(None, 640, 360);
 		let projection = camera.view_projection(640.0 / 360.0);
@@ -771,16 +767,11 @@ mod tests {
 
 	#[test]
 	fn a_three_quarter_cylinder_handle_keeps_the_spacing_of_both_rims() {
-		let mut model = ModelBuilder::new("Adorned");
-		let target = model.part(&PartSpec::default());
-		let cylinder = model.child(model.model, InstanceBuilder::new("CylinderHandleAdornment")
+		let part = &pieces_of(PartSpec::default(), InstanceBuilder::new("CylinderHandleAdornment")
 			.with_property("Radius", 1.5f32)
 			.with_property("Height", 2.0f32)
 			.with_property("InnerRadius", 0.8f32)
-			.with_property("Angle", 270.0f32));
-		model.set(cylinder, "Adornee", target);
-		let scene = crate::scene::extract::extract(&model.into_document());
-		let part = scene.parts.iter().find(|part| super::is_piece(part)).unwrap();
+			.with_property("Angle", 270.0f32))[0];
 		let Geometry::Collision { mesh, .. } = &part.geometry else { panic!("missing cylinder mesh") };
 		// adorn-cyl-angle: both rims have 18 chords, each spanning 15 degrees.
 		for radius in [0.8f32, 1.5] {
@@ -850,26 +841,15 @@ mod tests {
 		assert!(sphere[0].geometry == *super::SPHERE_HANDLE, "the sphere handle's mesh round it");
 
 		// its surface is a ball of the adornee's half side, and the outline of a ball up to 1 stud in radius has no hole
-		let mut model = ModelBuilder::new("Adorned");
-		let root = model.model;
-		let target = model.part(&PartSpec { name: "T".into(), size: Vec3::new(1.5, 4.0, 2.0), ..Default::default() });
-		let sphere = model.child(root, InstanceBuilder::new("SelectionSphere").with_property("SurfaceTransparency", 0.5f32));
-		model.set(sphere, "Adornee", target);
-		let scene = crate::scene::extract::extract(&model.into_document());
-		let (surface, outline): (Vec<_>, Vec<_>) = scene.parts.iter().filter(|part| super::is_piece(part)).partition(|part| part.adorned.is_some_and(|adorned| adorned.outline.is_none()));
+		let spheres = pieces_of(PartSpec { size: Vec3::new(1.5, 4.0, 2.0), ..Default::default() }, InstanceBuilder::new("SelectionSphere").with_property("SurfaceTransparency", 0.5f32));
+		let (surface, outline): (Vec<_>, Vec<_>) = spheres.iter().partition(|part| part.adorned.is_some_and(|adorned| adorned.outline.is_none()));
 		assert!(surface.iter().chain(&outline).all(|part| part.geometry == *super::SPHERE_HANDLE));
 		assert!(surface.len() == 1 && outline.len() == 1 && (surface[0].size - Vec3::splat(1.5)).abs().max_element() < 1e-5 && (outline[0].size - Vec3::splat(1.9)).abs().max_element() < 1e-5);
 		assert_eq!(outline[0].adorned.and_then(|adorned| adorned.outline), Some(0.0), "the disc is whole");
 
 		// a SurfaceSelection's Transparency does nothing
 		for transparency in [0.0f32, 0.5, 1.0] {
-			let mut model = ModelBuilder::new("Adorned");
-			let root = model.model;
-			let target = model.part(&PartSpec { name: "T".into(), ..Default::default() });
-			let selection = model.child(root, InstanceBuilder::new("SurfaceSelection").with_property("Transparency", transparency));
-			model.set(selection, "Adornee", target);
-			let scene = crate::scene::extract::extract(&model.into_document());
-			let bars: Vec<_> = scene.parts.iter().filter(|part| super::is_piece(part)).collect();
+			let bars = pieces_of(PartSpec::default(), InstanceBuilder::new("SurfaceSelection").with_property("Transparency", transparency));
 			assert!(bars.len() == 4 && bars.iter().all(|bar| bar.transparency == 0.0), "Transparency {transparency}");
 		}
 
@@ -903,6 +883,6 @@ mod tests {
 		}
 		assert!((at(line) - Vec3::new(0.0, 1.5, -2.0)).length() < 1e-5 && (line.size.z - 4.0).abs() < 1e-5 && line.adorned.is_some_and(|adorned| adorned.pixels == 10.0));
 		assert!(pieces("Hidden").is_empty() && pieces("Unadorned").is_empty());
-		assert!(scene.parts.iter().filter(|part| super::is_piece(part)).all(|part| !part.cast_shadow));
+		assert!(scene.parts.iter().chain(&spheres).filter(|part| super::is_piece(part)).all(|part| !part.cast_shadow));
 	}
 }

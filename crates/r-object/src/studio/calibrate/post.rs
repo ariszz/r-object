@@ -301,14 +301,38 @@ pub fn post_depth_halo() -> Experiment {
 	Experiment { name: "post-depth-halo".into(), model, probes, runs }
 }
 
+/// A white Beam `side` studs square that faces the camera, about `at` on a part named `name`.
+fn square_beam(model: &mut ModelBuilder, name: String, at: Vec3, side: f32) {
+	use rbx_dom_weak::InstanceBuilder;
+	use rbx_dom_weak::types::Variant;
+	let anchor = model.part(&PartSpec { name, cframe: Affine3A::from_translation(at), size: Vec3::splat(0.2), transparency: 1.0, cast_shadow: false, ..Default::default() });
+	let half = Vec3::new(0.0, side * 0.5, 0.0);
+	let a0 = model.child(anchor, InstanceBuilder::new("Attachment").with_name("A0").with_property("CFrame", crate::scene::build::cframe(Affine3A::from_translation(-half))));
+	let a1 = model.child(anchor, InstanceBuilder::new("Attachment").with_name("A1").with_property("CFrame", crate::scene::build::cframe(Affine3A::from_translation(half))));
+	model.child(
+		anchor,
+		InstanceBuilder::new("Beam")
+			.with_name("Beam")
+			.with_property("Attachment0", Variant::Ref(a0))
+			.with_property("Attachment1", Variant::Ref(a1))
+			.with_property("Color", super::particles::solid([1.0, 1.0, 1.0]))
+			.with_property("Transparency", super::particles::constant(0.0))
+			.with_property("Width0", side)
+			.with_property("Width1", side)
+			.with_property("FaceCamera", true)
+			.with_property("Segments", 1i32)
+			.with_property("LightEmission", 0.0f32)
+			.with_property("LightInfluence", 0.0f32)
+			.with_property("TextureSpeed", 0.0f32),
+	);
+}
+
 /// What DepthOfField does to what draws without depth: a particle, a half-transparent part and a Beam
 /// beside an opaque tile, each white, far (160 studs) and near (5), before the black backdrop 400 studs
 /// out and under the open sky above it, with the field off, far-only (a cutscene's:
 /// FocusDistance 85, InFocusRadius 30, FarIntensity 0.79, whose particle moon Studio leaves sharp) and
 /// near-only. Studio freezes the particles at age 0.
 pub fn post_depth_effects() -> Experiment {
-	use rbx_dom_weak::InstanceBuilder;
-	use rbx_dom_weak::types::Variant;
 	let name = "post-depth-effects";
 	let mut model = ModelBuilder::new("PostDepthEffects");
 	let mut probes = Vec::new();
@@ -320,26 +344,7 @@ pub fn post_depth_effects() -> Experiment {
 		probes.push(Probe { label: format!("glass-d{depth}"), position: row(1.0).into(), inputs: serde_json::json!({"depth": depth, "kind": "transparent"}) });
 		super::particles::add_emitter(&mut model, &format!("particle-d{depth}"), Affine3A::from_translation(row(2.0)), &[("Size", super::particles::constant(side * 0.5))]);
 		probes.push(Probe { label: format!("particle-d{depth}"), position: row(2.0).into(), inputs: serde_json::json!({"depth": depth, "kind": "particle"}) });
-		let anchor = model.part(&PartSpec { name: format!("beam-d{depth}"), cframe: Affine3A::from_translation(row(3.0)), size: Vec3::splat(0.2), transparency: 1.0, cast_shadow: false, ..Default::default() });
-		let half = Vec3::new(0.0, side * 0.5, 0.0);
-		let a0 = model.child(anchor, InstanceBuilder::new("Attachment").with_name("A0").with_property("CFrame", crate::scene::build::cframe(Affine3A::from_translation(-half))));
-		let a1 = model.child(anchor, InstanceBuilder::new("Attachment").with_name("A1").with_property("CFrame", crate::scene::build::cframe(Affine3A::from_translation(half))));
-		model.child(
-			anchor,
-			InstanceBuilder::new("Beam")
-				.with_name("Beam")
-				.with_property("Attachment0", Variant::Ref(a0))
-				.with_property("Attachment1", Variant::Ref(a1))
-				.with_property("Color", super::particles::solid([1.0, 1.0, 1.0]))
-				.with_property("Transparency", super::particles::constant(0.0))
-				.with_property("Width0", side)
-				.with_property("Width1", side)
-				.with_property("FaceCamera", true)
-				.with_property("Segments", 1i32)
-				.with_property("LightEmission", 0.0f32)
-				.with_property("LightInfluence", 0.0f32)
-				.with_property("TextureSpeed", 0.0f32),
-		);
+		square_beam(&mut model, format!("beam-d{depth}"), row(3.0), side);
 		probes.push(Probe { label: format!("beam-d{depth}"), position: row(3.0).into(), inputs: serde_json::json!({"depth": depth, "kind": "beam"}) });
 	}
 	backdrop(&mut model, Vec3::new(0.0, -40.0, 400.0), Vec3::new(1000.0, 120.0, 1.0));
@@ -361,8 +366,6 @@ pub fn post_depth_effects() -> Experiment {
 /// far half alone, a cutscene's (85, 30, 0.79, near 0) and a near-only one.
 /// Studio freezes the particles at age 0.
 pub fn post_depth_blended() -> Experiment {
-	use rbx_dom_weak::InstanceBuilder;
-	use rbx_dom_weak::types::Variant;
 	let name = "post-depth-blended";
 	let mut model = ModelBuilder::new("PostDepthBlended");
 	let mut probes = Vec::new();
@@ -377,26 +380,7 @@ pub fn post_depth_blended() -> Experiment {
 			probes.push(Probe { label: label("glass"), position: at(1.0).into(), inputs: serde_json::json!({"depth": depth, "kind": "transparent", "behind": behind}) });
 			super::particles::add_emitter(&mut model, &label("particle"), Affine3A::from_translation(at(2.0)), &[("Size", super::particles::constant(side * 0.5))]);
 			probes.push(Probe { label: label("particle"), position: at(2.0).into(), inputs: serde_json::json!({"depth": depth, "kind": "particle", "behind": behind}) });
-			let anchor = model.part(&PartSpec { name: label("beam"), cframe: Affine3A::from_translation(at(3.0)), size: Vec3::splat(0.2), transparency: 1.0, cast_shadow: false, ..Default::default() });
-			let half = Vec3::new(0.0, side * 0.5, 0.0);
-			let a0 = model.child(anchor, InstanceBuilder::new("Attachment").with_name("A0").with_property("CFrame", crate::scene::build::cframe(Affine3A::from_translation(-half))));
-			let a1 = model.child(anchor, InstanceBuilder::new("Attachment").with_name("A1").with_property("CFrame", crate::scene::build::cframe(Affine3A::from_translation(half))));
-			model.child(
-				anchor,
-				InstanceBuilder::new("Beam")
-					.with_name("Beam")
-					.with_property("Attachment0", Variant::Ref(a0))
-					.with_property("Attachment1", Variant::Ref(a1))
-					.with_property("Color", super::particles::solid([1.0, 1.0, 1.0]))
-					.with_property("Transparency", super::particles::constant(0.0))
-					.with_property("Width0", side)
-					.with_property("Width1", side)
-					.with_property("FaceCamera", true)
-					.with_property("Segments", 1i32)
-					.with_property("LightEmission", 0.0f32)
-					.with_property("LightInfluence", 0.0f32)
-					.with_property("TextureSpeed", 0.0f32),
-			);
+			square_beam(&mut model, label("beam"), at(3.0), side);
 			probes.push(Probe { label: label("beam"), position: at(3.0).into(), inputs: serde_json::json!({"depth": depth, "kind": "beam", "behind": behind}) });
 			if behind {
 				// a black tile behind the lane's row, 10 % of its depth further out

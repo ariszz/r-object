@@ -54,11 +54,11 @@ thread_local! {
 /// [`crate::DEFAULT_MEMORY_FLOOR`] = 4 GB by default). One mode-independent rule so a large foreground
 /// application never raises the bar or forces extra give-ups.
 pub fn floor() -> u64 {
-	let Some(total) = crate::total_memory() else {
+	if crate::total_memory().is_none() {
 		return 0;
-	};
+	}
 	let setting = crate::setting("R_OBJECT_MEMORY_FLOOR_GB");
-	crate::memory_floor(total, setting.as_deref()).unwrap_or(0)
+	crate::memory_floor(setting.as_deref()).unwrap_or(0)
 }
 
 /// A reservation, given back when dropped, on the thread that took it.
@@ -217,8 +217,7 @@ const SAMPLE: Duration = Duration::from_millis(100);
 /// Measured alone through a service (2026-11-02, the commit its GPU memory included): a 1440p bundle
 /// clip 178-319 MB resident and 411-1069 MB committed, a sim's 1440p clip 230-258 and 692-874; a
 /// cutscene (1572 x 862) commits 2.5-4.5 GB, a 4K one 4.2-8.5. The guess, 1440p, a small file: 0.6
-/// and 2.1 GB. It was 1.5 GB and 800 bytes a pixel of commit, asked of the machine's free memory: 4.2
-/// GB for every 1440p clip.
+/// and 2.1 GB.
 pub fn clip_need(pixels: u64, input_bytes: u64) -> Need {
 	Need {
 		resident: (384u64 << 20).saturating_add(pixels.saturating_mul(64)).saturating_add(input_bytes.saturating_mul(SCENE_RESIDENT_FACTOR)),
@@ -488,9 +487,6 @@ const GPU_RECHECK: Duration = Duration::from_millis(50);
 /// the renderer let go of what no render holds (`relieve`), then waits for a draw to end or memory to free.
 /// A draw reserves from its start until its commands are submitted: what it allocated shows in the GPU's
 /// use from then on, and its readbacks (system memory) wait outside.
-///
-/// It replaces a fixed four draws at once (`r-object serve --gpu-slots`): a fifth render waited for a slot with
-/// the GPU half empty, its scene's loading and its views' recording (CPU work) held up too.
 ///
 /// An adapter that gains nothing from draws side by side, or whose memory cannot be read, also takes
 /// only so many at once ([`GpuGate::for_adapter`]): on those every draw started together, a crowd's

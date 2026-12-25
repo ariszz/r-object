@@ -54,9 +54,10 @@ def cases():
 		out.append(case(f"{base}-full-maps", world=[variant("V", base, "slate", 4, full=True), floor(),
 			part(Material=e(f"Material.{base}"), MaterialVariant="V", Size=v3(3, 3, 3), CFrame=cf(0, 1.5, 0, 0, 20, 0))],
 			cam=CLOSE))
+		# (a local rbxasset:// map: the client draws the variant without it)
 		out.append(case(f"{base}-local-map", world=[variant("V", base, LOCAL, 4), floor(),
 			part(Material=e(f"Material.{base}"), MaterialVariant="V", Size=v3(3, 3, 3), CFrame=cf(0, 1.5, 0, 0, 20, 0))],
-			cam=CLOSE, note="a local rbxasset:// map: the client draws the variant without it"))
+			cam=CLOSE))
 	for seed in range(10):
 		r = rng("material-variants", seed)
 		base = r.choice(["Plastic", "Slate", "Marble", "Granite", "Sand"])

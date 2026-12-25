@@ -62,14 +62,10 @@ pub const MATERIALS_ATTRIBUTE: &str = "RObjectMaterials";
 
 /// A place file with an empty Workspace, the given Lighting, and a MaterialService using the 2022
 /// materials (as every new place does) or the pre-2022 ones (places saved without the setting).
-pub fn build(environment: &Environment, materials_2022: bool) -> Result<Vec<u8>> {
-	build_with(environment, materials_2022, None)
-}
-
-/// [`build`], with `Workspace.MeshStreamingAndImprovedLods` set (0 Default, 1 Disabled, 2 Enabled; scripts
+/// `mesh_lods` sets `Workspace.MeshStreamingAndImprovedLods` (0 Default, 1 Disabled, 2 Enabled; scripts
 /// cannot set it): many games' places have it Disabled, under which only RenderFidelity Performance steps down
-/// its chain (notes/cost.md "Levels of detail"). `None` leaves the property out, as before.
-pub fn build_with(environment: &Environment, materials_2022: bool, mesh_lods: Option<u32>) -> Result<Vec<u8>> {
+/// its chain (notes/cost.md "Levels of detail"). `None` leaves the property out.
+pub fn build(environment: &Environment, materials_2022: bool, mesh_lods: Option<u32>) -> Result<Vec<u8>> {
 	let mut dom = WeakDom::new(InstanceBuilder::new("DataModel"));
 	let root = dom.root_ref();
 	let mut attributes = Attributes::new();

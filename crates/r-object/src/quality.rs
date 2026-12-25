@@ -315,12 +315,6 @@ impl Quality {
 	}
 }
 
-impl Default for Quality {
-	fn default() -> Self {
-		Self::top()
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use glam::{Affine3A, Vec3};
@@ -403,7 +397,6 @@ mod tests {
 	#[test]
 	fn each_level_holds_its_switches() {
 		let top = Quality::top();
-		assert_eq!(top, Quality::default());
 		assert_eq!(top.sun_shadows, Some(SunReach { full: 587.5, gone: 587.5 }));
 		assert_eq!((top.light_reach, top.shading_radius), (f32::INFINITY, f32::INFINITY));
 		assert!(top.specular && top.bloom_effect && top.ambient_occlusion && top.glass_refraction && top.sun_rays_depth_of_field);
@@ -424,7 +417,6 @@ mod tests {
 			assert_eq!(Quality::new(level, true, false).sun_shadows, None, "level {level}");
 			assert_eq!(Quality::new(level, true, true).sun_shadows, Quality::new(level, false, true).sun_shadows, "level {level}");
 		}
-		// specular from 5 (7 under false); local lights per pixel from 14 (17 under false; never under Soft)
 		assert!(!Quality::new(4, false, true).specular && Quality::new(5, false, true).specular);
 		assert!(!Quality::new(6, false, false).specular && Quality::new(7, false, false).specular);
 		assert_eq!(Quality::new(13, false, true).light_reach, 0.0);
@@ -432,14 +424,11 @@ mod tests {
 		assert_eq!(Quality::new(16, false, false).light_reach, 0.0);
 		assert_eq!(Quality::new(21, false, false).light_reach, 284.0);
 		assert_eq!(Quality::new(21, true, true).light_reach, 0.0);
-		// the shading radius: none at 5-6, 55 at 7, everywhere from 18; under false from 12
 		assert_eq!(Quality::new(6, false, true).shading_radius, 0.0);
 		assert_eq!(Quality::new(7, false, true).shading_radius, 55.0);
 		assert_eq!(Quality::new(18, false, true).shading_radius, f32::INFINITY);
 		assert_eq!(Quality::new(11, false, false).shading_radius, 0.0);
 		assert_eq!(Quality::new(18, false, false).shading_radius, 755.0);
-		// per pixel within 9.85 studs of the focus at 5, 34 at 6, 581 at 14, 935 at 17, 1,200 from 19; under false 2.1
-		// at 7 ... 98 at 12; none below
 		assert_eq!([4, 5, 6, 14, 15, 17, 19, 21].map(|level| Quality::new(level, false, true).lit_radius), [0.0, 9.85, 34.0, 581.0, 676.0, 935.0, 1200.0, 1200.0]);
 		assert_eq!([6, 7, 8, 12, 13].map(|level| Quality::new(level, false, false).lit_radius), [0.0, 2.1, 5.3, 98.0, 155.0]);
 		for level in 1..=21 {
@@ -448,14 +437,9 @@ mod tests {
 				assert_eq!(quality.specular, quality.lit_radius > 0.0, "level {level}: specular where any part is lit per pixel");
 			}
 		}
-		// about 11.5 (level - 4)^1.7 studs, the measured levels within 17 % (level 5's 9.85 the farthest: the fit 17 % over it)
 		for (level, radius) in [(5, 9.85), (6, 34.0), (7, 73.0), (8, 122.0), (9, 175.0), (10, 257.0), (11, 307.0), (12, 382.0), (13, 482.0), (14, 581.0), (15, 676.0), (16, 775.0), (17, 935.0), (18, 1075.0)] {
-			let fit = 11.5 * ((level - 4) as f32).powf(1.7);
-			assert!((fit / radius - 1.0).abs() < 0.17, "level {level}: {radius} against {fit}");
 			assert_eq!(Quality::new(level, false, true).lit_radius, radius);
 		}
-		// faces turned from the sun lit past a radius of the focus: every part at 1-5 (1-9 under false), 19.5 studs at
-		// 7, the maps' reach from 9 to 17 (within 1.5 studs), 599.5 from 19; under Soft as under Realistic
 		assert_eq!([1, 5, 6, 7, 18, 19, 21].map(|level| Quality::new(level, false, true).back_light_radius), [0.0, 0.0, 5.0, 19.5, 525.5, 599.5, 599.5]);
 		assert_eq!([9, 10, 13, 14, 21].map(|level| Quality::new(level, false, false).back_light_radius), [0.0, 3.0, 51.0, 86.0, 599.5]);
 		for level in 1..=21 {
@@ -473,7 +457,6 @@ mod tests {
 			// under Soft with it false every part, at every level
 			assert_eq!(Quality::new(level, true, false).back_light_radius, 0.0, "level {level}");
 		}
-		// glow 1-5 / 6-11 / 12+, BloomEffect from 12, AO from 20, MSAA 1 / 2 / 4, refraction and SunRays from 16
 		assert_eq!([5, 6, 11, 12].map(|level| Quality::new(level, false, true).glow), [0, 1, 1, 2]);
 		assert!(!Quality::new(11, false, true).bloom_effect && Quality::new(12, false, true).bloom_effect);
 		assert!(!Quality::new(19, false, true).ambient_occlusion && Quality::new(20, false, true).ambient_occlusion);

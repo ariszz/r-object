@@ -90,12 +90,10 @@ const REASONS = {
 	// (it was changed after it was recorded, and has no pictures)
 	stale: [[ANY, 'test-changed']],
 	excluded: [
-		[/^a textured scene: it waits for a texture-placement rule\b|^its texture shows too faintly\b/, 'random-textures'],
-		[/^lit Soft: waiting on\b/, 'no-recording'],
-		[/^its second take is still to be recorded\b/, 'one-recording'],
+		[/^its texture shows too faintly\b/, 'random-textures'],
 		[/^texture load unverified\b/, 'textures-unconfirmed'], // (set apart by hand: a take recorded without its textures)
 		[/^too few stars in view\b/, 'recording-unclear'],
-		[/\btakes( show|'? stars disagree|, so its takes| show it| disagree)\b|\bdiffers? between\b|\bthat the simulator does not\b|\bthan the simulator\b|\bagreement with Studio\b|\bclothing the client's two takes show\b/, 'recordings-disagree'],
+		[/\btakes( show| disagree)\b/, 'recordings-disagree'],
 	],
 };
 function away(c, where) {
@@ -107,7 +105,6 @@ function away(c, where) {
 // What the page says of a scene that differs for a reason of its own, beside its checks: [text board.json gives, sentence]
 const DIFFERS = [
 	[/^r-object drew nothing\b/, 'r-object drew no picture'],
-	[/^r-object drew \d+x\d+, the client\b/, "r-object's picture has another size"],
 	[/r-object's script stopped before the scene was finished\b/, 'r-object stopped before the scene was finished'],
 	[/^the client's takes differ on many pixels\b.*\br-object differs from them outside those pixels too\b/, "r-object's picture also differs where Roblox's recordings agree with each other"],
 	[/^r-object draws (more|less) fine detail\b/, (m) => `r-object draws ${m[1]} fine detail than Roblox's recordings show`],

@@ -85,11 +85,10 @@ impl IdPipelines {
 		}
 	}
 
-	/// A bind group of per-instance ids.
-	pub fn bind_group(&self, device: &wgpu::Device, ids: &[u32]) -> wgpu::BindGroup {
-		let contents: &[u32] = if ids.is_empty() { &[0] } else { ids };
-		let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ids"), contents: bytemuck::cast_slice(contents), usage: wgpu::BufferUsages::STORAGE });
-		device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("ids"), layout: &self.ids_layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }] })
+	/// A bind group of per-instance ids (one or more), and the buffer they are in.
+	pub fn bind_group(&self, device: &wgpu::Device, ids: &[u32]) -> (wgpu::BindGroup, wgpu::Buffer) {
+		let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ids"), contents: bytemuck::cast_slice(ids), usage: wgpu::BufferUsages::STORAGE });
+		(device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("ids"), layout: &self.ids_layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }] }), buffer)
 	}
 }
 
@@ -99,8 +98,8 @@ pub struct Readback {
 	pub bytes_per_row: u32,
 }
 
-/// An integer target and a depth buffer of the given size, and a readback buffer for the target.
-pub fn targets(device: &wgpu::Device, label: &str, format: wgpu::TextureFormat, width: u32, height: u32) -> (wgpu::Texture, wgpu::TextureView, wgpu::TextureView, Readback) {
+/// An integer target and a depth buffer of the given size (also used as `depth_usage` says), and a readback buffer for the target.
+pub fn targets(device: &wgpu::Device, label: &str, format: wgpu::TextureFormat, width: u32, height: u32, depth_usage: wgpu::TextureUsages) -> (wgpu::Texture, wgpu::TextureView, (wgpu::Texture, wgpu::TextureView), Readback) {
 	let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
 	let texture = device.create_texture(&wgpu::TextureDescriptor {
 		label: Some(label),
@@ -119,7 +118,7 @@ pub fn targets(device: &wgpu::Device, label: &str, format: wgpu::TextureFormat, 
 		sample_count: 1,
 		dimension: wgpu::TextureDimension::D2,
 		format: DEPTH_FORMAT,
-		usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+		usage: wgpu::TextureUsages::RENDER_ATTACHMENT | depth_usage,
 		view_formats: &[],
 	});
 	let bytes_per_texel = format.block_copy_size(None).unwrap_or(4);
@@ -132,7 +131,7 @@ pub fn targets(device: &wgpu::Device, label: &str, format: wgpu::TextureFormat, 
 	});
 	let view = texture.create_view(&Default::default());
 	let depth_view = depth.create_view(&Default::default());
-	(texture, view, depth_view, Readback { buffer, bytes_per_row })
+	(texture, view, (depth, depth_view), Readback { buffer, bytes_per_row })
 }
 
 /// Copies an id target into its readback buffer.
@@ -248,20 +247,8 @@ pub fn encode_layers(
 	height: u32,
 	profile: &super::profile::Profile,
 ) -> LayersReadback {
-	let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
-	let (ids_texture, ids_view, _, opaque) = targets(device, "layers opaque ids", PART_ID_FORMAT, width, height);
-	let depth = device.create_texture(&wgpu::TextureDescriptor {
-		label: Some("layers depth"),
-		size,
-		mip_level_count: 1,
-		sample_count: 1,
-		dimension: wgpu::TextureDimension::D2,
-		format: DEPTH_FORMAT,
-		usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
-		view_formats: &[],
-	});
-	let depth_view = depth.create_view(&Default::default());
-	let owners_group = ids.bind_group(device, owners);
+	let (ids_texture, ids_view, (depth, depth_view), opaque) = targets(device, "layers opaque ids", PART_ID_FORMAT, width, height, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC);
+	let (owners_group, owners_buffer) = ids.bind_group(device, owners);
 	{
 		let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
 			label: Some("layers opaque"),
@@ -295,11 +282,6 @@ pub fn encode_layers(
 	let pixels = counts("layers pixels", width as u64 * height as u64);
 	encoder.clear_buffer(&parts, 0, None);
 	encoder.clear_buffer(&pixels, 0, None);
-	let owners_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-		label: Some("layers owners"),
-		contents: bytemuck::cast_slice(if owners.is_empty() { &[0u32] } else { owners }),
-		usage: wgpu::BufferUsages::STORAGE,
-	});
 	let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
 		label: Some("layers"),
 		layout: &layers.layout,
@@ -383,19 +365,7 @@ pub fn encode_part_ids(
 	(width, height): (u32, u32),
 	profile: &super::profile::Profile,
 ) -> PartIdsReadback {
-	let (texture, view, _, readback) = targets(device, "part ids", PART_ID_FORMAT, width, height);
-	// a depth buffer of its own: this one is copied out
-	let depth = device.create_texture(&wgpu::TextureDescriptor {
-		label: Some("part ids depth"),
-		size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-		mip_level_count: 1,
-		sample_count: 1,
-		dimension: wgpu::TextureDimension::D2,
-		format: DEPTH_FORMAT,
-		usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-		view_formats: &[],
-	});
-	let depth_view = depth.create_view(&Default::default());
+	let (texture, view, (depth, depth_view), readback) = targets(device, "part ids", PART_ID_FORMAT, width, height, wgpu::TextureUsages::COPY_SRC);
 	{
 		let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
 			label: Some("part ids"),
@@ -435,7 +405,7 @@ mod tests {
 	use glam::{Affine3A, Vec3};
 
 	use crate::render::camera::CameraSpec;
-	use crate::render::{Background, Renderer, ViewRequest};
+	use crate::render::{Background, ViewRequest};
 	use crate::scene::build::{ModelBuilder, PartSpec};
 
 	/// An opaque wall with two see-through sheets in front of it (one over its left half, one over all
@@ -444,9 +414,7 @@ mod tests {
 	#[test]
 	fn layers_count_the_see_through_fragments_in_front_of_the_opaque_part() {
 		let state = FixtureState::new("layers");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let renderer = state.renderer();
 		let mut model = ModelBuilder::new("Layers");
 		let at = |x: f32, z: f32| Affine3A::from_translation(Vec3::new(x, 0.0, z));
 		let wall_ref = model.part(&PartSpec { name: "Wall".into(), size: Vec3::new(8.0, 8.0, 1.0), ..Default::default() });
@@ -513,9 +481,7 @@ mod tests {
 	#[test]
 	fn camera_inside_single_sided_part_culls_back_faces_in_ids_and_layers() {
 		let state = FixtureState::new("inside-ids");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let renderer = state.renderer();
 		let mut model = ModelBuilder::new("Inside");
 		model.part(&PartSpec { name: "Enclosure".into(), size: Vec3::splat(4.0), color: [0, 0, 255], ..Default::default() });
 		model.part(&PartSpec { name: "Backdrop".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, 0.0, -10.0)), size: Vec3::new(40.0, 40.0, 1.0), color: [255, 0, 0], ..Default::default() });

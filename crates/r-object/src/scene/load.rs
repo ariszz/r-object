@@ -278,14 +278,7 @@ pub(crate) fn normalize_typed_instance(instance: &mut rbx_dom_weak::Instance) {
 	}
 	for value in instance.properties.values_mut() {
 		match value {
-			Variant::CFrame(cf) => {
-				if let Some(id) = cf.orientation.to_basic_rotation_id()
-					&& let Ok(snapped) = rbx_dom_weak::types::Matrix3::from_basic_rotation_id(id)
-				{
-					cf.orientation = snapped;
-				}
-			}
-			Variant::OptionalCFrame(Some(cf)) => {
+			Variant::CFrame(cf) | Variant::OptionalCFrame(Some(cf)) => {
 				if let Some(id) = cf.orientation.to_basic_rotation_id()
 					&& let Ok(snapped) = rbx_dom_weak::types::Matrix3::from_basic_rotation_id(id)
 				{

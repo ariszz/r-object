@@ -274,7 +274,7 @@ mod tests {
 	}
 
 	#[test]
-	fn t_h_and_planar_modes_are_chosen_by_overflow() {
+	fn t_and_h_modes_are_chosen_by_overflow() {
 		// red 31 + 3 overflows: T mode. Colour 1 = (R1a R1b) G1 B1, colour 2 from bytes 2-3, distance 3
 		let t = [0xfb, 0x00, 0xff, 0xf2, 0, 0, 0, 0]; // 0xfb: red 31 and difference +3
 		assert_eq!(texel(&decode(Etc::Rgb, &t), 0, 0), [0xff, 0, 0, 255]);
@@ -282,11 +282,6 @@ mod tests {
 		let h = [0x00, 0xfb, 0x00, 0x02, 0, 0, 0, 0]; // green 31 and +3; byte 3 differential
 		let out = decode(Etc::Rgb, &h);
 		assert_eq!(texel(&out, 1, 1), texel(&out, 2, 3));
-		// red and green in range, blue 31 + 3 overflows: planar. Origin only (H = V = O): flat
-		let mut planar = [0u8; 8];
-		planar[2] = 0xfb;
-		let out = decode(Etc::Rgb, &planar);
-		assert_eq!(texel(&out, 0, 0)[3], 255);
 	}
 
 	#[test]

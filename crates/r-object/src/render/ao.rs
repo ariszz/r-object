@@ -13,7 +13,7 @@ use parking_lot::Mutex;
 use wgpu::util::DeviceExt;
 
 use super::camera::Camera;
-use super::pipelines::{AO_FORMAT, AO_NORMAL_FORMAT, AO_SURFACE_FORMAT, AO_SAMPLES, DEPTH_FORMAT, Key, Pipelines, Wanted};
+use super::pipelines::{AO_FORMAT, AO_NORMAL_FORMAT, AO_SURFACE_FORMAT, AO_SAMPLES, DEPTH_FORMAT, Key, Pipelines};
 use super::reuse::Lease;
 
 /// The disk's radius in pixels of the render, the same at every distance, field of view and picture height.
@@ -226,10 +226,6 @@ struct Kept {
 }
 
 impl AoHistory {
-	pub fn new() -> Self {
-		Self::default()
-	}
-
 	/// Whether clips keep their occlusion between frames (`R_OBJECT_AO_HISTORY=off`: not).
 	pub fn enabled() -> bool {
 		static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -405,31 +401,20 @@ impl<'a> AoTargets<'a> {
 		}
 	}
 
-	/// Whether the multisampled prepass is drawn at `size`, the view's: its first samples then lie where
-	/// the view's single-sampled depth pass draws its pixels' middles ([`AoTargets::encode`]'s `first_samples`).
-	pub fn samples_at(&self, size: (u32, u32)) -> bool {
-		self.samples.is_some() && Self::size(size.0, size.1, self.mobile).0 == size
-	}
-
-	/// The prepass, its depth cleared (`load` false) or going on from the pass before it.
-	fn begin_prepass<'e>(&self, encoder: &'e mut wgpu::CommandEncoder, frame_group: &wgpu::BindGroup, profile: &super::profile::Profile, load: bool) -> wgpu::RenderPass<'e> {
+	/// The prepass, its depth cleared.
+	fn begin_prepass<'e>(&self, encoder: &'e mut wgpu::CommandEncoder, frame_group: &wgpu::BindGroup, profile: &super::profile::Profile) -> wgpu::RenderPass<'e> {
 		// one sample per pixel: depths and normals; several: normals and depth, resolved after
-		let (mut colors, depth) = match &self.samples {
+		let (colors, depth) = match &self.samples {
 			Some((normals, depth)) => (vec![Some(color(normals))], depth),
 			None => (vec![Some(color(&self.surfaces)), Some(color(&self.normals))], self.depth.as_ref().expect("the single-sampled prepass's depth")),
 		};
-		if load {
-			for attachment in colors.iter_mut().flatten() {
-				attachment.ops.load = wgpu::LoadOp::Load;
-			}
-		}
 		let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
 			label: Some("ao prepass"),
 			color_attachments: &colors,
 			depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
 				view: depth,
 				depth_ops: Some(wgpu::Operations {
-					load: if load { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(0.0) },
+					load: wgpu::LoadOp::Clear(0.0),
 					store: if self.samples.is_some() { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard },
 				}),
 				stencil_ops: None,
@@ -443,13 +428,7 @@ impl<'a> AoTargets<'a> {
 
 	/// The prepass of the opaque draws `(vertex buffer, index buffer, indices, instance, double-sided)`
 	/// and of the draws by coverage (the same and their material) through `frame_group`, then the
-	/// occlusion of the view from `camera`. With `first_samples` (on a view the multisampled prepass is
-	/// drawn at, [`AoTargets::samples_at`]) each pixel's first sample of the opaque draws' depth goes
-	/// into that single-sampled target before the draws by coverage join them: the depth the view's own
-	/// pass of the same draws makes, its picture moved so that a pixel's middle lies where its first
-	/// sample does (`render::first_sample`), the same clip positions rasterized at the same places, though
-	/// the moved picture's rounding can set a rare pixel's depth a bit apart. That pass then draws only the
-	/// parts this one does not (render::Renderer::render_view, "scene depth"; with R_OBJECT_SCENE_DEPTH_COPY=1).
+	/// occlusion of the view from `camera`.
 	#[allow(clippy::too_many_arguments)]
 	pub fn encode<'d>(
 		&self,
@@ -460,7 +439,6 @@ impl<'a> AoTargets<'a> {
 		camera: &Camera,
 		draws: impl Iterator<Item = (&'d wgpu::Buffer, &'d wgpu::Buffer, std::ops::Range<u32>, u32, bool)> + Clone,
 		coverage: impl Iterator<Item = (&'d wgpu::Buffer, &'d wgpu::Buffer, std::ops::Range<u32>, u32, bool, &'d wgpu::BindGroup)> + Clone,
-		first_samples: Option<&wgpu::TextureView>,
 		profile: &super::profile::Profile,
 	) {
 		let device = lease.device();
@@ -493,8 +471,7 @@ impl<'a> AoTargets<'a> {
 					runs.finish(pass);
 				}
 			};
-			let first_samples = first_samples.zip(resolve_group.as_ref());
-			let mut pass = self.begin_prepass(encoder, frame_group, profile, false);
+			let mut pass = self.begin_prepass(encoder, frame_group, profile);
 			for double_sided in [false, true] {
 				// (a pipeline none of them draws with is not made: Pipelines::get)
 				let mut sided = draws.clone().filter(|draw| draw.4 == double_sided).peekable();
@@ -508,31 +485,7 @@ impl<'a> AoTargets<'a> {
 				}
 				runs.finish(&mut pass);
 			}
-			if first_samples.is_none() {
-				draw_coverage(&mut pass);
-			}
-			drop(pass);
-			if let Some((target, group)) = first_samples {
-				let mut copy = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-					label: Some("scene depth"),
-					color_attachments: &[],
-					depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-						view: target,
-						depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
-						stencil_ops: None,
-					}),
-					timestamp_writes: profile.pass("scene depth"),
-					occlusion_query_set: None,
-				});
-				copy.set_pipeline(pipelines.get(Key::AoFirstSample));
-				copy.set_bind_group(0, group, &[]);
-				copy.draw(0..3, 0..1);
-				drop(copy);
-				// the draws by coverage, when there are any, in a pass going on from the first
-				if coverage.clone().next().is_some() {
-					draw_coverage(&mut self.begin_prepass(encoder, frame_group, profile, true));
-				}
-			}
+			draw_coverage(&mut pass);
 		}
 		self.encode_after_prepass(device, encoder, pipelines, &buffer, uniform, resolve_group.as_ref(), profile);
 	}
@@ -554,7 +507,6 @@ impl<'a> AoTargets<'a> {
 		synced: &super::indirect::SyncedIndirect,
 		fallback_opaque: impl Iterator<Item = (&'d wgpu::Buffer, &'d wgpu::Buffer, std::ops::Range<u32>, u32, bool)> + Clone,
 		fallback_coverage: impl Iterator<Item = (&'d wgpu::Buffer, &'d wgpu::Buffer, std::ops::Range<u32>, u32, bool, &'d wgpu::BindGroup)> + Clone,
-		first_samples: Option<&wgpu::TextureView>,
 		profile: &super::profile::Profile,
 	) {
 		let device = lease.device();
@@ -606,8 +558,7 @@ impl<'a> AoTargets<'a> {
 					}
 				}
 			};
-			let first_samples = first_samples.zip(resolve_group.as_ref());
-			let mut pass = self.begin_prepass(encoder, frame_group, profile, false);
+			let mut pass = self.begin_prepass(encoder, frame_group, profile);
 			pass.set_vertex_buffer(0, mega_vb.slice(..));
 			pass.set_index_buffer(mega_ib.slice(..), wgpu::IndexFormat::Uint32);
 			for (double_sided, bucket) in [(false, super::indirect::BUCKET_AO_SINGLE), (true, super::indirect::BUCKET_AO_DOUBLE)] {
@@ -635,30 +586,7 @@ impl<'a> AoTargets<'a> {
 				}
 				runs.finish(&mut pass);
 			}
-			if first_samples.is_none() {
-				draw_coverage(&mut pass);
-			}
-			drop(pass);
-			if let Some((target, group)) = first_samples {
-				let mut copy = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-					label: Some("scene depth"),
-					color_attachments: &[],
-					depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-						view: target,
-						depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
-						stencil_ops: None,
-					}),
-					timestamp_writes: profile.pass("scene depth"),
-					occlusion_query_set: None,
-				});
-				copy.set_pipeline(pipelines.get(Key::AoFirstSample));
-				copy.set_bind_group(0, group, &[]);
-				copy.draw(0..3, 0..1);
-				drop(copy);
-				if synced.side.has_coverage {
-					draw_coverage(&mut self.begin_prepass(encoder, frame_group, profile, true));
-				}
-			}
+			draw_coverage(&mut pass);
 		}
 		self.encode_after_prepass(device, encoder, pipelines, &buffer, uniform, resolve_group.as_ref(), profile);
 	}
@@ -710,21 +638,21 @@ impl<'a> AoTargets<'a> {
 	/// What [`AoTargets::encode`] draws with, the opaque parts and those drawn by coverage being of these
 	/// sides (single-sided, double-sided): for [`Pipelines::ensure`]. Not what a clip's kept occlusion
 	/// draws with ([`AoHistory`]), whose passes are chosen as they are encoded.
-	pub fn wanted(&self, wanted: &mut Wanted, opaque: [bool; 2], coverage: [bool; 2]) {
+	pub fn wanted(&self, wanted: &mut Vec<Key>, opaque: [bool; 2], coverage: [bool; 2]) {
 		let multisampled = self.samples.is_some();
 		for (index, double_sided) in [false, true].into_iter().enumerate() {
 			if opaque[index] {
-				wanted.keys.push(prepass_key(multisampled, double_sided));
+				wanted.push(prepass_key(multisampled, double_sided));
 			}
 			if coverage[index] {
-				wanted.keys.push(prepass_coverage_key(multisampled, double_sided));
+				wanted.push(prepass_coverage_key(multisampled, double_sided));
 			}
 		}
 		if multisampled {
-			wanted.keys.push(Key::AoResolve);
+			wanted.push(Key::AoResolve);
 		}
 		if self.history.is_none() {
-			wanted.keys.extend([Key::AoHalf, Key::Ao, Key::AoBlur, Key::AoUp]);
+			wanted.extend([Key::AoHalf, Key::Ao, Key::AoBlur, Key::AoUp]);
 		}
 	}
 
@@ -938,20 +866,17 @@ fn white(view: &wgpu::TextureView) -> Option<wgpu::RenderPassColorAttachment<'_>
 
 #[cfg(test)]
 mod tests {
-	use crate::render::fixture_state::FixtureState;
+	use crate::render::fixture_state::offline_renderer;
 	use glam::{Affine3A, Vec3};
 
+	use super::super::ViewRequest;
 	use super::super::camera::CameraSpec;
-	use super::super::{Renderer, ViewRequest};
 
 	/// An open floor under flat ambient alone has nothing to occlude it. Move the floor and camera
 	/// together, keeping the view oblique so the perspective interpolation varies across the floor.
 	#[test]
 	fn an_open_floor_does_not_occlude_itself_far_from_the_origin() {
-		let state = FixtureState::new("ao-open-floor");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("ao-open-floor");
 		let level = |offset: Vec3| {
 			let mut model = crate::scene::build::ModelBuilder::new("OpenFloor");
 			model.part(&crate::scene::build::PartSpec {
@@ -985,10 +910,7 @@ mod tests {
 	fn a_clip_s_kept_occlusion_is_its_frames_drawn_whole() {
 		use std::sync::atomic::Ordering;
 		assert!(!super::keeps(wgpu::DeviceType::Cpu) && super::keeps(wgpu::DeviceType::DiscreteGpu) && super::keeps(wgpu::DeviceType::IntegratedGpu));
-		let state = FixtureState::new("ao-history");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("ao-history");
 		// kept, whatever the adapter the tests draw on (a runner's draws on the CPU)
 		renderer.ao_keeps.store(true, Ordering::Relaxed);
 		// a floor and a wall, and a block moving along the crease between them, from a still camera
@@ -1025,7 +947,6 @@ mod tests {
 		let unkept = crate::render::ClipKept::new();
 		assert!(Some(frame(4.0, Some(&unkept))) == last, "a clip's frame without keeping is the kept one's");
 		assert!(unkept.ao.kept.lock().is_none(), "an occlusion was kept");
-		drop(renderer);
 	}
 
 	/// A wall well behind a part still darkens a little beside the part's edge, less the farther it is: between the part's depth and
@@ -1036,10 +957,7 @@ mod tests {
 	/// open wall.
 	#[test]
 	fn a_wall_far_behind_a_part_darkens_beside_its_edge_less_with_the_gap() {
-		let state = FixtureState::new("ao-tail");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("ao-tail");
 		let (width, height) = (320u32, 200u32);
 		// the block 4 studs across, 10 studs from the camera, filling the same pixels whatever the gap
 		let darkening = |gap: f32| {
@@ -1063,7 +981,6 @@ mod tests {
 		assert!(near > 4.0, "a wall 4 studs behind darkens beside the block ({near} of 255)");
 		assert!(far > 1.0 && far < near, "less 9 studs behind ({far} against {near})");
 		assert!(beyond.abs() < 0.5, "none 160 studs behind ({beyond})");
-		drop(renderer);
 	}
 
 	/// A grey bar before a white wall under flat white light, one long face of it seen almost edge-on. 12 studs from the camera, 0.4 before
@@ -1074,10 +991,7 @@ mod tests {
 	/// and 24, two rows by four columns each.
 	#[test]
 	fn the_blur_goes_on_past_a_face_seen_edge_on() {
-		let state = FixtureState::new("ao-edge-on");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("ao-edge-on");
 		let (width, height) = (644u32, 404u32);
 		let check = |scale: f32, lean: f32, at: Vec3, row: u32, most: f32, recorded: &[(u32, f32)]| {
 			let mut model = crate::scene::build::ModelBuilder::new("Edge on");
@@ -1100,17 +1014,13 @@ mod tests {
 		};
 		check(1.0, -11.033_356, Vec3::new(0.0, -2.920_082_8, 0.859_589_5), 314, 2.0, &[(366, 154.8), (374, 156.0), (382, 157.0), (390, 157.6), (406, 143.2), (414, 144.6), (422, 145.6), (438, 157.8), (446, 159.5)]);
 		check(3.0, 24.504_36, Vec3::new(0.0, 9.142_289, 1.856_415), 84, 5.0, &[(330, 147.9), (342, 148.1), (354, 147.5), (366, 147.5), (378, 147.9)]);
-		drop(renderer);
 	}
 
 	/// The deepest crease keeps some of its ambient light (what a sample counts falls off with its distance): the darkest
 	/// pixel at the bottom of a slot 3 studs wide and 6 deep, in white under the flat ambient alone, against the open face beside it.
 	#[test]
 	fn the_deepest_crease_keeps_some_of_its_light() {
-		let state = FixtureState::new("ao-knee");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("ao-knee");
 		let (width, height) = (320u32, 200u32);
 		let mut model = crate::scene::build::ModelBuilder::new("Slot");
 		let part = |name: &str, at: Vec3, size: Vec3| crate::scene::build::PartSpec { name: name.into(), cframe: Affine3A::from_translation(at), size, color: [255, 255, 255], cast_shadow: false, ..Default::default() };
@@ -1125,7 +1035,6 @@ mod tests {
 		let (open, darkest) = (at(20), (width / 2 - 40..width / 2 + 40).map(at).fold(255.0, f32::min));
 		assert!(darkest < 0.9 * open, "the slot darkens ({darkest} against {open})");
 		assert!(darkest > 0.52 * open, "and keeps some of its light ({darkest} against {open})");
-		drop(renderer);
 	}
 
 	/// The same plane, z = x/2, in local or world offsets with the same view. Inspect the prepass itself:
@@ -1137,10 +1046,8 @@ mod tests {
 		use glam::{Mat4, Vec4};
 		use wgpu::BufferUsages;
 
-		let state = FixtureState::new("ao-face");
 		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu.clone(), assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("ao-face");
 		let lease = renderer.reuse.lease(&gpu);
 		// Prepare one ordinary part for the frame and material bindings. Supply the vertices
 		// and its instance directly, so no asset fitting or culling can re-centre the plane.
@@ -1197,7 +1104,7 @@ mod tests {
 					let mut encoder = gpu.device.create_command_encoder(&Default::default());
 					let opaque = (!coverage).then_some((&buffer, &indices, 0..6, 0, true));
 					let covered = coverage.then_some((&buffer, &indices, 0..6, 0, true, binding));
-					targets.encode(&lease, &mut encoder, &renderer.pipelines, &group, &camera, opaque.into_iter(), covered.into_iter(), None, &Profile::new(&gpu));
+					targets.encode(&lease, &mut encoder, &renderer.pipelines, &group, &camera, opaque.into_iter(), covered.into_iter(), &Profile::new(&gpu));
 					// Keep the original strip, or straddle the mask well outside its filtered transition.
 					let copy = |encoder: &mut wgpu::CommandEncoder, base: u64| {
 						let spans = if masked { [128, 176] } else { [144, 160] };
@@ -1253,46 +1160,5 @@ mod tests {
 				targets.release(&lease);
 			}
 		}
-	}
-
-	/// The opaque parts' single-sampled depth the effects read (render::Renderer::render_view's "scene depth") taken from the
-	/// occlusion's 4-sample prepass, each pixel's first sample (R_OBJECT_SCENE_DEPTH_COPY=1), gives the picture its own pass
-	/// does but for a few edge pixels: views at 4 samples a pixel with the occlusion on, of parts at slants and curves (a
-	/// turned slab, a ball, a cylinder) with ForceField (its contact glow reads that depth), Glass (bent through it) and a
-	/// half-transparent part among them, each drawn both ways.
-	#[test]
-	fn the_scene_depth_from_the_prepass_draws_as_its_own_pass() {
-		let state = FixtureState::new("scene-depth");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
-		let mut model = crate::scene::build::ModelBuilder::new("SceneDepth");
-		let part = |name: &str, cframe: Affine3A, size: Vec3, material: u32, transparency: f32, shape: Option<u32>| crate::scene::build::PartSpec { name: name.into(), cframe, size, color: [200, 180, 160], material, transparency, shape, ..Default::default() };
-		let turned = |angle: f32, at: Vec3| Affine3A::from_rotation_translation(glam::Quat::from_euler(glam::EulerRot::YXZ, angle, angle * 0.7, angle * 0.3), at);
-		model.part(&part("Floor", Affine3A::from_translation(Vec3::new(0.0, -0.5, 0.0)), Vec3::new(60.0, 1.0, 60.0), 272, 0.0, None));
-		model.part(&part("Slab", turned(0.6, Vec3::new(-4.0, 2.0, 0.0)), Vec3::new(8.0, 1.0, 5.0), 272, 0.0, None));
-		model.part(&part("Ball", Affine3A::from_translation(Vec3::new(3.0, 2.5, -2.0)), Vec3::splat(5.0), 272, 0.0, Some(0)));
-		model.part(&part("Rod", turned(1.1, Vec3::new(5.0, 3.0, 4.0)), Vec3::new(1.0, 9.0, 1.0), 272, 0.0, Some(2)));
-		model.part(&part("Field", turned(0.3, Vec3::new(-1.0, 2.0, 1.0)), Vec3::new(5.0, 4.0, 4.0), 1584, 0.0, None));
-		model.part(&part("Pane", turned(-0.4, Vec3::new(1.0, 3.0, 6.0)), Vec3::new(7.0, 5.0, 0.4), 1568, 0.3, None));
-		model.part(&part("Veil", turned(0.9, Vec3::new(-6.0, 3.0, -5.0)), Vec3::new(4.0, 4.0, 0.5), 272, 0.5, None));
-		let mut scene = crate::scene::extract::extract(&model.into_document());
-		let environment = &mut scene.environment;
-		(environment.ambient, environment.outdoor_ambient) = (Vec3::splat(0.4), Vec3::splat(0.3));
-		let views: Vec<ViewRequest> = [([14.0, 10.0, 12.0], [0.0, 2.0, 0.0], 50.0), ([-9.0, 4.0, 11.0], [1.0, 2.5, 0.0], 70.0), ([0.0, 25.0, 0.5], [0.0, 0.0, 0.0], 40.0), ([3.0, 2.0, -12.0], [0.0, 3.0, 2.0], 60.0)]
-			.into_iter()
-			.map(|(eye, target, fov)| ViewRequest { width: 320, height: 200, camera: CameraSpec::LookAt { eye, target, fov }, bloom: false, ..Default::default() })
-			.collect();
-		let draw = |own_pass: bool| {
-			renderer.scene_depth_pass.store(own_pass, std::sync::atomic::Ordering::Relaxed);
-			renderer.render(&scene, &views).unwrap().0
-		};
-		let (copied, drawn) = (draw(false), draw(true));
-		renderer.scene_depth_pass.store(true, std::sync::atomic::Ordering::Relaxed);
-		for (index, (copied, drawn)) in copied.iter().zip(&drawn).enumerate() {
-			let differing = copied.rgba.chunks(4).zip(drawn.rgba.chunks(4)).filter(|(a, b)| a != b).count();
-			assert!(differing * 100 < copied.rgba.len() / 4, "view {index}: {differing} pixels differ between the prepass's first samples and the depth pass");
-		}
-		drop(renderer);
 	}
 }

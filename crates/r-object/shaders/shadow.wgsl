@@ -4,7 +4,6 @@
 // "Light grid"): the sky's visibility and the sun past the shadow maps.
 
 @group(0) @binding(2) var sun_moments: texture_2d<f32>;
-@group(0) @binding(3) var shadow_sampler: sampler_comparison;
 // the light grid, one texel per 4-stud voxel (render::lightgrid): the sky's visibility in r, the sun's light through
 // it in g (needs `linear_sampler` declared)
 @group(0) @binding(15) var light_grid: texture_3d<f32>;
@@ -184,8 +183,7 @@ fn light_grid_sky(position: vec3<f32>, normal: vec3<f32>) -> vec2<f32> {
 // (`sky.y`: frame.light_grid_scale.w, 0.986 with GlobalShadows on, within the client's box and 1 past it;
 // "region": a plate's top 0.985 of itself within it, 1.0 past it)
 fn flat_ambient_light(sky: vec2<f32>) -> vec3<f32> {
-	// (A + v max(O - A, 0) as max(A, O v + A (1 - v)): with Ambient black, or the grid open or closed, the old max(A, O v)
-	// to the bit)
+	// (A + v max(O - A, 0) as max(A, O v + A (1 - v)): with Ambient black, or the grid open or closed, max(A, O v) to the bit)
 	return max(frame.ambient.rgb, frame.outdoor_ambient.rgb * (sky.x * sky.y) + frame.ambient.rgb * (1.0 - sky.x));
 }
 

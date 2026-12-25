@@ -297,11 +297,7 @@ let asked = { text: null, runs: null };
 // Marks the rules whose words another member's page has too ("Reflections on smooth surfaces are sharp and concentrated", of a
 // MaterialVariant's, a TerrainDetail's and a SurfaceAppearance's RoughnessMap): quoting one does not tell whose it is
 export function markShared(rules) {
-	const runs = (quote) => {
-		const w = quote.split(' ');
-		const n = Math.min(QUOTED_WORDS, w.length);
-		return Array.from({ length: w.length - n + 1 }, (_, i) => w.slice(i, i + n).join(' '));
-	};
+	const runs = (quote) => wordRuns(quote.split(' '), Math.min(QUOTED_WORDS, quote.split(' ').length));
 	const members = new Map();
 	for (const { member, quote } of rules) if (member) for (const run of runs(quote)) members.set(run, (members.get(run) ?? new Set()).add(member));
 	for (const rule of rules) rule.shared = Boolean(rule.member) && runs(rule.quote).some((run) => members.get(run).size > 1);
@@ -409,8 +405,8 @@ export const NEEDS_SKY = "Needs Roblox's default sky from an install.";
 // makes its shots. A test whose comment and scene disagree is refused: one that skipped its comparison unannounced would count as a
 // match. Every comparison of a scene has a name that begins with `shows` or `judged`.
 export function needsInstall(test, source) {
-	const kinds = new Map([...source.matchAll(/\bstatic\s+(\w+)\s*:\s*Shot\s*=\s*Shot::(new|installed)(?:_through_its_camera|_at_gui_scale|_at)?\(/g)].map((m) => [m[1], m[2]]));
-	const makers = new Map([...source.matchAll(/\bconst fn (\w+)\([^)]*\)\s*->\s*Shot\s*\{\s*Shot::(new|installed)(?:_through_its_camera|_at_gui_scale|_at)?\(/g)].map((m) => [m[1], m[2]]));
+	const kinds = new Map([...source.matchAll(/\bstatic\s+(\w+)\s*:\s*Shot\s*=\s*Shot::(new|installed)(?:_through_its_camera|_at)?\(/g)].map((m) => [m[1], m[2]]));
+	const makers = new Map([...source.matchAll(/\bconst fn (\w+)\([^)]*\)\s*->\s*Shot\s*\{\s*Shot::(new|installed)(?:_through_its_camera|_at)?\(/g)].map((m) => [m[1], m[2]]));
 	for (const [, name, maker] of source.matchAll(/\bstatic\s+(\w+)\s*:\s*Drawn\s*=\s*Drawn::new\(\s*draws!\(\s*(\w+)\s*\)/g)) if (makers.has(maker)) kinds.set(name, makers.get(maker));
 	const read = [...test.body.matchAll(/\b([A-Z][A-Z0-9_]*)\s*\.\s*(?:shows|judged)\w*\(|\bshows_faces\(\s*&\s*([A-Z][A-Z0-9_]*)/g)].map((m) => m[1] ?? m[2]);
 	const unknown = read.filter((name) => !kinds.has(name));
@@ -505,7 +501,6 @@ const DIFFER_SHAPES = [
 	[/^its (\w+)'s (?:steps|contrast)\b/, (m) => `The pattern on its ${m[1]} is different.`],
 	[/^docs vs older measurement\b/, () => 'r-object follows an older measurement here, and the documentation says otherwise.'],
 	[/^Studio draws \w+ without the 2022 materials otherwise than with them\b/, () => 'Roblox has an older version of this material for places without the 2022 materials. r-object draws the 2022 one in both.'],
-	[/^r-object draws a (\w+) alike at every quality level/, (m) => `r-object draws a ${m[1]} alike at every quality level.`],
 	[/^r-object draws the clouds of every moment in one place/, () => 'The clouds stand still in r-object.'],
 ];
 export function knownToDiffer(ignore) {

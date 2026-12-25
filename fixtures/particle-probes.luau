@@ -17,9 +17,6 @@
 -- "fog" (x 3000, seen from -Z): opaque black, opaque white (Brightness 1) and additive white
 --   (Transparency 0.5) squares 40 to 160 studs from the camera, each the same size on screen, over a black
 --   Neon panel 2 studs behind (top row) or over nothing but a black Neon wall 400 studs off (bottom row).
--- "partial" (x 4000 on, 40 studs apart along X, each seen alone from -Z): 12 x 2 x 2 Cylinders along X
---   (EmissionDirection Top) at ShapePartial 1.1 to 5 and -0.25 to -2, Volume and Surface, 2000 faint
---   additive particles each where they spawn.
 -- "smoke" (x 5000, seen from -Z): black Smoke (Opacity 1, no rise) 90 studs from the camera over a black
 --   Neon panel and over a black Neon wall 400 studs off, and opaque black ParticleEmitter squares beside
 --   them.
@@ -225,24 +222,6 @@ return function(Context)
 					end
 				end
 			end
-		end
-	end
-
-	-- partial: Cylinders past ShapePartial 1 and below 0
-	do
-		local Model = Group("partial", Vector3.new(4000, 0, 0), nil)
-		Block(Model, "Backdrop", CFrame.new(4300, 0, 60), Vector3.new(800, 200, 1), Color3.new(0, 0, 0), Enum.Material.Neon)
-		local Cases = { { 1.1, "Volume" }, { 1.25, "Volume" }, { 1.5, "Volume" }, { 2, "Volume" }, { 3, "Volume" }, { 5, "Volume" }, { -0.25, "Volume" }, { -0.5, "Volume" }, { -1, "Volume" }, { -2, "Volume" }, { 1.5, "Surface" }, { 2, "Surface" }, { 3, "Surface" }, { -0.5, "Surface" } }
-		for Index, Case in Cases do
-			local Part = Block(Model, `p{Case[1]}-{Case[2]}-part`, CFrame.new(4000 + (Index - 1) * 40, 0, 0), Vector3.new(12, 2, 2), nil, nil, 1)
-			Emitter(Part, `p{Case[1]}-{Case[2]}`, 2000, {
-				Size = Constant(0.05),
-				LightEmission = 1,
-				Transparency = Constant(0.8),
-				Shape = Enum.ParticleEmitterShape.Cylinder,
-				ShapePartial = Case[1],
-				ShapeStyle = Enum.ParticleEmitterShapeStyle[Case[2]],
-			})
 		end
 	end
 

@@ -9,7 +9,6 @@
 // groups.json (each group's members and frames), for tools/analysis/exposure_attribution.py:
 //   cargo run -p r-object --release --example tools -- exposure_groups <exposure dir> [scale] [step] [frames] [name|parent]
 
-#[cfg(windows)]
 pub fn main() -> anyhow::Result<()> {
 	use std::collections::BTreeMap;
 	use std::sync::Arc;
@@ -118,6 +117,3 @@ pub fn main() -> anyhow::Result<()> {
 	println!("{} groups -> {}", groups.len(), out.display());
 	Ok(())
 }
-
-#[cfg(not(windows))]
-pub fn main() {}

@@ -14,11 +14,8 @@ use rbx_dom_weak::types::{Color3, Enum, Variant};
 use super::docs_light_tests::{Views, lighting};
 use super::*;
 use super::recorded_pictures::{Picture, Place, one_at_a_time};
-use super::recorded_scenes::Shot;
+use super::recorded_scenes::{MATCH, Shot, VIEW};
 use crate::scene::build::{ModelBuilder, PartSpec};
-
-/// What the board of recordings counts as a match (BOARD.md: pixels within 2 of 255).
-const MATCH: f32 = 2.0;
 
 struct Light {
 	class: &'static str,
@@ -75,9 +72,6 @@ fn night_with(parts: &[PartSpec], lights: &[Light], properties: &[(&'static str,
 	model.child(root, lighting(&all, vec![]));
 	crate::scene::extract::extract(&model.into_document())
 }
-
-/// The whole view the recordings were cut from (manifest.json: capture.view).
-const VIEW: (u32, u32) = (2880, 1620);
 
 /// A recorded scene as r-object draws it from the recording's camera, drawn once for all the tests that read it.
 pub(super) struct Recorded {
@@ -224,7 +218,7 @@ fn a_level_rounded_off_the_recording_is_refused() {
 	assert_recorded(&LOCAL_LIGHTS, &[([0.0, 0.0], [194.0625; 3]), ([1.0, 0.0], [194.0625; 3]), ([2.0, 0.0], [194.0625; 3]), ([3.0, 0.0], [194.1; 3])]);
 }
 
-/// Recording 3d-light/local-lights/2026-12-16-175822-88b69e: six lights and two blocks over one floor.
+/// Recording 3d-light/local-lights/2026-12-16-175822-88b69e (repeat 3): six lights and two blocks over one floor.
 fn local_lights() -> Scene {
 	let down = |class: &'static str, at: Vec3, brightness: f32, range: f32, angle: f32, color: [u8; 3], shadows: bool| Light { class, at, brightness, range, color, shadows, angle: Some(angle) };
 	let lights = [
@@ -243,7 +237,6 @@ static LOCAL_LIGHTS: Recorded = Recorded::new(Vec3::new(0.0, 26.0, 26.0), Vec3::
 
 /// PointLight.Range 10, PointLight.Brightness 1, white, three studs over the floor. Points: right under the light, 3 studs to
 /// the left, 2 to the right, and 4 to the right where the warm light's edge adds to it.
-/// Recording: 3d-light/local-lights/2026-12-16-175822-88b69e (repeat 3).
 #[test]
 fn recorded_point_light_of_range_10() {
 	assert_recorded(&LOCAL_LIGHTS, &[([-18.0, -10.0], [224.625; 3]), ([-21.0, -10.0], [206.375; 3]), ([-16.0, -10.0], [215.5625; 3]), ([-14.0, -10.0], [215.375, 209.0, 201.0])]);
@@ -251,7 +244,6 @@ fn recorded_point_light_of_range_10() {
 
 /// PointLight.Brightness 4 and PointLight.Color (255, 200, 120): the colour goes to white where the light is strongest.
 /// Points: right under the light, 4 and 8 studs to its left, 8 studs out on the slant, and 8 and 12 studs towards the camera.
-/// Recording: 3d-light/local-lights/2026-12-16-175822-88b69e (repeat 3).
 #[test]
 fn recorded_bright_warm_point_light() {
 	let points = [
@@ -267,7 +259,6 @@ fn recorded_bright_warm_point_light() {
 
 /// PointLight.Shadows true with PointLight.Range 20 and PointLight.Color (120, 180, 255). Points: right under the light, 6 and 10
 /// studs towards the camera, and 9 studs out on the slant.
-/// Recording: 3d-light/local-lights/2026-12-16-175822-88b69e (repeat 3).
 #[test]
 fn recorded_blue_point_light_with_shadows() {
 	let points = [([18.0, -10.0], [171.0, 225.0, 247.0]), ([18.0, -4.0], [121.25, 188.3125, 230.0]), ([18.0, 0.0], [91.1875, 157.3125, 209.9375]), ([14.0, -2.0], [118.9375, 186.0625, 228.6875])];
@@ -276,7 +267,6 @@ fn recorded_blue_point_light_with_shadows() {
 
 /// SpotLight.Angle 110, SpotLight.Range 14, SpotLight.Brightness 2, SpotLight.Shadows true, eight studs over the floor: how
 /// its light falls off towards the cone's edge. Points: the cone's middle, 2, 4, 6 and 8 studs to its left, and 4 studs behind it.
-/// Recording: 3d-light/local-lights/2026-12-16-175822-88b69e (repeat 3).
 #[test]
 fn recorded_wide_spot_light() {
 	let points = [
@@ -290,7 +280,7 @@ fn recorded_wide_spot_light() {
 	assert_recorded(&LOCAL_LIGHTS, &points);
 }
 
-/// Recording 3d-light/point-light-variants/2026-12-16-175910-be90ef: six PointLights over one floor.
+/// Recording 3d-light/point-light-variants/2026-12-16-175910-be90ef (repeat 1): six PointLights over one floor.
 fn variants() -> Scene {
 	let lights = [
 		point(-36.0, 3.0, -18.0, 2.0, 16.0, WHITE, false),
@@ -306,21 +296,18 @@ fn variants() -> Scene {
 static VARIANTS: Recorded = Recorded::new(Vec3::new(0.0, 160.0, 40.0), Vec3::ZERO, 55.0, variants);
 
 /// PointLight.Range 16 and PointLight.Brightness 2, white. Points: right under the light, and 4, 8 and 11 studs out.
-/// Recording: 3d-light/point-light-variants/2026-12-16-175910-be90ef (repeat 1).
 #[test]
 fn recorded_point_light_of_range_16() {
 	assert_recorded(&VARIANTS, &[([-36.0, -18.0], [249.5625, 249.5625, 249.5]), ([-32.0, -18.0], [232.0625; 3]), ([-28.0, -18.0], [206.0; 3]), ([-25.0, -18.0], [187.8125; 3])]);
 }
 
 /// PointLight.Brightness 4, white: twice the light of the same PointLight at 2. Points: right under it, and 4, 8 and 11 studs out.
-/// Recording: 3d-light/point-light-variants/2026-12-16-175910-be90ef (repeat 1).
 #[test]
 fn recorded_point_light_of_brightness_4() {
 	assert_recorded(&VARIANTS, &[([36.0, -18.0], [255.0; 3]), ([32.0, -18.0], [254.0; 3]), ([28.0, -18.0], [238.0625; 3]), ([25.0, -18.0], [227.0; 3])]);
 }
 
 /// PointLight.Color (255, 200, 120) at PointLight.Brightness 2. Points: right under the light, and 4, 8 and 11 studs out.
-/// Recording: 3d-light/point-light-variants/2026-12-16-175910-be90ef (repeat 1).
 #[test]
 fn recorded_warm_point_light() {
 	let points = [([0.0, -18.0], [250.0625, 240.1875, 185.25]), ([4.0, -18.0], [231.9375, 206.5, 125.3125]), ([8.0, -18.0], [205.75, 169.5, 87.0]), ([11.0, -18.0], [187.4375, 147.6875, 70.3125])];
@@ -328,14 +315,13 @@ fn recorded_warm_point_light() {
 }
 
 /// PointLight.Shadows true, white, Range 16, with nothing in the light's way. Points: right under it, and 4, 8 and 11 studs out.
-/// Recording: 3d-light/point-light-variants/2026-12-16-175910-be90ef (repeat 1).
 #[test]
 fn recorded_point_light_with_shadows() {
 	assert_recorded(&VARIANTS, &[([0.0, 18.0], [252.375; 3]), ([4.0, 18.0], [232.0; 3]), ([8.0, 18.0], [204.6875; 3]), ([11.0, 18.0], [182.3125; 3])]);
 }
 
-/// Recording 3d-light/point-light-peak/2026-12-16-175858-ddb074: lights 1, 2, 4 and 7 studs over four floors, two of SmoothPlastic
-/// and two of Plastic (which the tests do not read: they have no Plastic texture to draw it with).
+/// Recording 3d-light/point-light-peak/2026-12-16-175858-ddb074 (repeat 2): lights 1, 2, 4 and 7 studs over four floors, two of
+/// SmoothPlastic and two of Plastic (which the tests do not read: they have no Plastic texture to draw it with).
 fn peaks() -> Scene {
 	let row = |z: f32, brightness: f32, range: f32| [(-54.0, 1.0), (-18.0, 2.0), (18.0, 4.0), (54.0, 7.0)].map(|(x, height)| point(x, height, z, brightness, range, WHITE, false));
 	let lights: Vec<Light> = [(-44.0, 2.0, 16.0), (-8.0, 2.0, 16.0), (20.0, 1.0, 8.0), (40.0, 1.0, 8.0)].into_iter().flat_map(|(z, brightness, range)| row(z, brightness, range)).collect();
@@ -347,7 +333,6 @@ static PEAKS: Recorded = Recorded::new(Vec3::new(0.0, 228.0, 53.0), Vec3::new(0.
 
 /// PointLight.Range 16 at heights of 1, 2, 4 and 7 studs: how bright the floor gets. Points: right under each
 /// light, and 8 studs beside the one 1 stud up, 2, 4 and 8 beside the others.
-/// Recording: 3d-light/point-light-peak/2026-12-16-175858-ddb074 (repeat 2).
 #[test]
 fn recorded_floor_under_lights_of_range_16() {
 	let points = [
@@ -371,7 +356,6 @@ fn recorded_floor_under_lights_of_range_16() {
 
 /// PointLight.Range 8 at heights of 2, 4 and 7 studs. Points: right under each light, 2 studs beside the first two, and 4 beside
 /// the second and the third (there past the third's reach).
-/// Recording: 3d-light/point-light-peak/2026-12-16-175858-ddb074 (repeat 2).
 #[test]
 fn recorded_floor_under_lights_of_range_8() {
 	let points = [

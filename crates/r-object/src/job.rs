@@ -1367,6 +1367,11 @@ mod tests {
 	use super::*;
 	use std::time::SystemTime;
 
+	/// A job of no input with every field at its default, for a test to set those it is about.
+	fn default_job() -> Job {
+		serde_json::from_value(serde_json::json!({ "input": "" })).unwrap()
+	}
+
 	/// `--no-billboards` leaves out a scene's BillboardGuis and keeps its SurfaceGuis.
 	#[test]
 	fn no_billboards_keeps_surface_guis() {
@@ -1463,25 +1468,10 @@ mod tests {
 			let camera = CameraSpec::LookAt { eye: [0.0, 0.0, -9.0], target: [0.0; 3], fov: 50.0 };
 			Job {
 				input: input.display().to_string(),
-				select: None,
 				out: Some(state.join(name)),
 				views: vec![NamedView { name: "front".into(), view: ViewRequest { width: 96, height: 96, camera, ..Default::default() } }],
-				no_png: false,
-				compact_png: false,
-				materials_from: None,
-				lighting_from: None,
-				playback: None,
-				playback_file: None,
-				playback_overlay: None,
-				playback_time: None,
-				frame: None,
-				focus: None,
-				collision: None,
-				map: None,
-				cost: None,
 				relative_to: relative_to.map(Path::to_path_buf),
-				alone: None,
-				no_billboards: false,
+				..default_job()
 			}
 		};
 		let gpu = crate::render::test_gpu();
@@ -1569,25 +1559,10 @@ mod tests {
 			let camera = CameraSpec::LookAt { eye: [0.0, 1.0, -10.0], target: [0.0; 3], fov: 50.0 };
 			let job = Job {
 				input: input.display().to_string(),
-				select: None,
 				out: Some(state.join(format!("{name}-{}", if collision.is_some() { "collision" } else { "plain" }))),
 				views: vec![NamedView { name: "front".into(), view: ViewRequest { width: 64, height: 64, camera, ..Default::default() } }],
-				no_png: false,
-				compact_png: false,
-				materials_from: None,
-				lighting_from: None,
-				playback: None,
-				playback_file: None,
-				playback_overlay: None,
-				playback_time: None,
-				frame: None,
-				focus: None,
 				collision,
-				map: None,
-				cost: None,
-				relative_to: None,
-				alone: None,
-				no_billboards: false,
+				..default_job()
 			};
 			let result = run(&renderer, &scenes, &job).unwrap();
 			(result.parts, std::fs::read(result.views[0].file.as_ref().unwrap()).unwrap())
@@ -1620,25 +1595,11 @@ mod tests {
 		let view = |name: &str, z: f32| NamedView { name: name.into(), view: ViewRequest { width: 96, height: 96, ids: true, camera: CameraSpec::LookAt { eye: [0.0, 0.0, z], target: [0.0; 3], fov: 40.0 }, ..Default::default() } };
 		let job = |alone: &str| Job {
 			input: input.display().to_string(),
-			select: None,
 			out: Some(state.join("out")),
 			views: vec![view("front", -12.0), view("back", 12.0)],
 			no_png: true,
-			compact_png: false,
-			materials_from: None,
-			lighting_from: None,
-			playback: None,
-			playback_file: None,
-			playback_overlay: None,
-			playback_time: None,
-			frame: None,
-			focus: None,
-			collision: None,
-			map: None,
-			cost: None,
-			relative_to: None,
 			alone: Some(alone.into()),
-			no_billboards: false,
+			..default_job()
 		};
 		let result = run(&renderer, &SceneCache::default(), &job("Model.Subject")).unwrap();
 		let [front, back] = [result.views[0].alone.unwrap(), result.views[1].alone.unwrap()];
@@ -1721,28 +1682,13 @@ mod tests {
 		let render_model = |model: &Path, out: PathBuf| -> Vec<u8> {
 			let job = Job {
 				input: model.display().to_string(),
-				select: None,
 				out: Some(out),
 				views: vec![NamedView {
 					name: "front".into(),
 					view: ViewRequest { width: 96, height: 96, background: Background::Color([0.0, 0.0, 0.0]), ..Default::default() },
 				}],
-				no_png: false,
-				compact_png: false,
-				materials_from: None,
-				lighting_from: None,
-				playback: None,
-				playback_file: None,
-				playback_overlay: None,
-				playback_time: None,
 				frame: Some([[-8.0, -8.0, -1.0], [8.0, 8.0, 1.0]]),
-				focus: None,
-				collision: None,
-				map: None,
-				cost: None,
-				relative_to: None,
-				alone: None,
-				no_billboards: false,
+				..default_job()
 			};
 			let result = run(&renderer, &scenes, &job).unwrap();
 			std::fs::read(result.views[0].file.as_ref().unwrap()).unwrap()
@@ -1926,7 +1872,6 @@ mod tests {
 		};
 		let job = Job {
 			input: rbxm.display().to_string(),
-			select: None,
 			out: Some(state.join("out")),
 			views: vec![NamedView {
 				name: "front".into(),
@@ -1940,21 +1885,9 @@ mod tests {
 				},
 			}],
 			no_png: true,
-			compact_png: false,
-			materials_from: None,
-			lighting_from: None,
-			map: None,
-			playback: None,
 			playback_file: Some(playback_path),
-			playback_overlay: None,
-			playback_time: None,
-			alone: None,
-			no_billboards: false,
-			collision: None,
 			cost: Some(std::mem::take(&mut cost)),
-			relative_to: None,
-			focus: None,
-			frame: None,
+			..default_job()
 		};
 		let err = run(&renderer, &scenes, &job).expect_err("--edits with playbackFile must not silently reload bare file without playback");
 		assert!(err.to_string().contains("not a playback"), "unexpected error: {err:#}");
@@ -2145,25 +2078,10 @@ mod tests {
 		};
 		let job = |out: &str, views: std::ops::Range<usize>| Job {
 			input: input.display().to_string(),
-			select: None,
 			out: Some(state.join(out)),
 			views: views.map(view).collect(),
-			no_png: false,
-			compact_png: false,
-			materials_from: None,
-			lighting_from: None,
-			playback: None,
-			playback_file: None,
-			playback_overlay: None,
-			playback_time: None,
-			frame: None,
-			focus: None,
-			collision: None,
-			map: None,
-			cost: None,
-			relative_to: None,
 			alone: Some("Model.Block".into()),
-			no_billboards: false,
+			..default_job()
 		};
 		assert!(VIEWS > view_window(VIEWS), "the long job draws in windows");
 		let scenes = SceneCache::default();
@@ -2215,25 +2133,9 @@ mod tests {
 		let out = state.join("out");
 		let job = Job {
 			input: input.display().to_string(),
-			select: None,
 			out: Some(out.clone()),
 			views: vec![NamedView { name: "front".into(), view: ViewRequest { width, height, ids: true, bloom: false, camera: CameraSpec::LookAt { eye: eye.to_array(), target: aim.to_array(), fov }, ..Default::default() } }],
-			no_png: false,
-			compact_png: false,
-			materials_from: None,
-			lighting_from: None,
-			playback: None,
-			playback_file: None,
-			playback_overlay: None,
-			playback_time: None,
-			frame: None,
-			focus: None,
-			collision: None,
-			map: None,
-			cost: None,
-			relative_to: None,
-			alone: None,
-			no_billboards: false,
+			..default_job()
 		};
 		let result = run(&renderer, &SceneCache::default(), &job).unwrap();
 		assert_eq!(result.views[0].depth_file.as_deref(), Some(out.join("front.depth.png").as_path()));

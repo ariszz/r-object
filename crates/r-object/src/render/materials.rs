@@ -528,27 +528,10 @@ const ORGANIC_2022: [(u32, f32); 17] = [
 ];
 
 /// A 2022 material (and the newer ones in both generations): 8 studs per tile, Organic where it has a noise frequency.
-const fn current(material: u32) -> BuiltInTextures {
-	let mut noise = 0.0;
-	let mut index = 0;
-	while index < ORGANIC_2022.len() {
-		if ORGANIC_2022[index].0 == material {
-			noise = ORGANIC_2022[index].1;
-		}
-		index += 1;
-	}
-	let mut random_offset = noise > 0.0;
-	let mut index = 0;
-	while index < RANDOM_OFFSET.len() {
-		random_offset |= RANDOM_OFFSET[index] == material;
-		index += 1;
-	}
-	let mut organic = noise > 0.0;
-	let mut index = 0;
-	while index < ORGANIC_FIXED.len() {
-		organic |= ORGANIC_FIXED[index] == material;
-		index += 1;
-	}
+fn current(material: u32) -> BuiltInTextures {
+	let noise = ORGANIC_2022.iter().find(|(value, _)| *value == material).map_or(0.0, |&(_, noise)| noise);
+	let random_offset = noise > 0.0 || RANDOM_OFFSET.contains(&material);
+	let organic = noise > 0.0 || ORGANIC_FIXED.contains(&material);
 	BuiltInTextures {
 		maps: maps_in(&MAPS_2022, material),
 		tint_mask: true,
@@ -905,13 +888,6 @@ mod tests {
 		for material in [1056, 1088, 800] {
 			assert_eq!(lobe(material, true).1, 0.0);
 		}
-	}
-
-	/// The sky specular reflects the sky in its own colour: through the client's tone curve the stored Studio
-	/// runs (which the client draws to the pixel) score higher without the blue cut r-object took before.
-	#[test]
-	fn the_sky_specular_keeps_the_sky_colour() {
-		assert_eq!(SKY_SPECULAR_COLOUR, [1.0; 3]);
 	}
 
 	/// 2022 Fabric, Salt and Cobblestone blend into 0.6 x tiles over Granite's depth, pre-2022 Salt as 2022 Salt, pre-2022

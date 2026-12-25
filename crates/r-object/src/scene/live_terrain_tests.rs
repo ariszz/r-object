@@ -8,26 +8,10 @@ use rbx_dom_weak::{InstanceBuilder, WeakDom, ustr};
 
 use super::{Live, Mode};
 use crate::scene::load::Document;
+use crate::scene::terrain::tests::{GRASS, ROCK, fill, full};
 use crate::scene::terrain::{self, Cell, SlotEntry, VOXELS, Voxels};
 use crate::scene::typed_delta::{TypedDeltaAction, TypedDeltaFrame, TypedDeltaInstance, TypedDeltaTarget, TypedDeltaValue};
 use crate::scene::Part;
-
-const GRASS: u8 = 2;
-const ROCK: u8 = 8;
-
-fn fill(voxels: &mut Voxels, low: IVec3, high: IVec3, cell: Cell) {
-	for x in low.x..=high.x {
-		for y in low.y..=high.y {
-			for z in low.z..=high.z {
-				voxels.set(IVec3::new(x, y, z), cell);
-			}
-		}
-	}
-}
-
-fn full(slot: u8) -> Cell {
-	Cell { slot, solid: 255, liquid: 0 }
-}
 
 /// The chunks of `to` that differ from `from`, one that emptied as Air, and all its slot entries: a typed take's terrain
 fn changed(from: &Voxels, to: &Voxels) -> Vec<u8> {

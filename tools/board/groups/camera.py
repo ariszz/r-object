@@ -1,7 +1,7 @@
 """The camera: FieldOfView from 1 to 120, the near plane cutting through a part, straight up and straight down,
 scenes far from the origin (float precision), and odd aspect ratios and picture sizes."""
 
-from kit import camera, case, cf, c3, e, floor, part, rng, v3
+from kit import camera, case, cf, c3, e, part, rng, v3
 
 TITLE = "Camera, precision and picture size"
 ORDER = 27

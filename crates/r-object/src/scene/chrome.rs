@@ -1012,11 +1012,6 @@ pub fn keeps_live_health(document: &Document) -> bool {
 	root_child(document, "StarterGui").is_some()
 }
 
-/// A JSON value a playback holds as a number.
-fn number(value: &serde_json::Value) -> Option<f64> {
-	value.as_f64()
-}
-
 /// A stat's value and class as the player list reads it; None for a class the list leaves out.
 fn stat(instance: &Instance) -> Option<Stat> {
 	// (a constrained value keeps its value as ConstrainedValue, `value` in the file; a playback's set writes Value)
@@ -1243,10 +1238,10 @@ struct HumanoidSteps {
 /// ~StarterGui; an older one wrote the engine's default, and is drawn at full health).
 fn humanoid_steps(document: &Document, resolved: &Resolved, humanoid: Ref, parent: Steps<Ref>) -> HumanoidSteps {
 	let instance = document.dom.get_by_ref(humanoid);
-	let file_max = instance.map_or(100.0, |instance| resolved.file_value(humanoid, "MaxHealth").as_ref().and_then(number).unwrap_or_else(|| props::f32(instance, "MaxHealth", 100.0) as f64));
+	let file_max = instance.map_or(100.0, |instance| resolved.file_value(humanoid, "MaxHealth").as_ref().and_then(serde_json::Value::as_f64).unwrap_or_else(|| props::f32(instance, "MaxHealth", 100.0) as f64));
 	let file_health = instance.filter(|_| keeps_live_health(document)).map_or(file_max, |instance| props::f32(instance, "Health_XML", file_max as f32) as f64);
 	// (a value r-object cannot read is the file's)
-	let steps = |property: &str, file: f64| Steps { file, changes: resolved.steps(humanoid, property).iter().map(|(at, value)| (*at, number(value).unwrap_or(file))).collect() };
+	let steps = |property: &str, file: f64| Steps { file, changes: resolved.steps(humanoid, property).iter().map(|(at, value)| (*at, value.as_f64().unwrap_or(file))).collect() };
 	HumanoidSteps { parent, health: steps("Health", file_health), max: steps("MaxHealth", file_max) }
 }
 

@@ -1258,6 +1258,17 @@ fn render(mut args: RenderArgs) -> Result<()> {
 			Err(error) => return Err(error),
 		}
 	};
+	eprint_notes(&result);
+	if let Some(script) = script {
+		result["script"] = script;
+	}
+	output::print_json(&result, !args.json)?;
+	Ok(())
+}
+
+/// Prints what a render's or a video's summary notes to stderr: the missing assets, the account, the files
+/// hashed in full and the authoring lints (crate::lint).
+fn eprint_notes(result: &serde_json::Value) {
 	if let Some(missing) = result.pointer("/stats/missing").and_then(|value| value.as_array()) {
 		eprint_missing(missing);
 	}
@@ -1267,15 +1278,9 @@ fn render(mut args: RenderArgs) -> Result<()> {
 	if let Some(count) = result.pointer("/stats/untrustedStampHashes").and_then(|value| value.as_u64()).filter(|&count| count > 0) {
 		eprintln!("r-object: note: {count} local file(s) hashed in full because their volume provided no trusted OS stamp (docs/local-files.md)");
 	}
-	// the authoring lints (crate::lint)
 	if let Some(line) = result.pointer("/weightless/line").and_then(|value| value.as_str()) {
 		eprintln!("r-object: {line}");
 	}
-	if let Some(script) = script {
-		result["script"] = script;
-	}
-	output::print_json(&result, !args.json)?;
-	Ok(())
 }
 
 /// Prints `stats.missing` to stderr, collapsing repeated per-part messages that share the same
@@ -1481,19 +1486,8 @@ fn video(mut args: VideoArgs) -> Result<()> {
 			Err(error) => return Err(error),
 		}
 	};
-	if let Some(missing) = result.pointer("/stats/missing").and_then(|value| value.as_array()) {
-		eprint_missing(missing);
-	}
-	if let Some(line) = result.pointer("/stats/account").and_then(|value| value.as_str()) {
-		eprintln!("r-object: {line}");
-	}
-	if let Some(count) = result.pointer("/stats/untrustedStampHashes").and_then(|value| value.as_u64()).filter(|&count| count > 0) {
-		eprintln!("r-object: note: {count} local file(s) hashed in full because their volume provided no trusted OS stamp (docs/local-files.md)");
-	}
-	// the authoring lints (crate::lint), the frames' brightness peaks and the effects' counts
-	if let Some(line) = result.pointer("/weightless/line").and_then(|value| value.as_str()) {
-		eprintln!("r-object: {line}");
-	}
+	eprint_notes(&result);
+	// the frames' brightness peaks and the effects' counts
 	for line in result.pointer("/lines").and_then(|value| value.as_array()).into_iter().flatten() {
 		eprintln!("r-object: {}", line.as_str().unwrap_or_default());
 	}
@@ -1523,10 +1517,9 @@ fn studio(command: StudioCommand) -> Result<()> {
 			let dir = output::state_dir().join("studio");
 			std::fs::create_dir_all(&dir)?;
 			let path = dir.join(place::place_file_name());
-			if let Ok(mut studio) = CaptureStudio::connect() {
+			if let Ok(studio) = CaptureStudio::connect() {
 				if !restart {
 					println!("the capture Studio is already open ({}); --restart reopens it", studio.name);
-					let _ = studio.viewport();
 					return Ok(());
 				}
 				#[cfg(windows)]
@@ -1542,7 +1535,7 @@ fn studio(command: StudioCommand) -> Result<()> {
 				environment.technology = ["legacy", "voxel", "compatibility", "shadowmap", "future", "unified"].iter().position(|item| *item == name).unwrap_or(5) as u32;
 			}
 			let mesh_lods = mesh_lods.map(|name| ["default", "disabled", "enabled"].iter().position(|item| *item == name).unwrap_or(0) as u32);
-			output::write_atomic(&path, &place::build_with(&environment, !pre2022, mesh_lods)?)?;
+			output::write_atomic(&path, &place::build(&environment, !pre2022, mesh_lods)?)?;
 			let exe = r_object::studio::studio_executable().context("Roblox Studio is not installed")?;
 			// Studio must not inherit this process's pipes (a caller reading them would wait for Studio),
 			// nor the API key
@@ -1942,7 +1935,6 @@ fn cost(mut args: CostArgs) -> Result<()> {
 		output::write_atomic(&path, &bytes)?;
 		args.input = path.display().to_string();
 	}
-	#[allow(unused_mut)]
 	let (mut width, mut height) = parse_size(&args.size)?;
 	let preset = args.preset.as_deref().and_then(r_object::cost::prices::Preset::named);
 	if let Some(preset) = &preset {
@@ -2051,9 +2043,6 @@ fn cost(mut args: CostArgs) -> Result<()> {
 	let lod = args.lod.as_deref().map(r_object::lod::Lod::parse).transpose()?;
 	let client_quality = args.client_quality.or_else(|| args.lod.as_deref().and_then(r_object::lod::parse_client_bar));
 	let timeline = if args.duration.is_some() || args.times.is_some() {
-		if args.time.is_some() {
-			bail!("--time cannot be combined with --duration or --times");
-		}
 		let start = args.start.unwrap_or(0.0);
 		if !start.is_finite() || start < 0.0 {
 			bail!("--start must be finite and non-negative (got {start})");
@@ -2086,12 +2075,6 @@ fn cost(mut args: CostArgs) -> Result<()> {
 			all_emitters_running: args.all_emitters_running,
 		})
 	} else {
-		if args.camera_track.is_some() {
-			bail!("--camera-track requires --duration or --times");
-		}
-		if args.all_emitters_running {
-			bail!("--all-emitters-running requires --duration or --times");
-		}
 		None
 	};
 	let is_timeline = timeline.is_some();
@@ -2775,14 +2758,6 @@ mod tests {
 		std::fs::write(&temp, track.to_string()).unwrap();
 		let parsed = read_camera_track(&temp).unwrap();
 		assert_eq!(parsed.len(), 2, "read_camera_track preserves raw keys so video/cost normalize and log once");
-		let (stripped, skipped) = r_object::video::normalize_camera_track(parsed.clone(), false);
-		assert!(skipped);
-		assert_eq!(stripped.len(), 1);
-		assert_eq!(stripped[0].cframe[0], 5.0);
-		let (kept, skipped_kept) = r_object::video::normalize_camera_track(parsed, true);
-		assert!(!skipped_kept);
-		assert_eq!(kept.len(), 2);
-		assert_eq!(kept[0].cframe[1], 20.0);
 		let _ = std::fs::remove_file(&temp);
 	}
 

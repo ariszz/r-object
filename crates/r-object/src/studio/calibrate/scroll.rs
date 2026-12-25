@@ -5,13 +5,10 @@ use glam::{Affine3A, Vec3};
 use rbx_dom_weak::types::{ContentId, Enum, Variant};
 
 use super::timeline::{Timeline, register};
-use super::{BeamProperties, Experiment, Run, add_beam, dark};
+use super::{BeamProperties, Experiment, Run, add_beam, dark, particles::ARROW};
 use crate::render::camera::CameraSpec;
 use crate::scene::build::{ModelBuilder, PartSpec};
 use crate::scene::playback::{Action, Playback, Tween, TweenKey};
-
-/// The arrow pointer: asymmetric both ways, so a shift of the pattern shows which way and how far.
-const ARROW: &str = "rbxasset://textures/ArrowCursor.png";
 
 /// The beams' rows, from the top: (label, TextureMode, TextureLength, TextureSpeed, enabled at first).
 const ROWS: [(&str, u32, f32, f32, bool); 10] = [

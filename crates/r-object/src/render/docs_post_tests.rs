@@ -306,11 +306,7 @@ fn across_a_bright_bar(views: &Views, effects: Vec<InstanceBuilder>) -> Vec<f32>
 	views.draw(&scene, &request)[644 * 202..644 * 203].iter().map(|pixel| pixel[1]).collect()
 }
 
-/// Whether the pixels left of the bar's edge and from the edge in are within 2 levels of 255 of the `recorded` ones.
-fn shows_as_recorded(what: &str, row: &[f32], outside: &[f32], inside: &[f32]) {
-	shows_within(2.0, what, row, outside, inside);
-}
-
+/// Whether the pixels left of the bar's edge and from the edge in are within `levels` of 255 of the recorded ones.
 fn shows_within(levels: f32, what: &str, row: &[f32], outside: &[f32], inside: &[f32]) {
 	for (by, level) in outside.iter().enumerate() {
 		let got = row[319 - by];
@@ -335,7 +331,7 @@ fn a_bars_glow_is_the_one_studio_draws() {
 	for (size, recorded) in RECORDED {
 		let effects = size.map(|size| effect("BloomEffect", &[("Intensity", 1.0f32.into()), ("Size", size.into()), ("Threshold", 2.0f32.into())]));
 		let row = across_a_bright_bar(&views, effects.into_iter().collect());
-		shows_as_recorded(&format!("Size {size:?}"), &row, &recorded, &[]);
+		shows_within(2.0, &format!("Size {size:?}"), &row, &recorded, &[]);
 		assert!(row[320] > 250.0 && row[335] > 250.0, "Size {size:?}: the bar shows from pixel 320 to 336");
 	}
 }

@@ -10,7 +10,6 @@
 //! for statistics over the subject alone). `R_OBJECT_RERENDER_STRIP=<Class>,...` leaves out the instances
 //! of those classes (e.g. what r-object drew before a feature, `Shirt,Pants`).
 
-#[cfg(windows)]
 pub fn main() -> anyhow::Result<()> {
 	use std::sync::Arc;
 
@@ -58,6 +57,3 @@ pub fn main() -> anyhow::Result<()> {
 	println!("{} runs -> {}", experiment.runs.len(), out.display());
 	Ok(())
 }
-
-#[cfg(not(windows))]
-pub fn main() {}

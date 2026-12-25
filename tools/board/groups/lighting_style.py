@@ -2,7 +2,7 @@
 at dusk, lamps at night, a room lit through its window and by a lamp, and a row of reflective materials. Every
 combination on every scene, so how far a client's picture moves with each switch shows against one fixed scene."""
 
-from kit import KEPT_AT_TEXTURED, KEPT_AT_VARIANT, c3, camera, case, cf, e, floor, inst, lighting, part, textured, v3
+from kit import c3, camera, case, cf, e, floor, inst, kept_after_light_grid, lighting, part, v3
 
 TITLE = "Technology x LightingStyle x PrioritizeLightingQuality"
 ORDER = 14
@@ -65,14 +65,6 @@ SCENES = {
 	"room": (room, 15.5, camera((4.5, 4.5, 4), (-1, 2, -3), 70)),
 	"shiny": (shiny, 14.5, camera((0, 3, 7), (0, 0.9, 0), 45)),
 }
-
-
-def kept_after_light_grid(c, grid_kept):
-	"""The frame a case kept after a Technology change keeps: the light grid's settle, or a textured case's later frame
-	when its scene shows network textures (kit.case), whichever is later."""
-	kept = max(grid_kept, {"variant": KEPT_AT_VARIANT, "textured": KEPT_AT_TEXTURED}.get(textured(c["context"]), 0))
-	c["settle"] = kept - 30 * (c["frames"] - 1)
-	return c
 
 
 def cases():

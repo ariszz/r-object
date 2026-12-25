@@ -67,25 +67,10 @@ pub struct Asset {
 	pub tag: Option<String>,
 }
 
-/// A digest algorithm this crate computes. Roblox's page names none; `blake3-128` is the one the
+/// The `blake3-128` digest: the first 16 bytes of BLAKE3. Roblox's page names no algorithm; this is the one the
 /// draft readers and writers use, and the one a property's reference to an object is written in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Digest {
-	/// The first 16 bytes of BLAKE3.
-	Blake3_128,
-}
-
-impl Digest {
-	pub(crate) fn named(algorithm: &str) -> Option<Self> {
-		algorithm.eq_ignore_ascii_case(BLAKE3_128).then_some(Self::Blake3_128)
-	}
-
-	pub(crate) fn hex(self, bytes: &[u8]) -> String {
-		let hash = blake3::hash(bytes).to_hex();
-		match self {
-			Self::Blake3_128 => hash[..32].to_owned(),
-		}
-	}
+pub(crate) fn digest_hex(bytes: &[u8]) -> String {
+	blake3::hash(bytes).to_hex()[..32].to_owned()
 }
 
 /// Digests name ZIP members, so they stay lowercase hex whatever the algorithm.
@@ -339,28 +324,6 @@ mod tests {
 	const DIGEST: &str = "00112233445566778899aabbccddeeff";
 
 	#[test]
-	fn the_specifications_example_parses() {
-		let text = format!(
-			"{HEADER}\n{}\n{}\n{}\n{}\n{}\n",
-			r#"{"kind":"package","type":"place","place":"Place.rbxl"}"#,
-			format_args!(r#"{{"kind":"content","path":"Place.rbxl","objectDigest":"{DIGEST}"}}"#),
-			format_args!(r#"{{"kind":"content","path":"Scripts/Main.luau","objectDigest":"{DIGEST}"}}"#),
-			r#"{"kind":"content","path":"Models/Tree","asset":{"id":1818,"version":3}}"#,
-			format_args!(r#"{{"kind":"content","asset":{{"id":2020,"version":1}},"objectDigest":"{DIGEST}"}}"#),
-		);
-		let (manifest, warnings) = parse(&text).unwrap();
-		assert_eq!(manifest.version, 1);
-		assert_eq!(manifest.digest_algorithm, "blake3-128");
-		assert_eq!(manifest.package.kind, "place");
-		assert_eq!(manifest.package.place.as_deref(), Some("Place.rbxl"));
-		assert_eq!(manifest.content.len(), 4);
-		assert_eq!(manifest.content[2].asset, Some(Asset { id: 1818, version: Some(3), tag: None }));
-		assert_eq!(manifest.content[2].object_digest, None);
-		assert_eq!(manifest.content[3].path, None);
-		assert!(warnings.is_empty(), "{warnings:?}");
-	}
-
-	#[test]
 	fn a_model_package_needs_no_place() {
 		let text = format!("{HEADER}\r\n{}\r\n", r#"{"kind": "package", "type":"model"}"#);
 		let (manifest, _) = parse(&text).unwrap();
@@ -426,16 +389,9 @@ mod tests {
 	}
 
 	#[test]
-	fn digests_are_named_by_algorithm() {
-		assert_eq!(Digest::named("blake3-128"), Some(Digest::Blake3_128));
-		assert_eq!(Digest::named("BLAKE3-128"), Some(Digest::Blake3_128));
-		// names nobody has defined are not guessed at: what a property's 16-byte reference would mean
-		// under them is unknown
-		for unknown in ["blake3", "blake3-256", "sha256", ""] {
-			assert_eq!(Digest::named(unknown), None, "{unknown}");
-		}
+	fn a_digest_is_the_first_16_bytes_of_blake3() {
 		// BLAKE3's published test vector for the empty input
-		assert_eq!(Digest::Blake3_128.hex(b""), "af1349b9f5f9a1a6a0404dea36dcc949");
+		assert_eq!(digest_hex(b""), "af1349b9f5f9a1a6a0404dea36dcc949");
 	}
 
 	#[test]

@@ -4,7 +4,7 @@
 //! can aggregate conventions (winding, tangent frames) over many meshes. Per-vertex checks look at
 //! the vertices the highest-detail LOD uses, which is what a renderer draws.
 
-use crate::{Mesh, MeshFormat};
+use crate::Mesh;
 
 /// How bad a failed check is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -47,18 +47,10 @@ pub struct Stats {
 	pub non_finite: usize,
 	/// Vertices outside LOD0 with non-finite data.
 	pub non_finite_elsewhere: usize,
-	/// ... whose tangent xyz is not unit length (tolerance 0.05).
-	pub bad_tangent_length: usize,
-	/// ... whose unit tangent is not perpendicular to the normal (`|dot| > 0.1`).
-	pub tangent_not_perpendicular: usize,
-	/// ... whose tangent `w` is not ±1.
-	pub bad_tangent_sign: usize,
 	/// Triangles with a usable UV-derived tangent frame.
 	pub uv_frames: usize,
 	/// ... where the stored tangent points along +dP/du (stored UVs).
 	pub tangent_along_u: usize,
-	/// ... where `w * cross(n, t)` points along +dP/dv (stored UVs).
-	pub bitangent_along_v: usize,
 	pub uv_min: [f32; 2],
 	pub uv_max: [f32; 2],
 }
@@ -88,7 +80,6 @@ pub fn stats(mesh: &Mesh) -> Stats {
 			*used = true;
 		}
 	}
-	let union = matches!(mesh.format, MeshFormat::Union { .. } | MeshFormat::Solid { .. } | MeshFormat::REngine { .. });
 	for (vertex, &used) in in_lod0.iter().enumerate() {
 		let finite = mesh.positions[vertex].iter().all(|value| value.is_finite())
 			&& mesh.normals.get(vertex).is_none_or(|normal| normal.iter().all(|value| value.is_finite()))
@@ -116,17 +107,6 @@ pub fn stats(mesh: &Mesh) -> Stats {
 		if let Some(uv) = mesh.uvs.get(vertex) {
 			stats.uv_min = [stats.uv_min[0].min(uv[0]), stats.uv_min[1].min(uv[1])];
 			stats.uv_max = [stats.uv_max[0].max(uv[0]), stats.uv_max[1].max(uv[1])];
-		}
-		if let (Some(tangent), Some(normal)) = (mesh.tangents.get(vertex), mesh.normals.get(vertex)) {
-			let t = [tangent[0], tangent[1], tangent[2]];
-			if (length(t) - 1.0).abs() > 0.05 {
-				stats.bad_tangent_length += 1;
-			} else if dot(t, *normal).abs() > 0.1 {
-				stats.tangent_not_perpendicular += 1;
-			}
-			if !union && (tangent[3].abs() - 1.0).abs() > 0.01 {
-				stats.bad_tangent_sign += 1;
-			}
 		}
 	}
 
@@ -165,7 +145,6 @@ pub fn stats(mesh: &Mesh) -> Stats {
 			continue;
 		}
 		let dpdu = scale3(sub(scale3(e1, dv2), scale3(e2, dv1)), 1.0 / det);
-		let dpdv = scale3(sub(scale3(e2, du1), scale3(e1, du2)), 1.0 / det);
 		let tangent = mesh.tangents[a];
 		let t = [tangent[0], tangent[1], tangent[2]];
 		if (length(t) - 1.0).abs() > 0.05 {
@@ -174,9 +153,6 @@ pub fn stats(mesh: &Mesh) -> Stats {
 		stats.uv_frames += 1;
 		if dot(t, dpdu) > 0.0 {
 			stats.tangent_along_u += 1;
-		}
-		if dot(scale3(cross(mesh.normals[a], t), tangent[3]), dpdv) > 0.0 {
-			stats.bitangent_along_v += 1;
 		}
 	}
 	stats

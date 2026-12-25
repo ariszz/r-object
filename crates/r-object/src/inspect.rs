@@ -176,17 +176,8 @@ fn coverage_of(parts: &[PartEntry], width: u32, height: u32, ids: &[u32]) -> Vie
 	// by path: parts sharing one (a mesh split in many) count as one line
 	let mut paths: HashMap<String, Coverage> = HashMap::new();
 	for (id, count) in pixels {
-		let part = parts.get(id as usize - 1);
-		let path = part.map_or_else(|| format!("part {id} (not in parts.json)"), |part| part.path.clone());
-		let entry = paths.entry(path.clone()).or_insert_with(|| Coverage {
-			path,
-			class: part.map_or_else(String::new, |part| part.class.clone()),
-			material: part.map_or(0, |part| part.material),
-			transparency: part.map_or(0.0, |part| part.transparency),
-			surface_appearance: part.is_some_and(|part| part.surface_appearance),
-			parts: 0,
-			pixels: 0,
-		});
+		let PartEntry { path, class, material, transparency, surface_appearance } = parts.get(id as usize - 1).cloned().unwrap_or_else(|| unknown_part(id));
+		let entry = paths.entry(path.clone()).or_insert_with(|| Coverage { path, class, material, transparency, surface_appearance, parts: 0, pixels: 0 });
 		entry.parts += 1;
 		entry.pixels += count;
 	}
@@ -378,46 +369,7 @@ fn diff_image(old: &[u8], new: &[u8], threshold: u8) -> Vec<u8> {
 
 /// Roblox's `Enum.Material` name for a value parts carry.
 pub fn material_name(material: u32) -> Option<&'static str> {
-	Some(match material {
-		256 => "Plastic",
-		272 => "SmoothPlastic",
-		288 => "Neon",
-		512 => "Wood",
-		528 => "WoodPlanks",
-		784 => "Marble",
-		788 => "Basalt",
-		800 => "Slate",
-		804 => "CrackedLava",
-		816 => "Concrete",
-		820 => "Limestone",
-		832 => "Granite",
-		836 => "Pavement",
-		848 => "Brick",
-		864 => "Pebble",
-		880 => "Cobblestone",
-		896 => "Rock",
-		912 => "Sandstone",
-		1040 => "CorrodedMetal",
-		1056 => "DiamondPlate",
-		1072 => "Foil",
-		1088 => "Metal",
-		1280 => "Grass",
-		1284 => "LeafyGrass",
-		1296 => "Sand",
-		1312 => "Fabric",
-		1328 => "Snow",
-		1344 => "Mud",
-		1360 => "Ground",
-		1376 => "Asphalt",
-		1392 => "Salt",
-		1536 => "Ice",
-		1552 => "Glacier",
-		1568 => "Glass",
-		1584 => "ForceField",
-		1792 => "Air",
-		2048 => "Water",
-		_ => return None,
-	})
+	crate::scene::props::enum_name("Material", material)
 }
 
 /// A part's description after its path: class, material, transparency, SurfaceAppearance.

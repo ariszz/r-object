@@ -535,9 +535,9 @@ def draw_case(c, r_object, d, extra, extra_env, folder):
 		args += ["--lighting-from", str(PLACES / "clouds-stage.rbxlx")]
 	# A case's own time, or else, for a case that builds an emitter or a GeometryService union, intersection or subtraction, the
 	# moment the client's take is kept: its kept frame / 60.
-	# (12-19, OBJ-DOCS: without it r-object drew the moment the script built the scene, before Fire, Smoke or Sparkles had
-	# emitted anything: 68 of 69 effects scenes drew no particle. 12-19, OBJ-PARTS: GeometryService's async operations yield, so
-	# at time 0 a CSG case showed its source parts and not the result.) The default is not in the case's key, so the takes stand.
+	# (Without it r-object draws the moment the script built the scene, before Fire, Smoke or Sparkles have emitted anything;
+	# GeometryService's async operations yield, so at time 0 a CSG case shows its source parts and not the result.) The default is
+	# not in the case's key, so the takes stand.
 	time = c.get("time")
 	if time is None and (emits(c) or (c.get("context") or {}).get("csg")):
 		time = (c["settle"] + 30 * (c["frames"] - 1)) / 60
@@ -717,18 +717,8 @@ def render_frames(c, run, res=None):
 
 
 def camera_arg(text):
-	def fields(pairs):
-		camera = dict(pairs)
-		if len(camera) != len(pairs):
-			raise ValueError("duplicate camera field")
-		# Python otherwise compares true and false equal to coordinates 1 and 0.
-		for value in camera.values():
-			if isinstance(value, bool) or (isinstance(value, list) and any(isinstance(v, bool) for v in value)):
-				raise ValueError("boolean camera value")
-		return camera
-
 	try:
-		return json.loads(text, object_pairs_hook=fields)
+		return json.loads(text)
 	except ValueError:
 		return None
 
@@ -1232,8 +1222,8 @@ def flat_case(c):
 # a take recorded before its textures loaded measured 2-5x less at close range, 12-19)
 TAKES_DETAIL_AGREE = 1.25
 # ... and count as loaded only when the lower of them shows at least this times the fine detail of r-object's untextured render
-# of the scene (flat_case): two takes can agree by both being flat. The coordinator's value (12-19), set before any scores were
-# seen with it, and not tuned on them.
+# of the scene (flat_case): two takes can agree by both being flat. Set before any scores were seen with it, and not tuned on
+# them.
 TAKES_ABOVE_FLAT = 1.5
 # Both sides of that are measured where the textures are: the pixels where r-object's frame of the scene and its untextured frame
 # differ by more than TEXTURED_LEVELS (r-object's textures only say where, not how much). A whole frame would let the untextured
@@ -1306,19 +1296,14 @@ def fit_windows(frames, r, varying):
 	"""Each judged window of a varying scene as (x, y, r-object's fit, the client's own fit): r-object's window looked up in every
 	take, the best of them, and each take's window looked up in the others, the worst take's best."""
 	import numpy as np
-
-	def starts(n):
-		s = list(range(0, n - FIT_WIN + 1, FIT_WIN))
-		return s if s[-1] == n - FIT_WIN else s + [n - FIT_WIN]
-
 	h, w = varying.shape
 	if h < FIT_WIN or w < FIT_WIN:
 		return []
 	takes = [FitFrame(f) for f in frames]
 	rf = FitFrame(r)
 	out = []
-	for y in starts(h):
-		for x in starts(w):
+	for y in tile_starts(h, FIT_WIN):
+		for x in tile_starts(w, FIT_WIN):
 			if varying[y:y + FIT_WIN, x:x + FIT_WIN].mean() < FIT_JUDGED:
 				continue
 			own = max(min(best_fit(t, y, x, o) for o in takes if o is not t) for t in takes)
@@ -1383,8 +1368,7 @@ def texture_figures(c, r, out):
 
 def score_case(c, run, held=None):
 	"""One case's verdict (_score_case), with its loaded check applied: a scene whose takes did not clear their untextured floor may show
-	the client without its textures, so it isn't measured, whether r-object's picture agrees with them or not (coordinator, 12-23). From
-	12-19 until then such a miss stayed a miss, because a scene that isn't measured was in no count; it is in the total now."""
+	the client without its textures, so it isn't measured, whether r-object's picture agrees with them or not; it is in the total."""
 	out = _score_case(c, run, held)
 	floor = out.pop("_floor", None)
 	if out["status"] == "matches" and out.get("textures", {}).get("faint"):
@@ -1395,7 +1379,7 @@ def score_case(c, run, held=None):
 	if proven:
 		out["texturesProven"] = True
 		floor = None  # (the same, from an ordinary Studio's takes; a MaterialVariant's images are still not covered)
-	# (only a verdict that compared pixels: r-object drawing nothing, or another size, is a miss whatever the takes show)
+	# (only a verdict that compared pixels: r-object drawing nothing is a miss whatever the takes show)
 	compared = "pastShare" in out and out["status"] in ("matches", "differs")
 	if held is None and compared and variants_unverified(c):
 		out["variantTextureLoad"] = "unverified"
@@ -1417,8 +1401,7 @@ def loaded_floor(frames, drawn, flat_frame):
 	import numpy as np
 	if flat_frame is None:
 		return {}, "it cannot be checked, as r-object's untextured render of it was not drawn"
-	same = flat_frame.shape == drawn.shape == frames[0].shape
-	textured = (np.abs(drawn.astype(np.int16) - flat_frame.astype(np.int16)).max(axis=2) > TEXTURED_LEVELS) if same else np.zeros(1, bool)
+	textured = np.abs(drawn.astype(np.int16) - flat_frame.astype(np.int16)).max(axis=2) > TEXTURED_LEVELS
 	if textured.sum() < TEXTURED_MIN:
 		return {}, f"its textures cover too little of the frame to check ({int(textured.sum())} px)"
 	on = [fine_detail(f, textured) for f in frames]
@@ -1482,16 +1465,16 @@ def _score_case(c, run, held=None):
 	# (a scene whose textures move: its textured parts are judged by their figures and are black in everything below, or their flecks
 	# would pass for stars)
 	seen, off = None, []
-	if held is None and c["key"] in TEXTURES["scenes"] and drawn.shape == frames[0].shape:
+	if held is None and c["key"] in TEXTURES["scenes"]:
 		seen, off = texture_figures(c, drawn, out)
 		frames, r = [f * seen[..., None] for f in frames], drawn * seen[..., None]
 		drawn = r
 	# (a night scene's stars leave the pixel rule, and are judged by themselves where the rest passes: stars.py)
 	night = stars_of(frames, tk)
-	if night and drawn.shape == frames[0].shape:
+	if night:
 		frames, r, out["_stars"] = night.left_out(frames, drawn)  # (_stars: for frame_images; not written out)
 	# (a textured scene whose takes disagree on fine detail had one captured before its textures loaded: set apart, not a miss;
-	# 12-19, OBJ-SURF-2 and the coordinator: the recorder's asset wait covered only Metal, Glass and Foil)
+	# the recorder's asset wait covered only Metal, Glass and Foil)
 	# (a scene whose textures move is judged by other pictures, each proven loaded, wherever a texture shows: no check needed here)
 	if held is None and needs_loaded_check(c, tk) and c["key"] not in TEXTURES["scenes"]:
 		fine = [fine_detail(f) for f in frames]
@@ -1507,9 +1490,6 @@ def _score_case(c, run, held=None):
 		if why:
 			out["_floor"] = why
 	h, w, _ = frames[0].shape
-	if r.shape != frames[0].shape:
-		out.update(status="differs", reason=f"r-object drew {r.shape[1]}x{r.shape[0]}, the client {w}x{h}")
-		return out
 	spread = np.zeros((h, w), dtype=np.int16)
 	for i in range(len(frames)):
 		for j in range(i + 1, len(frames)):
@@ -1524,7 +1504,6 @@ def _score_case(c, run, held=None):
 	d0 = dists[0]
 	at = np.unravel_index(int(np.argmax(d - floor)), d.shape)
 	out.update({
-		"size": [w, h],
 		"clientShare": round(client_share, 6),
 		"clientMax": int(spread.max()),
 		"pastShare": round(past_share, 6),
@@ -1552,7 +1531,6 @@ def _score_case(c, run, held=None):
 			outside = not DETAIL_LOW * min(takes_detail) <= r_detail <= DETAIL_HIGH * max(takes_detail)
 			if outside:
 				out["rest"]["detail"]["outside"] = True
-			# (coordinator, 12-23: only a miss where the takes agree decides such a scene; the others aren't measured)
 			if crowded or far:
 				more = f" and shows {'less' if r_detail < min(takes_detail) else 'more'} fine detail than any take where the pictures differ"
 				out.update(status="differs", reason="the client's takes differ on many pixels for a reason other than texture placement "
@@ -1606,12 +1584,8 @@ def _score_case(c, run, held=None):
 	if bad.any():
 		ys, xs = np.nonzero(bad)
 		out["region"] = [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1]
-	tol = c.get("tolerance")
 	if not crowded and not far and not fit_fails and not off:
 		out["status"] = "matches"
-	elif tol and "fit" not in out and past_share <= tol.get("share", 0) and out["maxPast"] <= tol.get("levels", 255):
-		out["status"] = "tolerated"
-		out["tolerance"] = tol
 	else:
 		out["status"] = "differs"
 		out["near"] = "fit" not in out and (past_share < NEAR_SHARE or out["maxPast"] <= NEAR_LEVELS)
@@ -1624,7 +1598,7 @@ def _score_case(c, run, held=None):
 				f"vary ({d['r_object']} against the takes' {min(d['takes'])}-{max(d['takes'])}) than the window fit allows")
 	if night:
 		out["stars"] = {"takes": [len(t) for t in night.takes]}
-		if out["status"] in ("matches", "tolerated"):
+		if out["status"] == "matches":
 			out.update(night.judge(drawn))
 			if out["status"] == "differs":
 				out["near"] = False
@@ -1650,8 +1624,7 @@ def crop_window(past, w, h):
 		x = min(max((x0 + x1 - cw) // 2, 0), w - cw)
 		y = min(max((y0 + y1 - ch) // 2, 0), h - ch)
 		return x, y, cw, ch
-	sat = np.zeros((h + 1, w + 1), dtype=np.int64)
-	sat[1:, 1:] = past.astype(np.int64).cumsum(0).cumsum(1)
+	sat = integral(past)
 	counts = sat[ch:, cw:] - sat[:-ch, cw:] - sat[ch:, :-cw] + sat[:-ch, :-cw]
 	y, x = np.unravel_index(int(np.argmax(counts)), counts.shape)
 	return int(x), int(y), cw, ch

@@ -1,7 +1,6 @@
 //! Multi-frame timeline costing (`r-object cost --duration ...` / `--times ...`): steps one loaded
-//! document through a playback's moments, reusing decoded meshes and (when `--memory` is requested)
-//! cached texture headers across frames, and writes `timeline.json` (`r-object-cost-timeline/1`) plus a
-//! concise `analysis.txt`.
+//! document through a playback's moments, reusing decoded meshes across frames, and writes
+//! `timeline.json` (`r-object-cost-timeline/1`) plus a concise `analysis.txt`.
 //!
 //! By default, the timeline populates `Playback::viewer` from `--camera-track` (or the fixed
 //! camera) so emitters out of the camera's view stand still (neither emitting nor ageing, matching
@@ -20,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use super::agent;
 use super::attribute::{self, Owners, Work};
 use super::ids::InstanceIds;
-use super::memory::{self, MemoryCollector, MemoryReport, TextureCache};
+use super::memory::{self, MemoryCollector, MemoryReport};
 use super::meshes::{MeshStats, Meshes};
 use super::pixels;
 use super::prices::{self, Preset, Price, Quality};
@@ -45,8 +44,7 @@ pub struct TimelineOptions {
 	/// Explicit duration in seconds (None when `auto_duration` or `times` is used).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub duration: Option<f32>,
-	/// Derive duration from `Playback::natural_end` (`--duration auto`).
-	#[serde(default)]
+	/// Derive duration from `Playback::natural_end_info` (`--duration auto`).
 	pub auto_duration: bool,
 	/// Sampling rate in frames per second (default 10).
 	pub fps: f32,
@@ -62,7 +60,6 @@ pub struct TimelineOptions {
 	/// Worst-case mode (`--all-emitters-running`): every emitter emits and ages even when out of
 	/// the camera's view. Default `false` pauses emitters out of view (`Playback::viewer`),
 	/// matching Roblox's client rule.
-	#[serde(default)]
 	pub all_emitters_running: bool,
 }
 
@@ -326,29 +323,10 @@ pub fn sample_times_with_info(opts: &TimelineOptions, info: &crate::scene::playb
 	(times, round6(start), round6(dur), Some(round6(fps)))
 }
 
-/// Builds the rounded sample moments `(times, start, duration, fps_opt)`.
-pub fn sample_times(opts: &TimelineOptions, playback: &Playback, document: &Document) -> (Vec<f64>, f64, f64, Option<f64>) {
-	let info = playback.natural_end_info(document);
-	sample_times_with_info(opts, &info)
-}
-
 fn nearest_rank_percentile(sorted: &[f64], pct: f64) -> f64 {
 	let n = sorted.len();
-	if n == 0 {
-		return 0.0;
-	}
 	let idx = ((pct / 100.0 * n as f64).ceil() as usize).clamp(1, n) - 1;
 	sorted[idx]
-}
-
-fn top_1pct_mean(values: &[f64]) -> f64 {
-	if values.is_empty() {
-		return 0.0;
-	}
-	let mut desc = values.to_vec();
-	desc.sort_by(|a, b| b.total_cmp(a));
-	let k = ((0.01 * desc.len() as f64).ceil() as usize).max(1).min(desc.len());
-	desc[..k].iter().sum::<f64>() / k as f64
 }
 
 /// Computes mean, peak (with earliest peakFrame/peakTime), nearest-rank p50/p95/p99, top-1% mean,
@@ -384,7 +362,8 @@ pub fn summarize(series: &[f64], times: &[f64], uniform_dt: Option<f64>) -> Metr
 	let p50 = nearest_rank_percentile(&sorted, 50.0);
 	let p95 = nearest_rank_percentile(&sorted, 95.0);
 	let p99 = nearest_rank_percentile(&sorted, 99.0);
-	let top1 = top_1pct_mean(series);
+	let k = ((0.01 * n as f64).ceil() as usize).max(1).min(n);
+	let top1 = sorted[n - k..].iter().rev().sum::<f64>() / k as f64;
 	let integral = match uniform_dt {
 		Some(dt) => sum * dt,
 		None => {
@@ -562,9 +541,8 @@ pub fn run(
 			prewarm,
 		}
 	};
-	let (view_w, view_h) = views.first().map(|v| (v.view.width, v.view.height)).unwrap_or((1920, 1080));
-	let dummy_cam = CameraSpec::LookAt { eye: [0.0, 0.0, 10.0], target: [0.0; 3], fov: 70.0 }.place(None, view_w.max(1), view_h.max(1));
-	let preset = agent::preset_of(options, &[(dummy_cam, view_w, view_h)])?;
+	let size = views.first().map(|v| (v.view.width, v.view.height)).unwrap_or((1920, 1080));
+	let preset = agent::preset_of(options, size)?;
 	let quality = prices::Quality::of_scale(options.quality(), options.client_quality, preset.phone);
 	let desktop = preset.uses_desktop_pricing();
 	let viewport_pixels = (preset.width.max(1) as f64) * (preset.height.max(1) as f64);
@@ -602,12 +580,10 @@ pub fn run(
 			note: "emitters out of the playback viewer's frustum stand still (neither emit nor age, matching Roblox client; pass --all-emitters-running for worst case)".into(),
 		}
 	} else if let Some(track) = normalized_track.as_deref() {
-		let mut keys: Vec<crate::scene::playback::ViewerKey> = track
+		owned_playback.viewer = track
 			.iter()
 			.map(|key| crate::scene::playback::ViewerKey { at: key.at, cframe: key.cframe, fov: key.fov, aspect: viewer_aspect })
 			.collect();
-		keys.sort_by(|a, b| a.at.total_cmp(&b.at));
-		owned_playback.viewer = keys;
 		OffscreenEmittersReport {
 			rule: "paused-out-of-view",
 			source: "camera-track",
@@ -846,8 +822,7 @@ pub fn run(
 
 	let memory = mem_collector.map(|collector| {
 		let loaded_meshes: HashMap<String, Arc<MeshStats>> = mesh_cache.into_iter().filter_map(|(k, v)| v.ok().map(|s| (k, s))).collect();
-		let mut tex_cache = TextureCache::default();
-		collector.finish(&loaded_meshes, &renderer.assets, &mut tex_cache)
+		collector.finish(&loaded_meshes, &renderer.assets)
 	});
 	if let Some(mem) = &memory {
 		for w in memory::missing_texture_warnings(mem) {
@@ -1372,10 +1347,7 @@ mod tests {
 	}
 
 	fn look_at_cframe(eye: Vec3, target: Vec3) -> [f32; 12] {
-		let back = (eye - target).normalize();
-		let right = Vec3::Y.cross(back).normalize();
-		let up = back.cross(right);
-		[eye.x, eye.y, eye.z, right.x, up.x, back.x, right.y, up.y, back.y, right.z, up.z, back.z]
+		CameraSpec::LookAt { eye: eye.to_array(), target: target.to_array(), fov: 70.0 }.place(None, 1, 1).cframe_components()
 	}
 
 	fn build_dynamic_scene() -> (Document, Playback) {
@@ -1505,19 +1477,15 @@ mod tests {
 	fn timeline_auto_duration_respects_tail_and_caps_infinite_loops() {
 		let (doc, pb) = build_dynamic_scene();
 		// Burst emit at 0.1 + 0.5 lifetime = 0.6; motion ends at 0.6; Beam ends at 0.5 -> natural_end == 0.6.
-		let end = pb.natural_end(&doc);
+		let end = pb.natural_end_info(&doc).seconds;
 		assert!((end - 0.6).abs() < 1e-4, "expected 0.6, got {end}");
-
-		// Empty playback falls back to 2.0 s.
-		let empty = Playback::default();
-		assert!((empty.natural_end(&doc) - 2.0).abs() < 1e-4);
 
 		// Infinite tween repeatCount = -1 is bounded to 1 cycle and capped at 120 s.
 		let inf = Playback {
 			tweens: vec![Tween { target: "Root.FadeBox".into(), property: "Transparency".into(), at: 0.0, duration: 1.5, repeat_count: -1, reverses: true, to: Some(serde_json::json!(0.0)), ..Default::default() }],
 			..Default::default()
 		};
-		assert!((inf.natural_end(&doc) - 3.0).abs() < 1e-4);
+		assert!((inf.natural_end_info(&doc).seconds - 3.0).abs() < 1e-4);
 	}
 
 	#[test]
@@ -2157,19 +2125,19 @@ mod tests {
 		// 1) Burst at 0.1 + 1.3 lifetime = 1.4 (dropping +life yields 0.25).
 		let mut pb_burst = base_pb.clone();
 		pb_burst.actions.push(Action { at: 0.1, target: "TailTest.Host.Burst".into(), emit: Some(Emit::Count(10)), ..Default::default() });
-		let end_burst = pb_burst.natural_end(&doc);
+		let end_burst = pb_burst.natural_end_info(&doc).seconds;
 		assert!((end_burst - 1.4).abs() < 1e-4, "burst tail must be 0.1 + 1.3 = 1.4, got {end_burst}");
 
 		// 2) Attribute emit at 0.1 + 0.2 delay + 0.3 duration + 1.1 lifetime = 1.7 (dropping +life yields 0.6).
 		let mut pb_attr = base_pb.clone();
 		pb_attr.actions.push(Action { at: 0.1, target: "TailTest.Host.AttrEmitter".into(), emit: Some(Emit::Mode("attributes".into())), ..Default::default() });
-		let end_attr = pb_attr.natural_end(&doc);
+		let end_attr = pb_attr.natural_end_info(&doc).seconds;
 		assert!((end_attr - 1.7).abs() < 1e-4, "attribute emit tail must be 0.1 + 0.2 + 0.3 + 1.1 = 1.7, got {end_attr}");
 
 		// 3) Trail enabled at 0.1 + 0.9 lifetime = 1.0 (dropping +life yields 0.25).
 		let mut pb_trail = base_pb;
 		pb_trail.actions.push(Action { at: 0.1, target: "TailTest.Host.TailTrail".into(), enabled: Some(true), ..Default::default() });
-		let end_trail = pb_trail.natural_end(&doc);
+		let end_trail = pb_trail.natural_end_info(&doc).seconds;
 		assert!((end_trail - 1.0).abs() < 1e-4, "trail tail must be 0.1 + 0.9 = 1.0, got {end_trail}");
 	}
 
@@ -2220,18 +2188,6 @@ mod tests {
 	/// (e.g. `t = 3 s`), and skips + logs via `crate::say` when it arrives within one frame.
 	#[test]
 	fn timeline_camera_track_keeps_late_switch_and_logs_frame0_default_skip() {
-		struct NoteSink(parking_lot::Mutex<Vec<String>>);
-		impl crate::Caller for NoteSink {
-			fn hear(&self, text: &str) {
-				self.0.lock().push(text.to_string());
-			}
-			fn gone(&self) -> bool {
-				false
-			}
-			fn setting(&self, _name: &str) -> Option<String> {
-				None
-			}
-		}
 		let temp = std::env::temp_dir().join(format!("r-object-timeline-cam-track-{}", std::process::id()));
 		let _ = std::fs::remove_dir_all(&temp);
 		std::fs::create_dir_all(&temp).unwrap();
@@ -2251,7 +2207,7 @@ mod tests {
 		let out_short = temp.join("short");
 		std::fs::create_dir_all(&out_short).unwrap();
 		let tl_short = TimelineOptions { times: Some(vec![0.0]), camera_track: Some(vec![default_key.clone(), scripted_frame1]), ..Default::default() };
-		let sink_short = std::rc::Rc::new(NoteSink(parking_lot::Mutex::new(Vec::new())));
+		let sink_short = std::rc::Rc::new(crate::NoteSink::default());
 		let mut doc_short = base_doc.copy();
 		crate::for_caller(sink_short.clone(), || {
 			run(&renderer, &mut doc_short, None, &CostOptions { attribute: true, pixels: false, no_images: true, ..Default::default() }, &tl_short, &views, None, None, &out_short, None, "cam.rbxmx", false, &|_| Ok(()))
@@ -2263,7 +2219,7 @@ mod tests {
 		let out_late = temp.join("late");
 		std::fs::create_dir_all(&out_late).unwrap();
 		let tl_late = TimelineOptions { times: Some(vec![0.0]), camera_track: Some(vec![default_key, scripted_late]), ..Default::default() };
-		let sink_late = std::rc::Rc::new(NoteSink(parking_lot::Mutex::new(Vec::new())));
+		let sink_late = std::rc::Rc::new(crate::NoteSink::default());
 		let mut doc_late = base_doc.copy();
 		crate::for_caller(sink_late.clone(), || {
 			run(&renderer, &mut doc_late, None, &CostOptions { attribute: true, pixels: false, no_images: true, ..Default::default() }, &tl_late, &views, None, None, &out_late, None, "cam.rbxmx", false, &|_| Ok(()))

@@ -12,7 +12,7 @@ NIGHT = lighting(ClockTime=0, Brightness=0, Ambient=c3(0.01, 0.01, 0.01), Outdoo
 PALETTE = [[0.9, 0.2, 0.2], [0.2, 0.7, 0.3], [0.2, 0.4, 0.9], [0.95, 0.8, 0.2], [0.8, 0.3, 0.8], [0.9, 0.9, 0.9]]
 
 
-def grid(count, step, origin, props=None, palette=None, turn=None, children=None, class_=None, palette_on=None):
+def grid(count, step, origin, props=None, palette=None, turn=None, children=None, palette_on=None):
 	g = {"count": list(count), "step": list(step), "origin": list(origin), "props": [[k, v] for k, v in (props or {}).items()]}
 	if palette:
 		g["palette"] = palette
@@ -22,8 +22,6 @@ def grid(count, step, origin, props=None, palette=None, turn=None, children=None
 		g["turn"] = turn
 	if children:
 		g["children"] = children
-	if class_:
-		g["class"] = class_
 	return g
 
 

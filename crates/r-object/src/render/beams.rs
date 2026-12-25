@@ -179,13 +179,7 @@ pub struct BeamDraw {
 }
 
 impl super::Renderer {
-	/// Each beam's texture bind group: white without a texture (a solid ribbon), `None` while its
-	/// texture cannot be loaded, as Studio then draws no ribbon (texture-missing "beam-*": a texture
-	/// missing, refused (HTTP 403) or no image).
-	pub(super) fn beam_textures(&self, scene: &Scene, missing: &mut Vec<String>) -> Vec<Option<Arc<wgpu::BindGroup>>> {
-		self.beam_textures_with(scene, &HashMap::new(), missing)
-	}
-
+	/// Each beam's texture bind group: white without a texture and where it cannot be loaded (a solid ribbon).
 	pub(super) fn beam_textures_with(&self, scene: &Scene, preloaded: &HashMap<String, Arc<super::resources::GpuTexture>>, missing: &mut Vec<String>) -> Vec<Option<Arc<wgpu::BindGroup>>> {
 		let mut groups: HashMap<Option<String>, Option<Arc<wgpu::BindGroup>>> = HashMap::new();
 		scene
@@ -223,49 +217,8 @@ impl super::Renderer {
 			.collect()
 	}
 
-	/// The beams' triangles seen from `camera`, of those the view holds where they stand ([`extent`]).
-	pub(super) fn beam_geometry(&self, scene: &Scene, camera: &Camera, aspect: f32, lease: &super::reuse::Lease) -> ViewBeams {
-		let view_proj = camera.view_projection(aspect);
-		let mut vertices = Vec::new();
-		let mut draws = Vec::new();
-		let back = Vec3::from(camera.world.z_axis).normalize_or(Vec3::Z);
-		let frustum = super::culling::Frustum::new(view_proj);
-		for (index, beam) in scene.beams.iter().enumerate() {
-			// a Roblox client tests a beam against the view where it stands, before its ZOffset moves it: one off the
-			// view's side or behind the eye that a negative ZOffset would bring into view is not drawn
-			// (`fixtures/draw-order.luau` "zoff", "zedge" in a client: beams 1 wide 8 studs out at ZOffset -24 whose
-			// near end lies 0.2, 0.4 and 0.6 studs past the view's side draw 32 out, one 1 past does not, as the box
-			// round its ends and half its width puts them against the view's tilted side, which it leaves at 0.84)
-			if !frustum.intersects(super::culling::Bounds::new(extent(beam), glam::Affine3A::IDENTITY)) {
-				continue;
-			}
-			let start = vertices.len() as u32;
-			let center = triangles(beam, camera.eye, back, &mut vertices);
-			if vertices.len() as u32 > start {
-				let screen = super::particles::clip_box(vertices[start as usize..].iter().map(|vertex| Vec3::from(vertex.position)), &view_proj);
-				draws.push(BeamDraw {
-					beam: index,
-					vertices: start..vertices.len() as u32,
-					indexed: false,
-					base_vertex: 0,
-					index_count: 0,
-					center,
-					adds: beam.light_emission > 0.0,
-					over: beam.light_emission < 1.0,
-					screen,
-					indirect_slot: None,
-					cap_slot: None,
-				});
-			}
-		}
-		let buffer = (!vertices.is_empty()).then(|| lease.buffer("beams", wgpu::BufferUsages::VERTEX, bytemuck::cast_slice(&vertices)));
-		ViewBeams { buffer, draws, lit: lit_bounds(&vertices) }
-	}
-
-	/// Fast bit-exact indexed CPU beam builder: locks `IndirectScene` ONCE per frame, reuses cached
-	/// camera-independent curve rows + pre-built static strip vertices + static screen-rect cache,
-	/// emitting indexed ribbon vertices (`2*(segs+1)` instead of `6*segs`, 3x smaller upload) into a
-	/// persistent GPU vertex buffer with literal 0-ULP parity vs `beam_geometry`.
+	/// The beams seen from `camera`, of those the view holds where they stand ([`extent`]), as indexed ribbons of `2*(segs+1)` vertices. `indirect_scene` keeps between frames each curve's rows, the vertices
+	/// and screen rectangle of a ribbon that does not turn to the camera, and the vertex buffer.
 	pub(super) fn beam_geometry_fast(&self, scene: &Scene, indirect_scene: &super::indirect::IndirectScene, camera: &Camera, aspect: f32) -> ViewBeams {
 		if scene.beams.is_empty() {
 			return ViewBeams { buffer: None, draws: Vec::new(), lit: None };
@@ -284,6 +237,11 @@ impl super::Renderer {
 
 		let (_, buffer) = indirect_scene.build_beams(&self.gpu, |curves, vertices| {
 			for (index, beam) in scene.beams.iter().enumerate() {
+				// a Roblox client tests a beam against the view where it stands, before its ZOffset moves it: one off the
+				// view's side or behind the eye that a negative ZOffset would bring into view is not drawn
+				// (`fixtures/draw-order.luau` "zoff", "zedge" in a client: beams 1 wide 8 studs out at ZOffset -24 whose
+				// near end lies 0.2, 0.4 and 0.6 studs past the view's side draw 32 out, one 1 past does not, as the box
+				// round its ends and half its width puts them against the view's tilted side, which it leaves at 0.84)
 				let (low, high) = extent(beam);
 				let center = (low + high) * 0.5;
 				let half = (high - low) * 0.5;
@@ -367,7 +325,7 @@ impl super::Renderer {
 						(scr, beh)
 					}
 				} else {
-					// FaceCamera ribbon: emit 2*(segs+1) indexed vertices directly (zero `dyn FnMut`, 3x fewer verts).
+					// FaceCamera ribbon: emit 2*(segs+1) indexed vertices directly.
 					let mut scr = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
 					let mut beh = false;
 					let mut camera_side = face_camera_side(beam, camera.eye, curve.y0);
@@ -423,18 +381,6 @@ impl super::Renderer {
 		});
 		let lit = any_lit.then_some((lit_min, lit_max));
 		ViewBeams { buffer, draws, lit }
-	}
-
-	/// Draws one beam of `view` into the main pass (the frame bind group is set).
-	#[allow(dead_code)]
-	pub(super) fn draw_beam(&self, pass: &mut wgpu::RenderPass<'_>, view: &ViewBeams, draw: &BeamDraw, groups: &[Option<Arc<wgpu::BindGroup>>], samples: u32) {
-		let (Some(buffer), Some(group)) = (&view.buffer, &groups[draw.beam]) else {
-			return;
-		};
-		pass.set_pipeline(self.beams.pipeline(samples));
-		pass.set_vertex_buffer(0, buffer.slice(..));
-		pass.set_bind_group(1, group.as_ref(), &[]);
-		pass.draw(draw.vertices.clone(), 0..1);
 	}
 }
 
@@ -514,8 +460,7 @@ fn build_cached_beam_curve(beam: &Beam, segments: usize) -> super::indirect::Cac
 	let mut lit_max = Vec3::splat(f32::NEG_INFINITY);
 	for index in kept_rows(&points) {
 		let point = points[index];
-		let t = index as f32 / segments as f32;
-		let f = if length > 1e-6 { along[index] / length } else { t };
+		let f = along[index] / length;
 		let tangent = row_tangent(ctrl, index, segments);
 		let half_width = (beam.width0 + (beam.width1 - beam.width0) * f).max(0.0) * 0.5;
 		let (pos_a_base, pos_b_base) = if beam.face_camera {
@@ -789,7 +734,7 @@ pub fn triangles(beam: &Beam, eye: Vec3, back: Vec3, out: &mut Vec<BeamVertex>) 
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::render::fixture_state::FixtureState;
+	use crate::render::fixture_state::offline_renderer;
 
 	fn curved_beam() -> Beam {
 		let at = |x: f32| glam::Affine3A::from_translation(Vec3::new(x, 8.2, 0.0));
@@ -1032,13 +977,11 @@ mod tests {
 	#[test]
 	fn a_beam_out_of_view_where_it_stands_is_not_drawn_for_its_zoffset() {
 		use crate::render::camera::CameraSpec;
-		use crate::render::{Background, Renderer, ViewRequest};
+		use crate::render::{Background, ViewRequest};
 		use crate::scene::build::{ModelBuilder, PartSpec};
 		use rbx_dom_weak::InstanceBuilder;
 		use rbx_dom_weak::types::{Color3, ColorSequence, ColorSequenceKeypoint};
-		let state = FixtureState::new("beam-view");
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(crate::render::test_gpu(), assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("beam-view");
 		const SIZE: (u32, u32) = (160, 120);
 		let spec = CameraSpec::LookAt { eye: [0.0, 0.0, 0.0], target: [0.0, 0.0, 1.0], fov: 50.0 };
 		let project = spec.place(None, SIZE.0, SIZE.1).view_projection(SIZE.0 as f32 / SIZE.1 as f32);
@@ -1075,7 +1018,6 @@ mod tests {
 		assert!(red_at(beams[0]), "the beam in view, drawn where its offset puts it");
 		assert!(!red_at(beams[1]), "the beam past the view's side where it stands");
 		assert!(!red_at(beams[2]), "the beam behind the eye where it stands");
-		drop(renderer);
 	}
 
 	#[test]

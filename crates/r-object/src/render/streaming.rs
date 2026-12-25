@@ -148,15 +148,6 @@ impl ClipKept {
 		images
 	}
 
-	/// The images and meshes this window has loaded, the first first, as [`Renderer::read_ahead`] takes them: what a
-	/// later window of the place reads from disk before its draws ask.
-	pub fn streamed_loads(&self) -> Vec<String> {
-		let Some(loads) = self.maps.loads.get() else { return Vec::new() };
-		let mut loaded: Vec<_> = loads.loaded.lock().iter().map(|(line, at)| (line.clone(), *at)).collect();
-		loaded.sort_unstable_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-		loaded.into_iter().map(|(line, _)| line).collect()
-	}
-
 	/// The downloads that what this window has drawn is made of, the first wanted first, and when that
 	/// was: to have them on disk before a later window asks ([`r_object_assets::Fetcher::background`]).
 	pub fn streamed_downloads(&self) -> Vec<(Download, Instant)> {
@@ -169,7 +160,7 @@ impl ClipKept {
 
 impl Renderer {
 	/// The images, meshes and skins `kept`'s window drew, the first loaded first, as [`Renderer::read_ahead`] takes them:
-	/// what it loaded ([`ClipKept::streamed_loads`]) and what its draws found loaded already, by an earlier window or a
+	/// what it loaded and what its draws found loaded already, by an earlier window or a
 	/// warm-up ([`list_used`]). Only what a file or a download names: a local file's key stamps its state on disk.
 	pub fn window_loads(&self, kept: &ClipKept) -> Vec<String> {
 		let Some(loads) = kept.maps.loads.get() else { return Vec::new() };
@@ -691,7 +682,7 @@ impl MapStream {
 	}
 }
 
-/// A load as a line of [`ClipKept::streamed_loads`]: `image <use> <uri>`, `mesh <uri>` or `skin <uri>` ([`list_used`]);
+/// A load as a line of [`Renderer::window_loads`]: `image <use> <uri>`, `mesh <uri>` or `skin <uri>` ([`list_used`]);
 /// the others are not read ahead (the sky is made of a scene's lighting, not a file).
 fn load_line(key: &Key) -> Option<String> {
 	match key {
@@ -792,7 +783,7 @@ impl Drop for ReadAhead {
 }
 
 impl Renderer {
-	/// Loads the images and meshes `lines` name ([`ClipKept::streamed_loads`] of an earlier window) from disk into
+	/// Loads the images and meshes `lines` name ([`Renderer::window_loads`] of an earlier window) from disk into
 	/// this renderer's caches on `threads` threads of their own, the first first, so that a window's draw finds them
 	/// ready: a file on disk drawn in the frame that asks for it. Reads nothing from the network (a file not on disk
 	/// is the window's to download), holds what it loaded while it lives, and stops once what it holds weighs
@@ -994,8 +985,6 @@ mod tests {
 		let line = |name: &str| format!("image Color {}", uri(name));
 		assert!(listed.contains(&line("warm")) && listed.contains(&line("read")), "{listed:?}");
 		assert!(!listed.contains(&line("unasked")), "{listed:?}");
-		// what it loaded itself is the old list
-		assert_eq!(kept.streamed_loads(), vec![line("read")]);
 	}
 
 	/// A read-ahead takes at most an eighth of the GPU's budget, and lets go of what no draw asked for past 80 % of it.
@@ -1202,12 +1191,12 @@ mod tests {
 				loader.packs.get_or_load_checked(&pack_uri.to_string(), &loader.assets, || {
 					hold();
 					let value = crate::render::TexturePack { usage: 3, ..Default::default() };
-					Ok(LoadOutcome { value, keep: true, offline_fallback: false })
+					Ok(LoadOutcome { value, keep: true })
 				}).unwrap();
 			} else {
 				loader.textures.get_or_load_checked(&key, &loader.assets, || {
 					hold();
-					Ok(LoadOutcome { value: color, keep: true, offline_fallback: false })
+					Ok(LoadOutcome { value: color, keep: true })
 				}).unwrap();
 			}
 		});
@@ -1283,7 +1272,7 @@ mod tests {
 			loader.textures.get_or_load_checked(&key, &loader.assets, || {
 				started.send(()).unwrap();
 				let _ = wait.recv();
-				Ok(LoadOutcome { value: color, keep: true, offline_fallback: false })
+				Ok(LoadOutcome { value: color, keep: true })
 			}).unwrap();
 		});
 		ready.recv().unwrap();
@@ -1333,7 +1322,7 @@ mod tests {
 			loader.packs.get_or_load_checked(&key, &loader.assets, || {
 				ready.send(()).unwrap();
 				let _ = wait.recv();
-				Ok(LoadOutcome { value: super::super::TexturePack::default(), keep: true, offline_fallback: false })
+				Ok(LoadOutcome { value: super::super::TexturePack::default(), keep: true })
 			}).unwrap();
 		});
 		start.recv().unwrap();
@@ -1365,7 +1354,7 @@ mod tests {
 				loader.packs.get_or_load_checked(&uri, &loader.assets, || {
 					ready.send(()).unwrap();
 					drop(gate.try_read_for(Duration::from_secs(30)));
-					Ok(LoadOutcome { value: super::super::TexturePack::default(), keep: true, offline_fallback: false })
+					Ok(LoadOutcome { value: super::super::TexturePack::default(), keep: true })
 				}).unwrap();
 			})
 		}).collect();
@@ -1572,7 +1561,7 @@ mod tests {
 					if idx == 2 {
 						return Err(LoadError::Cached(anyhow::anyhow!("refused")));
 					}
-					Ok(LoadOutcome { value, keep: true, offline_fallback: false })
+					Ok(LoadOutcome { value, keep: true })
 				});
 				assert_eq!(loaded.is_err(), idx == 2);
 			});

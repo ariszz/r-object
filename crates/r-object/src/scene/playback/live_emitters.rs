@@ -11,9 +11,9 @@
 //! `live_history_matches_anew_across_moving_emitters_bursts_and_long_sessions`).
 //!
 //! It goes on only where its history is worked out the same way each frame: a frame that stands still
-//! ([`TrailAnchor::Static`]; an emitter on a moving track is worked out again each frame, as before the fast forms:
-//! [`super::history_fast`]), a clock that never runs back, Rate's scan going on with room in its ring, no mount and no
-//! physics holding its particles back.
+//! ([`TrailAnchor::Static`]) or rides a moving track ([`TrailAnchor::Dynamic`]: its births' places are worked out again
+//! each frame, [`super::history_fast`]), a clock that never runs back, Rate's scan going on with room in its ring, no
+//! mount and no physics holding its particles back.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -549,7 +549,7 @@ impl Resolved<'_> {
 			self.timelines.get(&referent).unwrap_or(&empty)
 		} else {
 			let view = slot.kept.view.as_mut()?;
-			let (timeline, revised) = view.advance_ref(self, live, || self.timelines.get(&referent).unwrap_or(&empty), emitter, mount, size_channel, None, worked.version);
+			let (timeline, revised) = view.advance(self, live, || self.timelines.get(&referent).unwrap_or(&empty), emitter, mount, size_channel, None, worked.version);
 			if revised {
 				// Old bursts also carry both clocks. Rebuild them and the Rate accumulator together.
 				slot.kept.rate = None;

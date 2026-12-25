@@ -80,8 +80,7 @@ impl Composite {
 	}
 }
 
-/// A CharacterMesh: the mesh an R6 limb draws instead of its own (its BaseTextureId and
-/// OverlayTextureId show nowhere: characters "cm-torso-base", "cm-torso-overlay").
+/// A CharacterMesh: the mesh an R6 limb draws instead of its own, and its textures.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LimbMesh {
 	pub mesh: String,

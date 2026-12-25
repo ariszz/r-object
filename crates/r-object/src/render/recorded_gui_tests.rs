@@ -8,7 +8,7 @@
 
 use super::recorded_scenes::Shot;
 
-static SCENE: Shot = Shot::installed_at_gui_scale("world-gui-clips", [1000.0, 50.0, 0.0], [1000.0, 50.0, -40.0], 70.0, 3.0);
+static SCENE: Shot = Shot::installed("world-gui-clips", [1000.0, 50.0, 0.0], [1000.0, 50.0, -40.0], 70.0).with_gui_scale(3.0);
 
 /// SurfaceGui.ClipsDescendants: "When set to true (default), portions of GuiObjects that fall outside of the SurfaceGui canvas borders
 /// will not be drawn." A Frame 40 px past a 100 px canvas's edge stops at that edge with it on and runs on with it off.

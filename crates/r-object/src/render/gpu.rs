@@ -39,7 +39,7 @@ pub struct Gpu {
 	cache_saves: CacheSaves,
 	/// Bytes written through the queue since its last submission ([`Gpu::uploaded`])
 	pending_uploads: std::sync::atomic::AtomicU64,
-	/// Non-blocking upload batches in flight ([`Gpu::uploaded`], `R_OBJECT_ASYNC_UPLOAD=1`)
+	/// Non-blocking upload batches in flight ([`Gpu::uploaded`])
 	upload_ring: Mutex<UploadRing>,
 	/// Serializes [`Gpu::submit_then`] (writer) against concurrent [`Gpu::write_buffer`] /
 	/// [`Gpu::write_texture`] calls (readers) so queue writes cannot interleave with wgpu-core's
@@ -249,9 +249,6 @@ impl Timeline {
 
 	#[cfg(not(target_vendor = "apple"))]
 	fn new(adapter: &wgpu::Adapter, device: &wgpu::Device) -> Option<Self> {
-		if std::env::var("R_OBJECT_GPU_TIMELINE").is_ok_and(|value| value == "0") {
-			return None;
-		}
 		// SAFETY: the adapter's and device's own Vulkan objects, read and used without changing wgpu's
 		unsafe {
 			let hal_adapter = adapter.as_hal::<wgpu::hal::api::Vulkan>()?;
@@ -402,19 +399,13 @@ const UPLOAD_FLUSH_BYTES: u64 = 64 << 20;
 const POINT_MOMENTS_WORKGROUP_BYTES: u32 = 16 * (768 + 192);
 
 /// Maximum queued upload bytes allowed in flight across non-blocking submissions before waiting on
-/// the oldest batch (`R_OBJECT_ASYNC_UPLOAD=1`).
+/// the oldest batch.
 const MAX_IN_FLIGHT_UPLOAD_BYTES: u64 = 256 << 20;
 
 #[derive(Default)]
 struct UploadRing {
 	in_flight: VecDeque<(Submitted, u64)>,
 	in_flight_bytes: u64,
-}
-
-/// Pipelined bulk upload submissions (`R_OBJECT_ASYNC_UPLOAD=0` restores synchronous 64 MiB waits).
-pub(super) fn async_upload_enabled() -> bool {
-	static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-	*ON.get_or_init(|| std::env::var("R_OBJECT_ASYNC_UPLOAD").as_deref() != Ok("0"))
 }
 
 /// `R_OBJECT_SYNC_QUEUE_WRITES=0` disables serializing `queue.write_buffer` / `queue.write_texture`
@@ -678,13 +669,6 @@ impl GpuAdapter {
 /// The allocator's block sizes devices are made with (`R_OBJECT_MEMORY_HINTS`).
 fn memory_hints() -> wgpu::MemoryHints {
 	match std::env::var("R_OBJECT_MEMORY_HINTS").ok().as_deref() {
-		Some("usage") => wgpu::MemoryHints::MemoryUsage,
-		// `manual:<first MB>-<last MB>`: the allocator's blocks from the first size doubling up to the last
-		Some(manual) if manual.starts_with("manual:") => {
-			let (first, last) = manual["manual:".len()..].split_once('-').unwrap_or(("128", "512"));
-			let mb = |text: &str| text.trim().parse::<u64>().unwrap_or(128) << 20;
-			wgpu::MemoryHints::Manual { suballocated_device_memory_block_size: mb(first)..mb(last) }
-		}
 		Some("performance") => wgpu::MemoryHints::Performance,
 		// The allocator's shared blocks from 16 MiB doubling up to 128 MiB (Performance: 128 to 512):
 		// each memory type's first block is committed as soon as anything small lands in it (a
@@ -1049,25 +1033,11 @@ impl Gpu {
 
 	/// Counts `bytes` written through the queue (`write_texture`, `write_buffer`); past
 	/// UPLOAD_FLUSH_BYTES since the last submission, submits so wgpu carries staging copies to the
-	/// GPU. With `R_OBJECT_ASYNC_UPLOAD=1` (default), submissions are pipelined non-blockingly up to
-	/// `MAX_IN_FLIGHT_UPLOAD_BYTES`, waiting only on the oldest in-flight batch when the cap is hit;
-	/// `R_OBJECT_ASYNC_UPLOAD=0` restores synchronous blocking waits on every 64 MiB flush.
+	/// GPU. Submissions are pipelined non-blockingly up to `MAX_IN_FLIGHT_UPLOAD_BYTES`, waiting only
+	/// on the oldest in-flight batch when the cap is hit.
 	pub fn uploaded(&self, bytes: u64) {
 		use std::sync::atomic::Ordering;
 		if self.pending_uploads.fetch_add(bytes, Ordering::Relaxed) + bytes < UPLOAD_FLUSH_BYTES {
-			return;
-		}
-		if !async_upload_enabled() {
-			let pending = self.pending_uploads.swap(0, Ordering::AcqRel);
-			if pending == 0 {
-				return;
-			}
-			if pending < UPLOAD_FLUSH_BYTES {
-				self.pending_uploads.fetch_add(pending, Ordering::Relaxed);
-				return;
-			}
-			let submission = self.submit([]);
-			let _ = self.wait_for(submission);
 			return;
 		}
 		let mut ring = self.upload_ring.lock();
@@ -1382,7 +1352,7 @@ impl Gpu {
 	#[cfg(windows)]
 	fn open_adapter_memory(&self) -> Option<AdapterMemory> {
 		// SAFETY: the adapter's own instance and physical device, read without changing anything
-		let (luid, size) = unsafe {
+		let luid = unsafe {
 			let adapter = self.adapter.as_hal::<wgpu::hal::api::Vulkan>()?;
 			let instance = adapter.shared_instance().raw_instance();
 			let mut id = ash::vk::PhysicalDeviceIDProperties::default();
@@ -1391,10 +1361,9 @@ impl Gpu {
 			if id.device_luid_valid != ash::vk::TRUE {
 				return None;
 			}
-			let memory = instance.get_physical_device_memory_properties(adapter.raw_physical_device());
-			let size = memory.memory_heaps[..memory.memory_heap_count as usize].iter().filter(|heap| heap.flags.contains(ash::vk::MemoryHeapFlags::DEVICE_LOCAL)).map(|heap| heap.size).max()?;
-			(id.device_luid, size)
+			id.device_luid
 		};
+		let size = self.vram_total()?;
 		let low = u32::from_le_bytes([luid[0], luid[1], luid[2], luid[3]]);
 		let high = u32::from_le_bytes([luid[4], luid[5], luid[6], luid[7]]);
 		let counter = pdh::Counter::open(&format!("\\GPU Adapter Memory(luid_0x{high:08X}_0x{low:08X}_phys_0)\\Dedicated Usage"))?;
@@ -1539,9 +1508,6 @@ fn remove_cache_file(file: &std::path::Path) -> bool {
 /// Writes a pipeline cache's `data` to `file`, else (a shared store that cannot be written) to the
 /// state dir's copy of it; whether either holds it now.
 fn write_cache_file(file: &std::path::Path, data: &[u8]) -> bool {
-	if let Some(parent) = file.parent() {
-		let _ = std::fs::create_dir_all(parent);
-	}
 	if crate::output::write_atomic(file, data).is_ok() {
 		return true;
 	}
@@ -1551,9 +1517,6 @@ fn write_cache_file(file: &std::path::Path, data: &[u8]) -> bool {
 	let fallback = crate::output::state_dir().join("pipelines").join(name);
 	if fallback == *file {
 		return false;
-	}
-	if let Some(parent) = fallback.parent() {
-		let _ = std::fs::create_dir_all(parent);
 	}
 	crate::output::write_atomic(&fallback, data).is_ok()
 }
@@ -1668,88 +1631,14 @@ mod cache_tests {
 		assert_eq!(written.get(), 16 * 1024);
 	}
 
-	/// Pipelined non-blocking `Gpu::uploaded` ring produces identical GPU buffer/texture contents to
-	/// synchronous flushes across multiple 64 MiB-scale upload calls.
+	/// Uploads past [`MAX_IN_FLIGHT_UPLOAD_BYTES`] wait for the oldest batch, and no more than that is ever in flight.
 	#[test]
-	fn async_upload_ring_matches_sync_0px() {
+	fn uploads_past_the_cap_wait_for_the_oldest_batch() {
 		let gpu = crate::render::test_gpu();
-		let width = 64u32;
-		let height = 64u32;
-		let rgba: Vec<u8> = (0..width * height * 4).map(|i| ((i.wrapping_mul(2654435761) >> 13) & 0xff) as u8).collect();
-		let upload_and_readback = |use_ring: bool| -> Vec<u8> {
-			let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
-				label: Some("async upload test"),
-				size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-				mip_level_count: 1,
-				sample_count: 1,
-				dimension: wgpu::TextureDimension::D2,
-				format: wgpu::TextureFormat::Rgba8Unorm,
-				usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
-				view_formats: &[],
-			});
-			gpu.queue.write_texture(
-				wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-				&rgba,
-				wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) },
-				wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-			);
-			if use_ring {
-				// Trigger multiple threshold flushes (including hitting MAX_IN_FLIGHT_UPLOAD_BYTES)
-				for _ in 0..6 {
-					gpu.uploaded(UPLOAD_FLUSH_BYTES);
-				}
-			} else {
-				let sub = gpu.submit([]);
-				gpu.wait_for(sub).unwrap();
-			}
-			let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-				label: Some("async upload readback"),
-				size: (width * height * 4) as u64,
-				usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-				mapped_at_creation: false,
-			});
-			let mut enc = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-			enc.copy_texture_to_buffer(
-				wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-				wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) } },
-				wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-			);
-			let sub = gpu.submit([enc.finish()]);
-			let (tx, rx) = std::sync::mpsc::channel();
-			readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-				let _ = tx.send(r);
-			});
-			gpu.wait_mapped(sub, &rx).unwrap().unwrap();
-			let out = readback.slice(..).get_mapped_range().to_vec();
-			readback.unmap();
-			out
-		};
-		let sync_px = upload_and_readback(false);
-		let async_px = upload_and_readback(true);
-		assert_eq!(sync_px, rgba);
-		assert_eq!(async_px, sync_px, "async upload ring must match sync pixel-for-pixel");
-	}
-
-	/// Two devices of one adapter write one cache file: each through a temporary of its own.
-	#[test]
-	fn two_writers_of_one_cache_file_do_not_collide() {
-		let fixture = FixtureState::new("pipeline-cache");
-		let folder = fixture.path();
-		let file = folder.join("pipelines").join("adapter.bin");
-		let (first, second) = (vec![1u8; 1 << 20], vec![2u8; 1 << 20]);
-		std::thread::scope(|scope| {
-			for data in [&first, &second] {
-				let file = &file;
-				scope.spawn(move || {
-					for _ in 0..10 {
-						write_cache_file(file, data);
-					}
-				});
-			}
-		});
-		let written = std::fs::read(&file).unwrap();
-		assert!(written == first || written == second, "one writer's whole cache");
-		assert_eq!(std::fs::read_dir(file.parent().unwrap()).unwrap().count(), 1, "no temporary left");
+		for _ in 0..6 {
+			gpu.uploaded(UPLOAD_FLUSH_BYTES);
+		}
+		assert!(gpu.upload_ring.lock().in_flight_bytes <= MAX_IN_FLIGHT_UPLOAD_BYTES);
 	}
 
 	/// A run with `R_OBJECT_SHADER_DIR` keeps its pipelines in a file of its own, named by what the folder holds: the

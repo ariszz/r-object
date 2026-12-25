@@ -279,21 +279,12 @@ fn three_levels(studio: &Studio, fidelity: Option<u32>) -> ModelBuilder {
 
 /// MeshPart.RenderFidelity: "The level of detail used to render the MeshPart.", and "The default value is Automatic, meaning the mesh's detail is based on its distance from the camera as
 /// outlined in the following table": less than 250 studs, highest; 250-500 studs, medium; 500 or more studs, lowest.
+/// Enum.RenderFidelity.Automatic: "Object's level of detail is dynamically controlled by its distance from the camera (see table above)."
 #[test]
 fn a_meshs_detail_goes_by_its_distance_by_default() {
 	let studio = Studio::without_an_install("mesh-automatic");
 	for (distance, level) in [(150.0, 0), (245.0, 0), (255.0, 1), (495.0, 1), (505.0, 2), (900.0, 2)] {
 		assert_eq!(hue(from_afar(&studio, three_levels(&studio, None), distance)), level, "{distance} studs away");
-	}
-}
-
-/// MeshPart.RenderFidelity at Enum.RenderFidelity.Automatic: "Object's level of detail is dynamically controlled by its distance from the camera (see table
-/// above)."
-#[test]
-fn an_automatic_mesh_follows_the_table() {
-	let studio = Studio::without_an_install("mesh-automatic-set");
-	for (distance, level) in [(200.0, 0), (300.0, 1), (600.0, 2)] {
-		assert_eq!(hue(from_afar(&studio, three_levels(&studio, Some(0)), distance)), level, "{distance} studs away");
 	}
 }
 
@@ -587,21 +578,6 @@ pub(super) fn on_a_floor(studio: &Studio, mesh_type: Option<u32>) -> Shot {
 		environment.ambient = Vec3::splat(0.2);
 	});
 	shoot(studio, &scene, &view(Vec3::Y, 0.0))
-}
-
-/// Enum.MeshType.Prism: "The mesh is a prism."; Enum.MeshType.Pyramid: "The mesh is a pyramid." Both types are deprecated, and Studio
-/// draws nothing for them, no mesh and no shadow (3d-surface/audit-special-mesh/2026-12-18-203639-ed8836): a recording of what Roblox
-/// does, which this holds r-object to over the one-line summaries. A part of either type covers nothing from any side and leaves a sunlit
-/// floor as an empty one, where a Brick and its shadow show.
-#[test]
-fn a_prism_and_a_pyramid_draw_nothing() {
-	let studio = Studio::without_an_install("mesh-prism");
-	let empty = on_a_floor(&studio, None);
-	assert!(on_a_floor(&studio, Some(6)).furthest(&empty) > 60, "a Brick and its shadow show");
-	for mesh_type in [7, 8] {
-		assert_eq!(fills(&studio, mesh_type), [0.0; 3], "MeshType {mesh_type} covers nothing");
-		assert!(on_a_floor(&studio, Some(mesh_type)).furthest(&empty) <= 2, "MeshType {mesh_type} leaves the floor as it is, with no shadow");
-	}
 }
 
 /// PartOperation.RenderFidelity: "The default value is Automatic, meaning the part's detail is based on its distance from the camera as

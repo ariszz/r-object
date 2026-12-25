@@ -11,8 +11,7 @@ import sys
 import numpy as np
 from PIL import Image as Picture
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from exposure_metrics import THRESHOLD, Exposure, blend  # noqa: E402
+from exposure_metrics import THRESHOLD, Exposure, blend
 
 
 def main():

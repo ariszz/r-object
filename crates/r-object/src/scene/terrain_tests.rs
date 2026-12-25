@@ -14,11 +14,11 @@ use super::*;
 #[path = "terrain_own_tests.rs"]
 mod own;
 
-const GRASS: u8 = 2;
+pub(in crate::scene) const GRASS: u8 = 2;
 const LEAFY_GRASS: u8 = 19;
-const ROCK: u8 = 8;
+pub(in crate::scene) const ROCK: u8 = 8;
 
-fn fill(voxels: &mut Voxels, low: IVec3, high: IVec3, cell: Cell) {
+pub(in crate::scene) fn fill(voxels: &mut Voxels, low: IVec3, high: IVec3, cell: Cell) {
 	for x in low.x..=high.x {
 		for y in low.y..=high.y {
 			for z in low.z..=high.z {
@@ -28,7 +28,7 @@ fn fill(voxels: &mut Voxels, low: IVec3, high: IVec3, cell: Cell) {
 	}
 }
 
-fn full(slot: u8) -> Cell {
+pub(in crate::scene) fn full(slot: u8) -> Cell {
 	Cell { slot, solid: 255, liquid: 0 }
 }
 
@@ -76,14 +76,6 @@ fn solid(scene: &Scene) -> Vec<(Vec3, [u8; 4])> {
 
 fn bounds(points: &[(Vec3, [u8; 4])]) -> (Vec3, Vec3) {
 	points.iter().fold((Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)), |(low, high), (p, _)| (low.min(*p), high.max(*p)))
-}
-
-/// A colour within the procedural variation (0.94 to 1.06) of `expected`
-fn near(color: [u8; 4], expected: [u8; 3]) -> bool {
-	(0..3).all(|channel| {
-		let (got, want) = (f32::from(color[channel]), f32::from(expected[channel]));
-		got >= (want * 0.94).floor() - 1.0 && got <= (want * 1.06).ceil() + 1.0
-	})
 }
 
 /// Terrain "It is based on a 4×4×4 grid of cells, where each cell has a number between 0 and 1 representing how much the
@@ -192,7 +184,7 @@ fn default_colors_are_the_colour_key() {
 		let mut voxels = Voxels::default();
 		fill(&mut voxels, IVec3::ZERO, IVec3::splat(1), full(slot as u8));
 		let points = solid(&drawn(&voxels, vec![]));
-		assert!(!points.is_empty() && points.iter().all(|(_, drawn)| near(*drawn, color)), "{name}");
+		assert!(!points.is_empty() && points.iter().all(|(_, drawn)| drawn[..3] == color), "{name}");
 	}
 }
 
@@ -207,7 +199,7 @@ fn material_colors_tint_their_material() {
 	fill(&mut voxels, IVec3::ZERO, IVec3::splat(1), full(ROCK));
 	fill(&mut voxels, IVec3::new(10, 0, 0), IVec3::new(11, 1, 1), full(ROCK));
 	let points = solid(&drawn(&voxels, vec![("MaterialColors", Variant::MaterialColors(colors))]));
-	assert!(!points.is_empty() && points.iter().all(|(_, color)| near(*color, [200, 20, 20])), "{:?}", &points[..points.len().min(3)]);
+	assert!(!points.is_empty() && points.iter().all(|(_, color)| color[..3] == [200, 20, 20]), "{:?}", &points[..points.len().min(3)]);
 }
 
 /// G:custom "Slot 0 is Air and slot 1 is Water ... Slots 2 to 22 hold the default terrain materials ... Slots 23 to 63 are free
@@ -224,8 +216,8 @@ fn custom_slots_draw_their_tint() {
 	fill(&mut voxels, IVec3::new(10, 0, 0), IVec3::new(11, 1, 1), full(ROCK));
 	let points = solid(&drawn(&voxels, vec![("MaterialColors", Variant::MaterialColors(colors))]));
 	let (custom, rock): (Vec<_>, Vec<_>) = points.iter().partition(|(p, _)| p.x < 20.0);
-	assert!(!custom.is_empty() && custom.iter().all(|(_, color)| near(*color, [190, 90, 60])));
-	assert!(!rock.is_empty() && rock.iter().all(|(_, color)| near(*color, [200, 20, 20])));
+	assert!(!custom.is_empty() && custom.iter().all(|(_, color)| color[..3] == [190, 90, 60]));
+	assert!(!rock.is_empty() && rock.iter().all(|(_, color)| color[..3] == [200, 20, 20]));
 }
 
 /// G:custom "Calling SetMaterialSlot on slots 2 to 22 restyles that default material everywhere".
@@ -234,7 +226,7 @@ fn a_set_default_slot_restyles_its_material() {
 	let mut voxels = Voxels::default();
 	voxels.slots.push(SlotEntry { slot: GRASS, base: 896, color: [10, 10, 200], cleared: false, variant: String::new() });
 	fill(&mut voxels, IVec3::ZERO, IVec3::splat(1), full(GRASS));
-	assert!(solid(&drawn(&voxels, vec![])).iter().all(|(_, color)| near(*color, [10, 10, 200])));
+	assert!(solid(&drawn(&voxels, vec![])).iter().all(|(_, color)| color[..3] == [10, 10, 200]));
 }
 
 /// Terrain:ResetMaterialSlot "Any voxel whose SolidMaterialIndex channel still references the cleared slot renders using an
@@ -246,7 +238,7 @@ fn cleared_and_unset_slots_turn_purple() {
 		voxels.slots.extend(entry);
 		fill(&mut voxels, IVec3::ZERO, IVec3::splat(1), full(40));
 		let points = solid(&drawn(&voxels, vec![]));
-		assert!(!points.is_empty() && points.iter().all(|(_, color)| near(*color, INVALID)));
+		assert!(!points.is_empty() && points.iter().all(|(_, color)| color[..3] == INVALID));
 	}
 }
 

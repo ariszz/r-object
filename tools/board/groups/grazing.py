@@ -2,7 +2,7 @@
 floor (Texture StudsPerTile, a stretched Decal, a turned floor), 2022 and pre-2022 materials where their tiling gives
 way to distance, long walls seen along their length, textured cubes shrinking with distance, and fuzz."""
 
-from kit import camera, case, cf, c3, e, floor, inst, lighting, part, rng, v3
+from kit import camera, case, cf, c3, e, floor, inst, part, rng, v3
 
 TITLE = "Textures at grazing angles"
 ORDER = 42

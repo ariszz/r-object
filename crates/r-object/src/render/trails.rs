@@ -38,12 +38,7 @@ pub struct TrailDraw {
 }
 
 impl super::Renderer {
-	/// Each trail's texture bind group: white without a texture, `None` while its texture cannot be
-	/// loaded, as Studio then draws no trail (texture-missing "trail-*", as beams).
-	pub(super) fn trail_textures(&self, scene: &Scene, missing: &mut Vec<String>) -> Vec<Option<Arc<wgpu::BindGroup>>> {
-		self.trail_textures_with(scene, &HashMap::new(), missing)
-	}
-
+	/// Each trail's texture bind group: white without a texture and where it cannot be loaded, as beams.
 	pub(super) fn trail_textures_with(&self, scene: &Scene, preloaded: &HashMap<String, Arc<super::resources::GpuTexture>>, missing: &mut Vec<String>) -> Vec<Option<Arc<wgpu::BindGroup>>> {
 		let mut groups: HashMap<Option<String>, Option<Arc<wgpu::BindGroup>>> = HashMap::new();
 		scene

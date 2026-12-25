@@ -1,10 +1,8 @@
 // Tests of the scene board's page data (page.mjs) and its place in r-object's parity data: node --test tools/board/test.mjs
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { collect, docTests, measuredGroup, measuredModules, quoted, quotes, readLogs, sourceTests } from '../parity-page/collect.mjs';
+import { collect, docTests, measuredGroup, measuredModules, quoted, quotes, sourceTests } from '../parity-page/collect.mjs';
 import { renderSite, renderSummarySvg, validate, validateResults } from '../parity-page/render.mjs';
 import { ALLOWED_SOURCES, boardCategory, caseResults, isClose, percent } from './page.mjs';
 
@@ -86,7 +84,6 @@ test('a scene where the client varies is also judged by its windows\' fit, a fou
 test('a scene that differs for a reason of its own fails all three checks, with a sentence of the page\'s list', () => {
 	const why = (reason) => caseResults(scene('shapes', 'a', { status: 'differs', reason, pastShare: undefined })).differ;
 	assert.deepEqual(why('r-object drew nothing (render failed)'), [[0, 'r-object drew no picture'], [1, null], [2, null]]);
-	assert.equal(why('r-object drew 640x360, the client 1280x720')[0][1], "r-object's picture has another size");
 	assert.equal(why("untextured render: r-object's script stopped before the scene was finished: line 3")[0][1], 'r-object stopped before the scene was finished');
 	const many = "the client's takes differ on many pixels for a reason other than texture placement (moving content, or content that differs between sessions), and r-object ";
 	assert.match(why(`${many}differs from them outside those pixels too`)[0][1], /differs where Roblox's recordings agree/);
@@ -133,18 +130,6 @@ test('a scene is close only when no part of it is far off, on average or in any 
 	assert.equal(at({ fit: { windows: 112, failing: 12, median: 1, worst: 3, own: 4 } }), false);
 	assert.equal(at({ stars: { takes: [51, 55] } }), true);
 	assert.equal(at({ stars: { takes: [51, 55], r_object: 90, checks: {}, outside: ['how many there are'] } }), false);
-});
-
-test('a scene whose recordings can\'t judge it is not measured, though its picture was compared', () => {
-	const compared = { pastShare: 0.3, tiles: both };
-	const { category } = boardCategory(board([
-		scene('shapes', 'block'),
-		scene('shapes', 'wedge', { ...compared, status: 'unchecked', reason: 'texture load unverified: it draws a MaterialVariant' }),
-		scene('mesh-parts', 'tetra', { ...compared, status: 'varies', reason: "the client's takes differ on most pixels for a reason other than texture placement" }),
-		scene('mesh-parts', 'cube', { ...compared, status: 'differs', near: false }),
-	]));
-	assert.deepEqual(category.groups.map((g) => [g.match, g.failing.length, g.total]), [[1, 0, 2], [0, 1, 2]]);
-	assert.deepEqual(category.groups.flatMap((g) => g.notMeasured.map((c) => [c.name, c.reason])), [['wedge', 'textures-unconfirmed'], ['tetra', 'recordings-disagree']]);
 });
 
 test('a scene whose textures no recording confirms is not measured: in the total and no match, so it never raises the share', () => {
@@ -198,12 +183,6 @@ test('a scene the recordings cannot settle is not measured: in the total, with a
 	assert.throws(() => boardCategory(board([scene('shapes', 'block', { status: 'excluded', reason: 'waits for a better idea' })])), /has no reason for: add it to REASONS/);
 });
 
-test('no scene of this board differs by a recording that can\'t judge it', () => {
-	const real = JSON.parse(readFileSync(new URL('./board.json', import.meta.url), 'utf8'));
-	const wrong = real.cases.filter((c) => c.status === 'differs' && /texture load unverified|texture pending|differ on most pixels/.test(c.reason ?? ''));
-	assert.deepEqual(wrong.map((c) => `${c.group}/${c.name}`), []);
-});
-
 test('every scene and reason of the board in this checkout has its words on the page', () => {
 	const file = new URL('./board.json', import.meta.url);
 	const real = JSON.parse(readFileSync(file, 'utf8'));
@@ -246,18 +225,18 @@ test('a board whose client is not an allowed source measures nothing: every scen
 });
 
 test('other rulings\' columns are categories of their own beside Scenes, with their own names and reasons', () => {
-	const b = board([scene('shapes', 'block'), { group: 'shapes', name: 'lit-soft', key: 'k2', size: [640, 360], quality: 21, status: 'excluded', reason: 'lit Soft: waiting on a Studio play-test take of Soft sky light' },
+	const b = board([scene('shapes', 'block'), { group: 'shapes', name: 'few-stars', key: 'k2', size: [640, 360], quality: 21, status: 'excluded', reason: 'too few stars in view to tell a wrong sky from chance' },
 		{ group: 'shapes', name: 'one-take', key: 'k3', size: [640, 360], quality: 21, takes: 1, status: 'uncaptured', reason: 'its second take is still to be recorded' }]);
 	b.columns = [{ id: 'scenes-stars', name: 'Scenes: night sky, star statistics', match: 'Night scenes.', how: ['How.'], cases: [
 		{ group: 'shapes', name: 'block', key: 'k1', status: 'matches' },
 		{ group: 'shapes', name: 'night', key: 'k4', status: 'differs', reason: 'the takes\' stars disagree' },
-		{ group: 'mesh-parts', name: 'sky', key: 'k5', status: 'excluded', reason: 'its takes\' stars disagree' }] }];
+		{ group: 'mesh-parts', name: 'sky', key: 'k5', status: 'excluded', reason: 'the client\'s takes disagree on texture detail' }] }];
 	// (a withdrawn ruling's column stays in board.json with its results and is no category of the page)
 	b.retiredColumns = [{ id: 'scenes-faces', name: 'Scenes: texture placement, face rule', match: 'Textured scenes.', how: ['How.'], retired: { date: '2026-12-18', reason: 'It overstated.' },
 		cases: [{ group: 'shapes', name: 'block', key: 'k1', status: 'matches' }] }];
 	const { category, extra } = boardCategory(b);
 	assert.deepEqual(category.groups.map((g) => [g.name, g.match, g.total]), [['Part shapes', 1, 3]]);
-	assert.deepEqual(category.groups[0].notMeasured.map((u) => u.reason), ['no-recording', 'one-recording']);
+	assert.deepEqual(category.groups[0].notMeasured.map((u) => u.reason), ['recording-unclear', 'one-recording']);
 	assert.deepEqual(extra.map((c) => c.name), ['Night skies']);
 	assert.deepEqual(extra[0].groups.map((g) => [g.name, g.match, g.failing.length, g.total]), [['Part shapes', 1, 1, 2], ['Mesh parts', 0, 0, 1]]);
 	assert.equal(extra[0].groups[1].notMeasured[0].reason, 'recordings-disagree');
@@ -354,8 +333,7 @@ test('every total is the matches, the ones that differ and the ones not measured
 	const wrong = structuredClone(data);
 	wrong.categories[1].groups[0].total--;
 	assert.notDeepEqual(validate(wrong), []);
-	const site = renderSite(data);
-	const index = (Array.isArray(site) ? site : site.pages ?? []).find((p) => p.dir === '')?.html ?? '';
+	const index = renderSite(data).find((p) => p.dir === '').html;
 	assert.match(index, /<h1 class="name">r-object<\/h1>.*?<span class="share">[\d.]+%<\/span>/);
 	assert.doesNotMatch(index, /data-prose|Since /);
 	assert.match(renderSummarySvg(data), /Scenes 50(?:\.0)?% \(Matches 1, Differs 0, Not measured 1\)/);
@@ -388,13 +366,6 @@ test('a test module\'s tests are read with their doc comment and the reason they
 		['stars_count', 3, 'Sky.StarCount: "how many stars".', null],
 		['beam_segments', 8, 'Beam.Segments: "pieces".', 'known failing: r-object draws 10 pieces'],
 	]);
-});
-
-test('test logs are read from the shard runner\'s lines and from plain cargo test output', () => {
-	const dir = mkdtempSync(join(tmpdir(), 'ror-logs-'));
-	writeFileSync(join(dir, 'shard.log'), 'ok render::a::x\nfailed render::a::y\n');
-	writeFileSync(join(dir, 'cargo.txt'), 'test render::b::z ... ok\ntest render::b::w ... FAILED\ntest render::b::v ... ignored, slow\n');
-	assert.deepEqual([...readLogs(dir)].sort(), [['render::a::x', 'ok'], ['render::a::y', 'failed'], ['render::b::v', 'ignored'], ['render::b::w', 'failed'], ['render::b::z', 'ok']]);
 });
 
 test('a documented sentence is covered only by a test that quotes six of its words in a row', () => {

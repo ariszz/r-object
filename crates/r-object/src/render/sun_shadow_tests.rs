@@ -60,9 +60,8 @@ impl Sun {
 
 /// A 2,000-stud floor and, when `height` is given, a 60 x 0.4 x 60 plate that far over it whose shadow
 /// falls on `target` in the band it throws beside itself (+X, across the sun), where a camera looking
-/// along +Z sees the floor past the plate; `maps` off draws it without the sun's shadow maps
-/// (`RObjectNoSunShadowMaps`: the light grid's sun alone).
-fn far_scene(target: Vec3, height: Option<f32>, maps: bool) -> Scene {
+/// along +Z sees the floor past the plate.
+fn far_scene(target: Vec3, height: Option<f32>) -> Scene {
 	let mut model = ModelBuilder::new("Far");
 	model.part(&PartSpec { name: "Floor".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, -0.5, 0.0)), size: Vec3::new(2000.0, 1.0, 2000.0), color: [255; 3], material: 272, ..Default::default() });
 	if let Some(height) = height {
@@ -71,18 +70,16 @@ fn far_scene(target: Vec3, height: Option<f32>, maps: bool) -> Scene {
 		let middle = target - offset + Vec3::new(offset.x / 2.0 - 30.0, 0.2, 0.0);
 		model.part(&PartSpec { name: "Plate".into(), cframe: Affine3A::from_translation(middle), size: Vec3::new(60.0, 0.4, 60.0), color: [40; 3], material: 272, ..Default::default() });
 	}
-	let mut scene = Sun::lit(crate::scene::extract::extract(&model.into_document()));
-	scene.environment.sun_shadow_maps = maps;
-	scene
+	Sun::lit(crate::scene::extract::extract(&model.into_document()))
 }
 
 /// The engine: a plate 3 studs over the floor (Δ 6.8 studs along the sun) takes 0.85 of the level a plate 30 studs up takes
 /// in the last cascade, 443 studs from the camera (the client: open floor 176 of 255, under the 30-stud plate 3, in the
 /// 3-stud plate's band 29; views far-near-*), and none 670 studs away, beyond the shadow maps' reach of 587.5 (a field of
 /// view of 70, its last sphere reaching 796 studs), where only the light grid's sun shades the floor: there the client reads
-/// the band beside the 3-stud plate as open floor (176) and the 30-stud plate's as 0.545 of it (96; views far-far-*). r-object
-/// let 0.2-0.6 of the light under such plates there and shadowed to the sphere's end. What the 30-stud plate leaves out there
-/// is the light grid's sun alone: [`the_light_grids_sun_alone_shades_the_floor_beyond_the_shadow_maps_reach_as_the_clients`].
+/// the band beside the 3-stud plate as open floor (176) and the 30-stud plate's as 0.545 of it (96; views far-far-*). What
+/// the 30-stud plate leaves out there is the light grid's sun alone:
+/// [`the_light_grids_sun_alone_shades_the_floor_beyond_the_shadow_maps_reach_as_the_clients`].
 #[test]
 fn the_suns_shadow_ends_at_its_reach_and_leaks_nothing_far_out() {
 	let sun = Sun::new();
@@ -153,7 +150,7 @@ fn the_light_grids_sun_shades_the_far_floor_as_the_clients_from_every_side() {
 fn far_level(sun: &Sun, target: Vec3, back: f32, height: Option<f32>) -> (f32, f32) {
 	let eye = target + Vec3::new(0.0, 200.0, -back);
 	let view = ViewRequest { width: 512, height: 512, camera: CameraSpec::LookAt { eye: eye.into(), target: target.into(), fov: 70.0 }, background: Background::Color([0.0, 0.0, 1.0]), bloom: false, ..Default::default() };
-	let (images, _) = sun.renderer.render(&far_scene(target, height, true), std::slice::from_ref(&view)).unwrap();
+	let (images, _) = sun.renderer.render(&far_scene(target, height), std::slice::from_ref(&view)).unwrap();
 	// (the band beside a plate 3 studs up is 5.9 studs wide: 5 pixels here 443 studs out, 3 at 670)
 	(Sun::level(&images[0], &view, target, 1), eye.distance(target))
 }

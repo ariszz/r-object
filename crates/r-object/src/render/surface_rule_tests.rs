@@ -58,6 +58,34 @@ impl Rules {
 		assert!(stats.missing.iter().all(|reason| reason.contains("rbxasset://")), "missing {:?}", stats.missing);
 		images[0].rgba.iter().step_by(4).copied().collect()
 	}
+
+	/// A picture of a cube of `color` and `material`, with `variant` under a MaterialVariant on that material whose only map is `normal_map`.
+	fn variant_cube(&self, color: [u8; 3], material: u32, variant: bool, normal_map: Option<&str>) -> Vec<u8> {
+		let mut model = ModelBuilder::new("Variant");
+		model.part(&PartSpec { name: "Cube".into(), size: Vec3::splat(3.0), color, material, ..Default::default() });
+		let mut scene = crate::scene::extract::extract(&model.into_document());
+		if variant {
+			Arc::make_mut(&mut scene.parts[0]).material_variant = "V".into();
+			scene.materials.variants.push(crate::scene::MaterialVariant {
+				name: "V".into(),
+				base_material: material,
+				color_map: None,
+				normal_map: normal_map.map(str::to_string),
+				metalness_map: None,
+				roughness_map: None,
+				emissive_mask: None,
+				texture_pack: None,
+				studs_per_tile: 10.0,
+				pattern: 0,
+				alpha_mode: 3,
+				emissive_strength: 1.0,
+				emissive_tint: Vec3::ONE,
+			});
+		}
+		let request = ViewRequest { width: 160, height: 90, camera: CameraSpec::LookAt { eye: [3.2, 3.0, 4.2], target: [0.0, 0.0, 0.0], fov: 50.0 }, background: Background::Color([0.4, 0.6, 0.8]), bloom: false, ..Default::default() };
+		let (images, _) = self.renderer.render(&scene, std::slice::from_ref(&request)).unwrap();
+		images[0].rgba.clone()
+	}
 }
 
 fn at(picture: &[u8], x: usize, y: usize) -> i32 {
@@ -125,7 +153,7 @@ fn a_classic_head_is_0_8_of_its_mesh() {
 /// A Texture on a classic head tiles by the head as it is drawn, 0.8 of its part, and by StudsPerTileU only along X, StudsPerTileV only
 /// along Y: over 1.6 studs of a 2-stud head, 0.5-stud tiles end twice across its front and three times down it, once across on the Right
 /// and Left faces and once down on the Top and Bottom ones, whose tiles are a stud there (our automation tool, studio-automation
-/// ro-issues-1223/heads head-2-2-2, two takes in fresh sessions). They ended three times each way on every face by the part's own 2 studs.
+/// ro-issues-1223/heads head-2-2-2, two takes in fresh sessions).
 #[test]
 fn a_heads_texture_tiles_by_the_drawn_head_along_its_faces_own_axes() {
 	let rules = Rules::new("head-tiles");
@@ -272,7 +300,7 @@ fn decals_take_no_ambient_occlusion() {
 fn a_mirror_image_takes_the_ambient_occlusion() {
 	let rules = Rules::new("mirror");
 	// The mirror reflects the sky even under Ambient alone. Give it the same bright image with or without a Roblox install.
-	let white = rules.file("white.dds", &docs_material_tests::dds(&[[255; 4]; 256]));
+	let white = rules.file("white.dds", &documented_tests::dds(16, &[[255; 4]; 256]));
 	let wall = |reflectance: f32, block: bool, ambient: f32| {
 		let mut model = ModelBuilder::new("Wall");
 		model.part(&PartSpec { name: "Wall".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, 0.0, 4.5)), size: Vec3::new(40.0, 40.0, 1.0), color: [200; 3], reflectance, ..Default::default() });
@@ -296,39 +324,13 @@ fn a_mirror_image_takes_the_ambient_occlusion() {
 
 /// A MaterialVariant shades as its maps make it, not as its base material: a Roblox client 0.747 draws a cube of a
 /// variant on Metal exactly as one on Plastic, Wood, Brick, Concrete or Fabric, maps or none (the scene board's
-/// material-variants, under the sun and the sky). Before, r-object drew the Metal variant as metal. The client's
-/// views of this cube with a variant without maps on Plastic, Metal and Wood are the same at every pixel (views variant-*, in a
-/// place file that holds the variants, since a script at identity 2 can't make one; automation/rules/variants, 2026-12-21, two
-/// takes the same at every pixel).
+/// material-variants, under the sun and the sky). The client's views of this cube with a variant without maps on Plastic, Metal
+/// and Wood are the same at every pixel (views variant-*, in a place file that holds the variants, since a script at identity 2
+/// can't make one; automation/rules/variants, 2026-12-21, two takes the same at every pixel).
 #[test]
 fn a_material_variant_shades_alike_on_every_base_material() {
 	let rules = Rules::new("variant-base");
-	let draw = |material: u32, variant: bool| {
-		let mut model = ModelBuilder::new("Variant");
-		model.part(&PartSpec { name: "Cube".into(), size: Vec3::splat(3.0), color: [163, 162, 165], material, ..Default::default() });
-		let mut scene = crate::scene::extract::extract(&model.into_document());
-		if variant {
-			Arc::make_mut(&mut scene.parts[0]).material_variant = "V".into();
-			scene.materials.variants.push(crate::scene::MaterialVariant {
-				name: "V".into(),
-				base_material: material,
-				color_map: None,
-				normal_map: None,
-				metalness_map: None,
-				roughness_map: None,
-				emissive_mask: None,
-				texture_pack: None,
-				studs_per_tile: 10.0,
-				pattern: 0,
-				alpha_mode: 3,
-				emissive_strength: 1.0,
-				emissive_tint: Vec3::ONE,
-			});
-		}
-		let request = ViewRequest { width: 160, height: 90, camera: CameraSpec::LookAt { eye: [3.2, 3.0, 4.2], target: [0.0, 0.0, 0.0], fov: 50.0 }, background: Background::Color([0.4, 0.6, 0.8]), bloom: false, ..Default::default() };
-		let (images, _) = rules.renderer.render(&scene, std::slice::from_ref(&request)).unwrap();
-		images[0].rgba.clone()
-	};
+	let draw = |material: u32, variant: bool| rules.variant_cube([163, 162, 165], material, variant, None);
 	let plastic = draw(256, true);
 	assert_eq!(draw(1088, true), plastic, "a variant on Metal shades as one on Plastic");
 	assert_eq!(draw(512, true), plastic, "and on Wood");
@@ -337,38 +339,14 @@ fn a_material_variant_shades_alike_on_every_base_material() {
 
 /// A MaterialVariant with a map a client never loads (a local `rbxasset://` file) draws without its maps at half its
 /// colour: a Roblox client 0.747 draws such a variant's cube in its colour times 0.50 (white, red, blue and grey parts,
-/// a local ColorMap or NormalMap alike). Before, r-object drew the local map over the part's whole colour. The client's view of this
-/// cube with such a variant is at most 1 of 255 from its view with a variant without maps at half the colour, and 97 from that at
-/// the whole colour; a grey cube agrees too (views local-map, half-colour and whole-colour, local-map-grey and half-grey, in a place
-/// file that holds the variants, since a script at identity 2 can't make one; automation/rules/variant-halves, 2026-12-24, two takes
-/// the same at every pixel).
+/// a local ColorMap or NormalMap alike). The client's view of this cube with such a variant is at most 1 of 255 from its view with a
+/// variant without maps at half the colour, and 97 from that at the whole colour; a grey cube agrees too (views local-map,
+/// half-colour and whole-colour, local-map-grey and half-grey, in a place file that holds the variants, since a script at identity 2
+/// can't make one; automation/rules/variant-halves, 2026-12-24, two takes the same at every pixel).
 #[test]
 fn a_material_variant_with_a_local_map_draws_at_half_its_colour() {
 	let rules = Rules::new("variant-local");
-	let draw = |color: [u8; 3], map: Option<&str>| {
-		let mut model = ModelBuilder::new("Variant");
-		model.part(&PartSpec { name: "Cube".into(), size: Vec3::splat(3.0), color, material: 256, ..Default::default() });
-		let mut scene = crate::scene::extract::extract(&model.into_document());
-		Arc::make_mut(&mut scene.parts[0]).material_variant = "V".into();
-		scene.materials.variants.push(crate::scene::MaterialVariant {
-			name: "V".into(),
-			base_material: 256,
-			color_map: None,
-			normal_map: map.map(str::to_string),
-			metalness_map: None,
-			roughness_map: None,
-			emissive_mask: None,
-			texture_pack: None,
-			studs_per_tile: 10.0,
-			pattern: 0,
-			alpha_mode: 3,
-			emissive_strength: 1.0,
-			emissive_tint: Vec3::ONE,
-		});
-		let request = ViewRequest { width: 160, height: 90, camera: CameraSpec::LookAt { eye: [3.2, 3.0, 4.2], target: [0.0, 0.0, 0.0], fov: 50.0 }, background: Background::Color([0.4, 0.6, 0.8]), bloom: false, ..Default::default() };
-		let (images, _) = rules.renderer.render(&scene, std::slice::from_ref(&request)).unwrap();
-		images[0].rgba.clone()
-	};
+	let draw = |color: [u8; 3], map: Option<&str>| rules.variant_cube(color, 256, true, map);
 	let local = draw([200, 100, 40], Some("rbxasset://textures/SurfacesDefault.png"));
 	let half = draw([100, 50, 20], None);
 	let apart = local.iter().zip(&half).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
@@ -492,7 +470,7 @@ fn a_forcefield_shows_its_texture_by_its_red_and_its_alpha() {
 		(0..60).map(|index| picture(index as f32 / 20.0)).collect()
 	};
 	let shades = |texel: Option<[u8; 4]>| {
-		shades_of(texel.map(|texel| rules.file(&format!("{texel:?}.dds").replace([' ', '[', ']', ','], "-"), &docs_material_tests::dds(&[texel; 256]))))
+		shades_of(texel.map(|texel| rules.file(&format!("{texel:?}.dds").replace([' ', '[', ']', ','], "-"), &documented_tests::dds(16, &[texel; 256]))))
 	};
 	let most = |shades: &[i32]| shades.iter().copied().max().unwrap();
 	let (bare, red, white) = (shades(None), shades(Some([128, 0, 0, 255])), shades(Some([128, 255, 255, 255])));

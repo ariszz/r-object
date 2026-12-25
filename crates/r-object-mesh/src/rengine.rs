@@ -18,9 +18,6 @@ pub(crate) fn is_rengine_mesh(bytes: &[u8]) -> bool {
 
 pub(crate) fn decode(bytes: &[u8]) -> Result<Mesh, MeshError> {
 	let word = |at: usize| bytes.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).ok_or(MeshError::Truncated("REngineMesh header"));
-	if !is_rengine_mesh(bytes) {
-		return Err(MeshError::UnknownHeader(crate::header_text(bytes, 12)));
-	}
 	let version = word(8)?;
 	if !(1..=2).contains(&version) {
 		return Err(MeshError::UnsupportedVersion(format!("REngineMesh {version}")));

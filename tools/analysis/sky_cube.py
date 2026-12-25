@@ -11,8 +11,7 @@ import sys
 
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(__file__))
-from sky_sh_fit import ball_pixels, basis  # noqa: E402
+from sky_sh_fit import ball_pixels, basis
 
 AXES = ["+x", "-x", "+y", "-y", "+z", "-z"]
 

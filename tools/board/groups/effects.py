@@ -46,10 +46,6 @@ def cases():
 	return out + more()
 
 
-# --- lane 2: the effects among other things (fog, glass, a transparent part, neon, exposure, post), at distance, on
-# attachments and turned parts, at sizes outside the grid above, and the ForceField shield ---
-
-
 def live(name, world, cam=VIEW, **kw):
 	"""One frame of something that never stops moving (its takes measure the motion as noise)."""
 	return case(name, world=world, cam=cam, frames=1, settle=KEPT_AT, **kw)

@@ -233,38 +233,34 @@ fn viewport_frame_light_defaults_and_the_global_skybox_angle() {
 	// ui/viewport-frames.md: Ambient "Defaults to Color3.fromRGB(200, 200, 200)", LightColor "Color3.fromRGB(140, 140, 140)",
 	// LightDirection "(-1, -1, -1)"; environment/skybox.md: "If you utilize a `Class.Sky` within a `Class.ViewportFrame`, it will
 	// reflect the global `Class.Sky.SkyboxOrientation|SkyboxOrientation` values. You cannot adjust the angle per `Class.ViewportFrame`."
-	let turned = |degrees: f32| InstanceBuilder::new("Sky").with_property("SkyboxOrientation", Vector3::new(0.0, degrees, 0.0));
-	let frame_light = |global: Vec<InstanceBuilder>| {
-		let mut dom = WeakDom::new(InstanceBuilder::new("DataModel").with_child(InstanceBuilder::new("Lighting").with_children(global)));
-		let root = dom.root_ref();
-		let player_gui = dom.insert(root, InstanceBuilder::new("PlayerGui").with_name("PlayerGui"));
-		let gui = dom.insert(player_gui, InstanceBuilder::new("ScreenGui"));
-		let pose = cframe(Affine3A::from_translation(Vec3::new(0.0, 0.0, 12.0)));
-		let frame = dom.insert(gui, InstanceBuilder::new("ViewportFrame").with_property("CameraCFrame", pose).with_child(turned(90.0)).with_child(InstanceBuilder::new("Part")));
-		dom.get_by_ref_mut(frame).unwrap().properties.insert("Size".into(), Variant::UDim2(rbx_dom_weak::types::UDim2::new(rbx_dom_weak::types::UDim::new(1.0, 0), rbx_dom_weak::types::UDim::new(1.0, 0))));
-		let mut document = Document::new(dom);
-		document.roots = vec![player_gui];
+	let frame_light = |global: Option<f32>| {
+		let (document, _) = framed_sky(global, turned(90.0));
 		let scene = super::extract::extract(&document);
 		scene.guis[0].viewports[0].scene.environment.viewport.clone().expect("lit by the frame")
 	};
-	let light = frame_light(vec![]);
+	let light = frame_light(None);
 	assert!((light.ambient - rgb(200.0)).abs().max_element() < 1e-4 && (light.light_color - rgb(140.0)).abs().max_element() < 1e-4);
 	assert_eq!(light.light_direction, Vec3::NEG_ONE);
 	assert_eq!(light.sky.expect("the frame's Sky").skybox_orientation, Vec3::ZERO, "no Sky in Lighting: not turned");
-	assert_eq!(frame_light(vec![turned(30.0)]).sky.expect("the frame's Sky").skybox_orientation, Vec3::new(0.0, 30.0, 0.0));
+	assert_eq!(frame_light(Some(30.0)).sky.expect("the frame's Sky").skybox_orientation, Vec3::new(0.0, 30.0, 0.0));
 }
 
-/// A place with a turned Sky in Lighting and a ScreenGui's ViewportFrame that holds a Sky and a part; Lighting's Sky.
-fn framed_sky(degrees: f32) -> (Document, Ref) {
+fn turned(degrees: f32) -> InstanceBuilder {
+	InstanceBuilder::new("Sky").with_property("SkyboxOrientation", Vector3::new(0.0, degrees, 0.0))
+}
+
+/// A place with a Sky `global` degrees turned in Lighting, if any, and a ScreenGui's ViewportFrame that holds the Sky `own` and
+/// a part; Lighting's Sky.
+fn framed_sky(global: Option<f32>, own: InstanceBuilder) -> (Document, Ref) {
 	let mut dom = WeakDom::new(InstanceBuilder::new("DataModel"));
 	let root = dom.root_ref();
 	let lighting = dom.insert(root, InstanceBuilder::new("Lighting"));
-	let sky = dom.insert(lighting, InstanceBuilder::new("Sky").with_property("SkyboxOrientation", Vector3::new(0.0, degrees, 0.0)));
+	let sky = global.map_or(Ref::none(), |degrees| dom.insert(lighting, turned(degrees)));
 	let player_gui = dom.insert(root, InstanceBuilder::new("PlayerGui").with_name("PlayerGui"));
 	let gui = dom.insert(player_gui, InstanceBuilder::new("ScreenGui"));
 	let full = rbx_dom_weak::types::UDim2::new(rbx_dom_weak::types::UDim::new(1.0, 0), rbx_dom_weak::types::UDim::new(1.0, 0));
 	let pose = cframe(Affine3A::from_translation(Vec3::new(0.0, 0.0, 12.0)));
-	dom.insert(gui, InstanceBuilder::new("ViewportFrame").with_property("Size", full).with_property("CameraCFrame", pose).with_child(InstanceBuilder::new("Sky")).with_child(InstanceBuilder::new("Part")));
+	dom.insert(gui, InstanceBuilder::new("ViewportFrame").with_property("Size", full).with_property("CameraCFrame", pose).with_child(own).with_child(InstanceBuilder::new("Part")));
 	let mut document = Document::new(dom);
 	document.roots = vec![player_gui];
 	(document, sky)
@@ -279,7 +275,7 @@ fn framed_angles(scene: &Scene) -> [f32; 2] {
 #[test]
 fn a_kept_viewport_frame_turns_when_only_the_global_angle_changes() {
 	// (environment/skybox.md, the sentence above: the frame's picture depends on an instance outside it)
-	let (mut document, sky) = framed_sky(30.0);
+	let (mut document, sky) = framed_sky(Some(30.0), InstanceBuilder::new("Sky"));
 	let mut kept = super::extract::kept::KeptWalk::new(&document, false);
 	assert_eq!(framed_angles(kept.scene()), [30.0; 2]);
 	document.dom.get_by_ref_mut(sky).unwrap().properties.insert("SkyboxOrientation".into(), Variant::Vector3(Vector3::new(0.0, 75.0, 0.0)));
@@ -292,7 +288,7 @@ fn a_kept_viewport_frame_turns_when_only_the_global_angle_changes() {
 #[test]
 fn a_played_viewport_frame_turns_when_only_the_global_angle_changes() {
 	// (the same, where a playback's frames keep what its changes don't touch)
-	let (mut document, _) = framed_sky(30.0);
+	let (mut document, _) = framed_sky(Some(30.0), InstanceBuilder::new("Sky"));
 	let playback = super::playback::Playback { actions: vec![super::playback::spec::set("Lighting.Sky.SkyboxOrientation=0,75,0@0.5").unwrap()], ..Default::default() };
 	let mut reuse = None;
 	for (time, angle) in [(0.0, 30.0), (1.0, 75.0), (0.2, 30.0)] {
@@ -308,9 +304,9 @@ fn a_played_viewport_frame_turns_when_only_the_global_angle_changes() {
 #[test]
 fn a_lent_lighting_turns_the_viewport_frames() {
 	// (a scene drawn under another place's Lighting)
-	let (document, _) = framed_sky(30.0);
+	let (document, _) = framed_sky(Some(30.0), InstanceBuilder::new("Sky"));
 	let mut scene = super::extract::extract(&document);
-	scene.set_environment(environment(&framed_sky(120.0).0));
+	scene.set_environment(environment(&framed_sky(Some(120.0), InstanceBuilder::new("Sky")).0));
 	assert_eq!(framed_angles(&scene), [120.0; 2]);
 }
 

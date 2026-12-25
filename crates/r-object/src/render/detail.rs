@@ -24,7 +24,6 @@ pub(super) struct DetailMaps {
 
 pub(super) struct DetailCache {
 	maps: Arc<DetailMaps>,
-	loaded: [bool; materials::DETAIL_MAPS.len()],
 	errors: [Option<String>; materials::DETAIL_MAPS.len()],
 	/// Why a layer did not load (drawn flat)
 	missing: Vec<String>,
@@ -93,13 +92,11 @@ impl Renderer {
 		});
 		let mut bytes = 0u64;
 		let mut flat: Option<Vec<Vec<u8>>> = None;
-		let mut loaded = [false; materials::DETAIL_MAPS.len()];
 		let mut errors: [Option<String>; materials::DETAIL_MAPS.len()] = std::array::from_fn(|_| None);
 		for (layer, uri) in materials::DETAIL_MAPS.iter().enumerate() {
 			match self.detail_levels(uri) {
 				Ok(levels) => {
 					bytes += self.upload_detail_layer(&texture, layer, &levels);
-					loaded[layer] = true;
 				}
 				Err(error) => {
 					errors[layer] = Some(format!("detail normal map {uri}: {error:#}"));
@@ -111,7 +108,7 @@ impl Renderer {
 		self.gpu.uploaded(bytes);
 		let view = texture.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
 		let missing = errors.iter().flatten().cloned().collect();
-		DetailCache { maps: Arc::new(DetailMaps { texture, view }), loaded, errors, missing, made: Instant::now(), uploads: bytes }
+		DetailCache { maps: Arc::new(DetailMaps { texture, view }), errors, missing, made: Instant::now(), uploads: bytes }
 	}
 
 	/// Retries only layers that have not loaded yet, uploading into the existing array texture so loaded
@@ -119,13 +116,12 @@ impl Renderer {
 	fn retry_detail_maps(&self, cache: &mut DetailCache) {
 		let mut bytes = 0u64;
 		for (layer, uri) in materials::DETAIL_MAPS.iter().enumerate() {
-			if cache.loaded[layer] {
+			if cache.errors[layer].is_none() {
 				continue;
 			}
 			match self.detail_levels(uri) {
 				Ok(levels) => {
 					bytes += self.upload_detail_layer(&cache.maps.texture, layer, &levels);
-					cache.loaded[layer] = true;
 					cache.errors[layer] = None;
 				}
 				Err(error) => {
@@ -267,13 +263,13 @@ mod tests {
 		let mut missing1 = Vec::new();
 		let maps1 = renderer.detail_maps(&mut missing1);
 		assert_eq!(missing1.len(), materials::DETAIL_MAPS.len() - 1);
-		let (loaded_before, uploads_before) = {
+		let (errors_before, uploads_before) = {
 			let mut guard = renderer.detail_maps.lock();
 			let cache = guard.as_mut().unwrap();
-			assert!(cache.loaded[0] && cache.loaded[1..].iter().all(|&ok| !ok));
+			assert!(cache.errors[0].is_none() && cache.errors[1..].iter().all(Option::is_some));
 			// Force the next call past RETRY and remove Plastic's DDS to prove layer 0 is never re-read
 			cache.made -= super::RETRY + std::time::Duration::from_secs(1);
-			(cache.loaded, cache.uploads)
+			(cache.errors.clone(), cache.uploads)
 		};
 		std::fs::remove_file(&plastic_dds).unwrap();
 
@@ -284,7 +280,7 @@ mod tests {
 		{
 			let guard = renderer.detail_maps.lock();
 			let cache = guard.as_ref().unwrap();
-			assert_eq!(cache.loaded, loaded_before);
+			assert_eq!(cache.errors, errors_before);
 			assert_eq!(cache.uploads, uploads_before, "still-missing offline retry must upload 0 bytes");
 		}
 		// Layer 0 stays intact on the GPU after retry

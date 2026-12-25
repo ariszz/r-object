@@ -581,7 +581,7 @@ pub fn color_keys(instance: &Instance, name: &str) -> Vec<(f32, Vec3)> {
 	keys
 }
 
-fn number_keys(instance: &Instance, name: &str, fallback: f32) -> NumberKeys {
+pub(super) fn number_keys(instance: &Instance, name: &str, fallback: f32) -> NumberKeys {
 	match props::get(instance, name) {
 		Some(Variant::NumberSequence(sequence)) => sequence.keypoints.iter().map(|key| (key.time, key.value, key.envelope)).collect(),
 		Some(Variant::Float32(value)) => vec![(0.0, *value, 0.0), (1.0, *value, 0.0)],

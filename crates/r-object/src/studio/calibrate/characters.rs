@@ -7,13 +7,15 @@ use glam::{Affine3A, Vec3};
 use rbx_dom_weak::InstanceBuilder;
 use rbx_dom_weak::types::{Color3, Color3uint8, Content, Enum, Ref, Variant};
 
-use super::{Experiment, Run};
+use super::geometry::folder_root;
+use super::{Experiment, Run, flat_ambient};
 use crate::render::camera::CameraSpec;
 use crate::scene::Environment;
 use crate::scene::build::{ModelBuilder, cframe};
 use crate::scene::load::Document;
 use crate::scene::props;
 
+/// A uniform gray image (Roblox-hosted) of value 202.
 pub const UNIFORM_202: &str = "rbxassetid://7547288112";
 
 /// Studio's rig of a rig type, loaded from its content folder.
@@ -22,28 +24,6 @@ pub(super) fn studio_rig(r15: bool) -> Result<Document> {
 	let config = crate::output::asset_config(crate::output::state_dir(), false);
 	let fetched = r_object_assets::Assets::new(config).fetch(uri).map_err(|error| anyhow::anyhow!("{uri}: {error}"))?;
 	crate::scene::load::read_bytes(&fetched.bytes)
-}
-
-/// A builder whose root is a Folder (each rig is a Model of its own).
-fn folder_root(name: &str) -> ModelBuilder {
-	let mut model = ModelBuilder::new(name);
-	if let Some(root) = model.dom.get_by_ref_mut(model.model) {
-		root.class = rbx_dom_weak::ustr("Folder");
-	}
-	model
-}
-
-/// Flat ambient light only: colours read directly (x = 0.98 · albedo).
-pub fn flat() -> Environment {
-	Environment {
-		brightness: 0.0,
-		ambient: Vec3::splat(0.7),
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		..Environment::default()
-	}
 }
 
 /// What a rig wears.
@@ -167,9 +147,6 @@ pub fn add_rig(model: &mut ModelBuilder, source: &Document, name: &str, at: Vec3
 
 const WHITE: [f32; 3] = [1.0, 1.0, 1.0];
 
-
-
-
 /// `character-anchor`: is a body part's darker colour about how the rig is placed? Studio's R6 and R15
 /// rigs as saved (unanchored, only moved), anchored, turned, and dressed in a uniform shirt either
 /// way, under flat ambient light and the default lighting, from the front.
@@ -194,7 +171,7 @@ pub fn character_anchor() -> Result<Experiment> {
 	}
 	let camera = CameraSpec::LookAt { eye: [17.5, 9.0, -60.0], target: [17.5, 9.0, 0.0], fov: 30.0 };
 	let runs = vec![
-		Run { label: "ambient".into(), environment: flat(), camera: camera.clone() },
+		Run { label: "ambient".into(), environment: flat_ambient(), camera: camera.clone() },
 		Run { label: "default".into(), environment: Environment::default(), camera },
 	];
 	Ok(Experiment { name: "character-anchor".into(), model, probes: Vec::new(), runs })
@@ -208,7 +185,7 @@ pub fn character_single() -> Result<Experiment> {
 	let root = *rig.roots.first().context("empty rig file")?;
 	let model = ModelBuilder { dom: rig.dom, model: root };
 	let mut runs = Vec::new();
-	for (label, environment) in [("ambient", flat()), ("default", Environment::default())] {
+	for (label, environment) in [("ambient", flat_ambient()), ("default", Environment::default())] {
 		for (view, eye) in [("front", [0.0, 18.0, 36.5]), ("back", [0.0, 18.0, 8.5])] {
 			runs.push(Run { label: format!("{label}-{view}"), environment: environment.clone(), camera: CameraSpec::LookAt { eye, target: [0.0, 18.0, 22.5], fov: 30.0 } });
 		}

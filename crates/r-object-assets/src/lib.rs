@@ -765,13 +765,7 @@ impl Assets {
 
 	/// Fetches a content URI (blocking). Concurrent calls for the same URI share one download.
 	pub fn fetch(&self, uri: &str) -> Result<Arc<Fetched>, AssetError> {
-		self.require_fetch(uri)?;
-		let id = ContentId::parse(uri)?;
-		let key = id.canonical();
-		if let ContentId::File(path) = &id {
-			return self.fetch_local(path, &key, uri).map(|(fetched, _)| fetched);
-		}
-		self.fetch_keyed(&key, uri, None, || self.load(&id, &key, uri))
+		self.fetch_checked(uri).map(|(fetched, _)| fetched)
 	}
 
 	/// Like [`Assets::fetch`], also returning the [`FileStamp`] the read bytes were proven to match
@@ -959,13 +953,7 @@ impl Assets {
 				}
 				Err(if studio.is_some() { AssetError::NotFound(uri.to_string()) } else { AssetError::NoInstall(uri.to_string()) })
 			}
-			ContentId::File(path) => {
-				let bytes = std::fs::read(path).map_err(|e| match e.kind() {
-					std::io::ErrorKind::NotFound => AssetError::NotFound(uri.to_string()),
-					_ => AssetError::Io(format!("{uri}: {e}")),
-				})?;
-				Ok(Fetched { uri: uri.to_string(), bytes, source: Source::LocalFile })
-			}
+			ContentId::File(path) => self.load_local_file(path, uri),
 			ContentId::Asset { .. } | ContentId::Thumbnail(_) => self.load_network(id, key, uri),
 		}
 	}
@@ -1353,26 +1341,23 @@ mod local_race_tests {
 		assert_eq!(after.bytes.as_slice(), bytes_a, "subsequent fetch after returning to A must read A, not cached B");
 		assert!(proven_after.is_some(), "settled read of A must be proven");
 
-		// Also test with an explicit OS-stamped (aged) snapshot via `fetch_local_with_snapshot`:
-		let os_a = FileStamp::os_stamp(&path).unwrap();
-		if os_a.trusted {
-			let snap_a = FileStamp::snapshot(&path).unwrap();
-			// Clear memory cache by using a fresh Assets instance.
-			let assets2 = Assets::new(AssetConfig { offline: true, ..AssetConfig::new(&state) });
-			let hook_path2 = path.clone();
-			BEFORE_LOCAL_READ.get_or_init(Default::default).lock().insert(
-				path.clone(),
-				Box::new(move || {
-					std::fs::write(&hook_path2, bytes_b).unwrap();
-				}),
-			);
-			let (during2, ok2) = assets2.fetch_local_with_snapshot(&uri, &path, snap_a).unwrap();
-			assert_eq!(during2.bytes.as_slice(), bytes_b);
-			assert!(!ok2, "fetch_local_with_snapshot must reject moving read");
-			std::fs::write(&path, bytes_a).unwrap();
-			let after2 = assets2.fetch(&uri).unwrap();
-			assert_eq!(after2.bytes.as_slice(), bytes_a, "second Assets must not have cached B under A");
-		}
+		// The same through `fetch_local_with_snapshot`:
+		let snap_a = FileStamp::snapshot(&path).unwrap();
+		// Clear memory cache by using a fresh Assets instance.
+		let assets2 = Assets::new(AssetConfig { offline: true, ..AssetConfig::new(&state) });
+		let hook_path2 = path.clone();
+		BEFORE_LOCAL_READ.get_or_init(Default::default).lock().insert(
+			path.clone(),
+			Box::new(move || {
+				std::fs::write(&hook_path2, bytes_b).unwrap();
+			}),
+		);
+		let (during2, ok2) = assets2.fetch_local_with_snapshot(&uri, &path, snap_a).unwrap();
+		assert_eq!(during2.bytes.as_slice(), bytes_b);
+		assert!(!ok2, "fetch_local_with_snapshot must reject moving read");
+		std::fs::write(&path, bytes_a).unwrap();
+		let after2 = assets2.fetch(&uri).unwrap();
+		assert_eq!(after2.bytes.as_slice(), bytes_a, "second Assets must not have cached B under A");
 		let _ = std::fs::remove_dir_all(&dir);
 	}
 }

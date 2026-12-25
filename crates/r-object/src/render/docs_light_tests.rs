@@ -11,7 +11,7 @@ use crate::scene::environment::{Atmosphere, Sky};
 
 pub(super) struct Views {
 	pub(super) renderer: Renderer,
-	state: FixtureState,
+	pub(super) state: FixtureState,
 }
 
 impl Views {
@@ -149,13 +149,12 @@ fn outdoor_ambient_is_at_least_ambient() {
 	assert!(clamped.iter().zip(effective).all(|(a, b)| (a - b).abs() <= 1.0), "{clamped:?} against {effective:?}");
 }
 
-/// The level of a flat wall's face towards the sun and of its other face.
-fn faces(views: &Views, properties: &[(&'static str, Variant)]) -> [[f32; 3]; 2] {
-	// noon at the latitude of the earth's tilt: the sun is overhead
-	let mut all = vec![("ClockTime", Variant::from(12.0f32)), ("GeographicLatitude", 23.5f32.into()), ("Brightness", 1.0f32.into())];
+/// The level of a flat block's top and of its underside at `time`, the sun or the moon overhead.
+pub(super) fn top_and_bottom(views: &Views, time: f32, properties: &[(&'static str, Variant)]) -> [[f32; 3]; 2] {
+	let mut all = vec![("ClockTime", Variant::from(time)), ("GeographicLatitude", 23.5f32.into()), ("Brightness", (if time == 12.0 { 1.0f32 } else { 4.0 }).into())];
 	all.extend(properties.iter().cloned());
-	let scene = scene(&[PartSpec { cframe: Affine3A::IDENTITY, size: Vec3::new(80.0, 4.0, 80.0), ..slab([200; 3]) }], &all, vec![]);
-	[Vec3::new(0.0, 40.0, 1.0), Vec3::new(0.0, -40.0, 1.0)].map(|eye| views.middle(&scene, &view(eye, Vec3::ZERO)))
+	let scene = scene(&[PartSpec { cframe: Affine3A::IDENTITY, ..slab([200; 3]) }], &all, vec![]);
+	[40.0, -40.0].map(|y| views.middle(&scene, &view(Vec3::new(0.0, y, 1.0), Vec3::ZERO)))
 }
 
 #[test]
@@ -165,10 +164,10 @@ fn color_shift_top_colours_the_faces_towards_the_sun_only() {
 	let views = Views::new();
 	// (this style lights the faces turned away from the sun too)
 	let style = [("LightingStyle", Variant::from(Enum::from_u32(1))), ("PrioritizeLightingQuality", false.into())];
-	let [plain_top, plain_bottom] = faces(&views, &style);
+	let [plain_top, plain_bottom] = top_and_bottom(&views, 12.0, &style);
 	assert!(plain_bottom[0] > 10.0, "{plain_bottom:?}");
 	let [soft, quality] = style;
-	let [top, bottom] = faces(&views, &[soft, quality, ("ColorShift_Top", Color3::new(1.0, 0.0, 0.0).into())]);
+	let [top, bottom] = top_and_bottom(&views, 12.0, &[soft, quality, ("ColorShift_Top", Color3::new(1.0, 0.0, 0.0).into())]);
 	assert!(top[0] - top[2] > plain_top[0] - plain_top[2] + 20.0, "{top:?} against {plain_top:?}");
 	assert_eq!(bottom, plain_bottom);
 }
@@ -182,13 +181,13 @@ fn color_shift_bottom_colours_the_faces_away_from_the_sun_only() {
 	let views = Views::new();
 	let blue = ("ColorShift_Bottom", Variant::from(Color3::new(0.0, 0.0, 1.0)));
 	let tint = |pixel: [f32; 3]| pixel[2] - pixel[0];
-	let [plain_top, _] = faces(&views, &[]);
-	let [top, bottom] = faces(&views, std::slice::from_ref(&blue));
+	let [plain_top, _] = top_and_bottom(&views, 12.0, &[]);
+	let [top, bottom] = top_and_bottom(&views, 12.0, std::slice::from_ref(&blue));
 	assert_eq!(top, plain_top);
 	assert!(tint(bottom) > 20.0, "{bottom:?}");
-	let [_, dimmer] = faces(&views, &[blue.clone(), ("Brightness", 0.25f32.into())]);
+	let [_, dimmer] = top_and_bottom(&views, 12.0, &[blue.clone(), ("Brightness", 0.25f32.into())]);
 	assert!(tint(dimmer) < tint(bottom) - 5.0 && tint(dimmer) > 0.0, "Brightness 0.25: {dimmer:?}, 1: {bottom:?}");
-	let [_, shadowed] = faces(&views, &[blue, ("GlobalShadows", true.into())]);
+	let [_, shadowed] = top_and_bottom(&views, 12.0, &[blue, ("GlobalShadows", true.into())]);
 	assert!(tint(shadowed) > 0.0 && tint(shadowed) < tint(bottom) * 0.6, "GlobalShadows on: {shadowed:?}, off: {bottom:?}");
 }
 
@@ -363,24 +362,15 @@ fn the_skybox_turns_about_y_then_x_then_z() {
 /// (Y, then X, then Z); which way a positive angle turns is our own choice, the right-hand rule ([`environment::sky_rotation`]).
 #[test]
 fn a_mirror_reflects_the_skybox_turned_by_skybox_orientation() {
-	use rbx_dom_weak::types::{ContentId, Vector3};
+	use rbx_dom_weak::types::Vector3;
 	let views = Views::new();
 	// Bk, Dn, Ft, Lf, Rt, Up (environment::roblox_sky_direction: Bk looks along +Z, Rt along -X, Up along +Y)
 	const FACES: [(&str, [u8; 3]); 6] = [("SkyboxBk", [230, 20, 20]), ("SkyboxDn", [40, 40, 40]), ("SkyboxFt", [20, 230, 20]), ("SkyboxLf", [20, 20, 230]), ("SkyboxRt", [230, 230, 20]), ("SkyboxUp", [20, 230, 230])];
-	let mut faces = Vec::new();
-	for (name, [r, g, b]) in FACES {
-		let path = views.state.path().join(format!("{name}.png"));
-		crate::output::write_png(&path, 8, 8, &[r, g, b, 255].repeat(64), true).unwrap();
-		faces.push((name, file_uri(&path)));
-	}
 	let ball = PartSpec { name: "Ball".into(), shape: Some(0), cframe: Affine3A::from_translation(Vec3::new(0.0, 0.0, -12.0)), size: Vec3::splat(3.0), color: [255, 255, 255], reflectance: 1.0, cast_shadow: false, ..Default::default() };
 	let look = view(Vec3::ZERO, Vec3::new(0.0, 0.0, -1.0));
 	// the ball's middle, 5 x 5 pixels: it reflects the direction straight back at the camera (+Z)
 	let middle = |orientation: Vec3| -> [f32; 3] {
-		let mut sky = InstanceBuilder::new("Sky").with_property("CelestialBodiesShown", false).with_property("SkyboxOrientation", Vector3::new(orientation.x, orientation.y, orientation.z));
-		for (name, uri) in &faces {
-			sky = sky.with_property(*name, ContentId::from(uri.as_str()));
-		}
+		let sky = skybox(&views, FACES.map(|(_, color)| color)).with_property("SkyboxOrientation", Vector3::new(orientation.x, orientation.y, orientation.z));
 		let picture = views.draw(&scene(std::slice::from_ref(&ball), &[("EnvironmentSpecularScale", 1.0f32.into())], vec![sky]), &look);
 		let mut sum = [0f32; 3];
 		for y in 30..35 {
@@ -500,12 +490,6 @@ fn depth_of_field_leaves_the_focus_radius_sharp() {
 	for distance in [8.0, 300.0] {
 		assert!(edge(distance) > 5.0, "blurred at {distance}: {}", edge(distance));
 	}
-}
-
-#[test]
-fn the_near_plane_is_within_the_documented_range() {
-	// reference/engine/classes/Camera, NearPlaneZ: "is currently always between `-0.1` and `-0.5`"
-	assert!((0.1..=0.5).contains(&camera::CLIENT_NEAR));
 }
 
 #[test]

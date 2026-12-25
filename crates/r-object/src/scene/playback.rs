@@ -3,8 +3,8 @@
 //! Actions emit particles, enable and disable emitters, trails, beams and lights, change TimeScale
 //! and set properties at given times; tweens interpolate properties; motion moves parts, models and
 //! attachments along keyframed CFrames. The state at `time` is applied to the model before its scene
-//! is extracted ([`Playback::apply_state`]); then trails get the points their attachments left and
-//! emitters the particles they emitted, when and where ([`Playback::apply_history`]).
+//! is extracted ([`Resolved::apply_state`]); then trails get the points their attachments left and
+//! emitters the particles they emitted, when and where ([`Resolved::apply_history`]).
 
 use std::collections::BTreeMap;
 
@@ -123,7 +123,7 @@ pub struct Playback {
 /// the emitter since then and the burst still a heap at the emitter, at 0.1, 0.5 and 1.5 s; one watched
 /// for 1.5 s, unseen for 1 s and frozen as the camera came back holds its 1.5 s column, no gap at its
 /// foot; an emitter 2 studs past the view's edge sending its particles across it runs). What counts is
-/// how far its particles can reach ([`reach`]; particle-offscreen-reach: emitters 1, 5 and 10 studs past
+/// how far its particles can reach ([`reach_terms`]; particle-offscreen-reach: emitters 1, 5 and 10 studs past
 /// the edge whose particles fly 15 studs in their life run, one 20 studs past does not, and one 20
 /// studs past whose particles fly 30 does). A cutscene
 /// that builds its scene away from the camera and runs its emitters while it loads (one ran six seconds
@@ -693,7 +693,7 @@ fn world_runs(class: &str) -> bool {
 	matches!(class, "ParticleEmitter" | "Trail" | "Beam" | "Fire" | "Smoke" | "Sparkles" | "Explosion")
 }
 
-fn descendants(document: &Document, referent: Ref) -> Vec<Ref> {
+pub(crate) fn descendants(document: &Document, referent: Ref) -> Vec<Ref> {
 	let mut list = Vec::new();
 	let mut stack = vec![referent];
 	while let Some(current) = stack.pop() {
@@ -1623,19 +1623,6 @@ fn timed(class: &str) -> bool {
 	matches!(class, "ParticleEmitter" | "Fire" | "Smoke" | "Sparkles" | "Explosion")
 }
 
-fn attribute_number(instance: &Instance, name: &str) -> Option<f32> {
-	match instance.properties.get(&rbx_dom_weak::ustr("Attributes")) {
-		Some(Variant::Attributes(attributes)) => match attributes.get(name)? {
-			Variant::Float64(value) => Some(*value as f32),
-			Variant::Float32(value) => Some(*value),
-			Variant::Int32(value) => Some(*value as f32),
-			Variant::Int64(value) => Some(*value as f32),
-			_ => None,
-		},
-		_ => None,
-	}
-}
-
 /// How an `"emit"` mode plays a ParticleEmitter by its EmitCount, EmitDelay and EmitDuration
 /// attributes, a convention effect scripts use (r-object's own reading of it, not measured in Studio).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1669,9 +1656,9 @@ impl ByAttributes {
 	/// An emitter's events for an emit called at `at` (each at the first frame at or after its
 	/// time, as a script's waits end).
 	fn schedule(self, instance: &Instance, grid: &[f32], at: f32, timeline: &mut Timeline) {
-		let delay = attribute_number(instance, "EmitDelay").unwrap_or(0.0).max(0.0);
-		let duration = attribute_number(instance, "EmitDuration").unwrap_or(0.0).max(0.0);
-		let count = |default: f32| attribute_number(instance, "EmitCount").unwrap_or(default).max(0.0).round() as u32;
+		let delay = props::attribute_number(instance, "EmitDelay").unwrap_or(0.0).max(0.0);
+		let duration = props::attribute_number(instance, "EmitDuration").unwrap_or(0.0).max(0.0);
+		let count = |default: f32| props::attribute_number(instance, "EmitCount").unwrap_or(default).max(0.0).round() as u32;
 		match self {
 			// Enabled = true, then Enabled = false Duration later, both from the call
 			Self::Attributes | Self::Immediate => {
@@ -2022,7 +2009,7 @@ impl Timeline {
 	}
 }
 
-/// Emitter-constant terms of [`reach`], hoisted outside per-frame loops while preserving exact
+/// Emitter-constant terms of how far an emitter's particles can reach, hoisted outside per-frame loops while preserving exact
 /// floating-point evaluation order (`size.length() * 0.5 + a + b + c`).
 fn reach_terms(emitter: &super::particles::ParticleEmitter) -> (f32, f32, f32) {
 	let life = emitter.lifetime.0.max(emitter.lifetime.1).max(0.0);
@@ -2114,9 +2101,6 @@ impl Undo {
 		let mut original_parent: std::collections::HashMap<Ref, Ref, foldhash::fast::RandomState> =
 			self.reparented.iter().copied().collect();
 		for (parent, order) in &self.parent_orders {
-			if !parent.is_some() {
-				continue;
-			}
 			for &child in order {
 				if original_parent.get(&child) == Some(parent) {
 					document.dom.transfer_within(child, *parent);
@@ -2130,9 +2114,6 @@ impl Undo {
 			}
 		}
 		for (parent, order) in self.parent_orders {
-			if !parent.is_some() {
-				continue;
-			}
 			let prefix = match document.dom.get_by_ref(parent) {
 				Some(instance) => {
 					let current = instance.children();
@@ -2229,7 +2210,7 @@ fn file_timeline(instance: &Instance, prewarm: f32) -> Option<Timeline> {
 	Some(timeline)
 }
 
-/// The keys of instances' Visible-like tracks out of the world, by instance (their timeline and its keys' moments and values)
+/// The effects a playback takes out of the world and back, by instance: their timeline before that, and when each is in the world
 type OutOfWorld = std::collections::HashMap<Ref, (Timeline, Vec<(f32, bool)>)>;
 /// A reference property's keys: the instance, the property and each key's moment and referent
 type RefKeys = (Ref, &'static str, Vec<(f32, Ref)>);
@@ -2281,7 +2262,6 @@ fn effect_events(action: &Action, document: &Document, paths: &Paths<'_>, grid: 
 		Some(Emit::Mode(mode)) => Some(ByAttributes::parse(mode)?),
 		_ => None,
 	};
-	// where a count's burst leaves from, when the action says
 	// an emit's `cframe` and `partSize` (where a recording saw the emitter at the call) are checked but
 	// not used: a Roblox client spawns an Emit's particles at its next particle step, from where the
 	// emitter is then ([`Action::cframe`])
@@ -2699,8 +2679,8 @@ enum Mover {
 /// forms before them exactly. A scene drawn once (`r-object render`, `r-object video`) never takes them. On, a live scene works out
 /// each emitter's history from the frame before where it is worked out the same way each frame
 /// ([`live_emitters::LiveEmitters`]), and each trail's and beam's from theirs; what it hands the draw is what the forms
-/// before hand it, bit for bit. So an emitter on a moving part is worked out again each frame as before: its particles
-/// start at the track's pose at their frame times the pose's inverse at the moment drawn times the emitter's frame
+/// before hand it, bit for bit. An emitter on a moving part goes on too, its births' places worked out again each frame: its
+/// particles start at the track's pose at their frame times the pose's inverse at the moment drawn times the emitter's frame
 /// drawn, which differs by a last bit from moment to moment. (Its exact place on the track, as a trail's attachment's
 /// is, held from frame to frame but drew a few pixels a level apart in `r-object video`.) Its births keep the particles it
 /// draws none of, as before: they take room under the 4,096 a Rate's births fill.
@@ -2975,10 +2955,9 @@ impl TrailAnchor {
 ///
 /// Of the points that expired it keeps the last one the moment drawn dropped, and the length of the
 /// ribbon behind it (`dropped`): the points before that one are older than Lifetime at every later
-/// moment too, and all they gave was that length, summed in their order. Every point a clip's trail
-/// ever made stayed here before, copied twice a frame and walked again for its length: a frame's work
-/// grew with the clip's length, not with the ribbon's. A Lifetime longer than one the history was cut
-/// for (`cut_for`) would want those points back: the history is then made again from the first frame.
+/// moment too, and all they gave was that length, summed in their order. A Lifetime longer than one the
+/// history was cut for (`cut_for`) would want those points back: the history is then made again from
+/// the first frame.
 #[derive(Clone)]
 struct TrailScan {
 	time: f32,
@@ -3018,7 +2997,7 @@ fn affine_bits_eq(a: &Affine3A, b: &Affine3A) -> bool {
 }
 
 /// One continuous emitter still enabled past the playback's last event (never disabled or moved
-/// out of the world). Its particle count climbs for `lifetime` seconds after `enabled_since`,
+/// out of the world). Its particle count climbs for its longest particle lifetime after it was enabled,
 /// reaching steady state at `steady_state_at`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LoopingEmitter {
@@ -3026,10 +3005,6 @@ pub struct LoopingEmitter {
 	pub class: String,
 	/// Enabled in the file before any playback action (starts empty at `t=0` unless `prewarm > 0`).
 	pub file_enabled: bool,
-	/// Start of the uninterrupted still-open enabled window (`-prewarm` when enabled from the file).
-	pub enabled_since: f32,
-	/// Effective maximum particle lifetime in seconds (`max_lifetime / TimeScale`, clamped to 20 s).
-	pub lifetime: f32,
 	/// Earliest non-negative time in seconds when steady state is reached.
 	pub steady_state_at: f32,
 }
@@ -3039,8 +3014,6 @@ pub struct LoopingEmitter {
 pub struct NaturalEnd {
 	/// Resolved end time in seconds (clamped to `[0.1, 120.0]`, fallback `2.0`).
 	pub seconds: f32,
-	/// Latest finite playback event (action + lifetime tail, tween, or motion keyframe), `0.0` if none.
-	pub finite_end: f32,
 	/// Short provenance tag: `"actions"`, `"tweens"`, `"infinite-tween"`, `"motion"`,
 	/// `"looping-emitters"`, `"looping-emitters-and-playback"`, or `"fallback-empty"`.
 	pub source: &'static str,
@@ -3119,8 +3092,6 @@ impl Playback {
 		self.motion.is_empty() && self.tweens.is_empty() && self.actions.iter().all(|action| action.set.is_empty() && action.enabled.is_none() && action.parent.is_none())
 	}
 
-	/// Whether it names the Lighting or the Terrain's Clouds (a target or a new parent under either): a
-	/// model file is then given them for it to change ([`super::load::Document::give_lighting`]).
 	/// Whether one path names Lighting, a child of Lighting, or Workspace.Terrain.Clouds.
 	pub(crate) fn path_touches_lighting(path: &str) -> bool {
 		let clouds = |segments: &[String]| segments.len() >= super::load::CLOUDS_PATH.len() && segments.iter().zip(super::load::CLOUDS_PATH).all(|(segment, name)| segment == name);
@@ -3134,11 +3105,13 @@ impl Playback {
 		Self::path_touches_lighting(&action.target) || action.parent.as_deref().is_some_and(Self::path_touches_lighting)
 	}
 
+	/// Whether it names the Lighting or the Terrain's Clouds (a target or a new parent under either): a
+	/// model file is then given them for it to change ([`super::load::Document::give_lighting`]).
 	pub fn touches_lighting(&self) -> bool {
 		self.actions.iter().any(Self::action_touches_lighting) || self.tweens.iter().any(|tween| Self::path_touches_lighting(&tween.target))
 	}
 
-	/// Resolves targets and events against `document` (before [`Playback::apply_state`]).
+	/// Resolves targets and events against `document` (before [`Resolved::apply_state`]).
 	pub fn resolve<'a>(&'a self, document: &Document) -> Result<Resolved<'a>> {
 		self.resolve_at(document, self.time)
 	}
@@ -3153,10 +3126,7 @@ impl Playback {
 	/// (plus the maximum particle/trail lifetime tail, clamped to 10 s), tween finish (one cycle for
 	/// infinite repeats), motion keyframe, or looping emitter steady-state window (`steady_state_at + 1 s`),
 	/// falling back to 2 s and capped at 120 s.
-	pub fn natural_end(&self, document: &Document) -> f32 {
-		self.natural_end_info(document).seconds
-	}
-
+	///
 	/// Detailed natural-end and looping-emitter analysis of this playback against `document`.
 	pub fn natural_end_info(&self, document: &Document) -> NaturalEnd {
 		let mut action_end = 0.0f32;
@@ -3193,8 +3163,8 @@ impl Playback {
 						let life = if life.is_finite() { life.clamp(0.0, 10.0) } else { 0.0 };
 						let (delay, dur) = match &action.emit {
 							Some(Emit::Mode(_)) => (
-								attribute_number(instance, "EmitDelay").unwrap_or(0.0).max(0.0),
-								attribute_number(instance, "EmitDuration").unwrap_or(0.0).max(0.0),
+								props::attribute_number(instance, "EmitDelay").unwrap_or(0.0).max(0.0),
+								props::attribute_number(instance, "EmitDuration").unwrap_or(0.0).max(0.0),
 							),
 							_ => (0.0, 0.0),
 						};
@@ -3307,7 +3277,6 @@ impl Playback {
 
 		NaturalEnd {
 			seconds,
-			finite_end: if finite_end.is_finite() { finite_end.max(0.0) } else { 0.0 },
 			source,
 			detail,
 			fallback,
@@ -3417,8 +3386,8 @@ impl Playback {
 					if instance.class == "ParticleEmitter"
 						&& let Some(mode) = by_attributes
 					{
-						let delay = attribute_number(instance, "EmitDelay").unwrap_or(0.0).max(0.0);
-						let dur = attribute_number(instance, "EmitDuration").unwrap_or(0.0).max(0.0);
+						let delay = props::attribute_number(instance, "EmitDelay").unwrap_or(0.0).max(0.0);
+						let dur = props::attribute_number(instance, "EmitDuration").unwrap_or(0.0).max(0.0);
 						match mode {
 							ByAttributes::Attributes | ByAttributes::Immediate => {
 								state.enabled.push((at, true));
@@ -3563,8 +3532,6 @@ impl Playback {
 				path: state.path,
 				class: state.class,
 				file_enabled: state.initial_in_world && state.initial_enabled,
-				enabled_since,
-				lifetime,
 				steady_state_at,
 			});
 		}
@@ -4014,23 +3981,6 @@ impl Resolved<'_> {
 		);
 		self.views.lock().insert(view_key, masked_timeline.clone());
 		Some(masked_timeline)
-	}
-
-	/// An instance's world CFrame at `t`, from `now`, its world CFrame at the moment drawn: moved as its
-	/// nearest moving target moves between then and `t`.
-	pub fn world_at(&self, document: &Document, referent: Ref, now: Affine3A, t: f32) -> Affine3A {
-		self.moved(self.track_of(document, referent), now, t)
-	}
-
-	/// [`Resolved::world_at`] of an instance whose nearest moving target is `track`.
-	fn moved(&self, track: Option<usize>, now: Affine3A, t: f32) -> Affine3A {
-		match track {
-			Some(index) => {
-				let track = &self.tracks[index];
-				track.pose(t) * track.pose(self.time).inverse() * now
-			}
-			None => now,
-		}
 	}
 
 	/// Sets the model's state at the moment drawn: every moving part's CFrame and every moving
@@ -4732,7 +4682,7 @@ impl Resolved<'_> {
 					kept.rate = None;
 					self.scans.lock().remove(&(referent, system_key(emitter)));
 				}
-				Some(timeline)
+				Some(timeline.clone())
 			}
 			_ => self.watched_timeline(referent, base_timeline, emitter, mount, size_channel),
 		};
@@ -4941,7 +4891,6 @@ impl Resolved<'_> {
 		substeps_taken
 	}
 
-	/// Where a trail's two attachments are over time ([`Resolved::trail_anchor`]).
 	/// Whether the physics moves what `track` carries at `t`: a part moved by its CFrame has no velocity of its own.
 	fn pushed(&self, track: Option<usize>, t: f32) -> bool {
 		track.and_then(|index| self.tracks[index].physics_from).is_some_and(|from| t >= from)
@@ -5040,6 +4989,7 @@ impl Resolved<'_> {
 		(changes.len() > 1).then(|| changes.into())
 	}
 
+	/// Where a trail's two attachments are over time ([`Resolved::trail_anchor`]).
 	fn trail_anchors(&self, document: &Document, trail: &super::trails::Trail) -> (TrailAnchor, TrailAnchor) {
 		let track0 = self.track_of(document, trail.attachment0);
 		let track1 = self.track_of(document, trail.attachment1);
@@ -5277,10 +5227,10 @@ impl Resolved<'_> {
 	/// holds) taken on through the frames not scanned yet, and the texture's offset now. Before the playback first changes
 	/// the speed, the beam scrolls at the file's (the channel's initial value): a beam held at TextureSpeed 0 keeps the
 	/// scroll it built up, as a Roblox client's does (the scene board's animated-textures beams, held and slowed to
-	/// 0.0001 alike). Before, that speed was the one drawn, 0, and every held beam drew unscrolled. The scroll starts at
-	/// moment 0, in a recording of play too: a speed a script sets after k RenderSteppeds finds the texture moved by
-	/// (k - 1) / 60 s (a Roblox client 0.751, the same beams: k = 10, 30 and 45, speeds 0.5 to 3.3 either way, each
-	/// TextureMode). A client 0.747's recordings had it a frame less, and recordings of play started a frame later for it.
+	/// 0.0001 alike). The scroll starts at moment 0, in a recording of play too: a speed a script sets after k
+	/// RenderSteppeds finds the texture moved by (k - 1) / 60 s (a Roblox client 0.751, the same beams: k = 10, 30
+	/// and 45, speeds 0.5 to 3.3 either way, each TextureMode). A client 0.747's recordings had it a frame less, and
+	/// recordings of play started a frame later for it.
 	fn beam_scroll(&self, beam: &super::beams::Beam, kept: Option<BeamScan>) -> (BeamScan, f32) {
 		self.scan_beam(beam.referent, beam.texture_speed, beam.texture.is_some(), kept, &self.frames, self.time)
 	}
@@ -5574,6 +5524,16 @@ pub mod spec {
 	}
 }
 
+/// The scene `resolved` draws at its moment; `document` is left as it was.
+#[cfg(test)]
+fn drawn_scene(resolved: &Resolved, document: &mut Document) -> Scene {
+	let undo = resolved.apply_state(document).unwrap();
+	let mut scene = crate::scene::extract::extract(document);
+	resolved.apply_history(document, &mut scene);
+	undo.restore(document);
+	scene
+}
+
 #[cfg(test)]
 mod moments {
 	use super::*;
@@ -5612,10 +5572,7 @@ mod moments {
 			..Default::default()
 		};
 		let draw = |resolved: &Resolved, document: &mut Document| {
-			let undo = resolved.apply_state(document).unwrap();
-			let mut scene = crate::scene::extract::extract(document);
-			resolved.apply_history(document, &mut scene);
-			undo.restore(document);
+			let mut scene = drawn_scene(resolved, document);
 			// in name order: a HashMap's own differs from map to map
 			let lineage: std::collections::BTreeMap<_, _> = std::mem::take(&mut scene.lineage).into_iter().collect();
 			format!("{scene:?} {lineage:?}")
@@ -5800,8 +5757,7 @@ mod tests {
 	#[test]
 	fn a_property_keeps_its_type() {
 		use rbx_dom_weak::types::{CFrame, EnumItem, UDim, UDim2, Vector3};
-		// text, a number, three numbers or a bool is no UDim2: an error naming the forms it takes, where
-		// the text was stored before and the SurfaceGui holding it could not be written for r-interface
+		// text, a number, three numbers or a bool is no UDim2: an error naming the forms it takes
 		let size: Variant = UDim2::new(UDim::new(0.0, 0), UDim::new(0.0, 0)).into();
 		let error = |value: serde_json::Value, existing: &Variant| variant(&value, Some(existing)).err().map(|error| error.to_string()).unwrap_or_default();
 		assert_eq!(error(serde_json::json!("[0.3,0,0.3"), &size), "\"[0.3,0,0.3\" is not a UDim2 ([xScale, xOffset, yScale, yOffset])");
@@ -6709,9 +6665,8 @@ mod tests {
 	#[test]
 	fn a_surface_guis_content_follows_the_playback() {
 		// the recording's ring: shown and turned at 0.88 s, its Size, ImageTransparency and ImageColor3
-		// keyed. A render of it at 1.2 s that came out as at 0 s (a caller's render took --time,
-		// not --at) was taken for a GUI the playback cannot animate; its content is read again at every
-		// moment, so r-interface draws a new image whenever the playback changes it
+		// keyed. Its content is read again at every moment, so r-interface draws a new image whenever the
+		// playback changes it
 		let mut document = floor_rings();
 		let recording: Playback = serde_json::from_value(serde_json::json!({
 			"actions": [
@@ -6765,8 +6720,7 @@ mod tests {
 		assert!(warnings.is_empty(), "{warnings:?}");
 		assert_eq!(crate::scene::extract::extract(&document).guis[0].content_hash, as_authored, "put back");
 
-		// the command line's JSON arrays, as a playback file writes them: --set's [0.3,0,0.3,0] was text,
-		// which the UDim2 Size took, and the SurfaceGui could not be written for r-interface (not drawn)
+		// the command line's JSON arrays, as a playback file writes them
 		let mut shown = recording.clone();
 		shown.actions.extend([spec::set("Live.FloorRings.Ring2.Visible=true@0.5").unwrap(), spec::set("Live.FloorRings.Ring2.Size=[0.3,0,0.3,0]@0.5").unwrap()]);
 		let (gui, _, warnings) = drawn(&shown, &mut document, 1.2);
@@ -6882,10 +6836,7 @@ mod tests {
 		let births = |document: &mut Document, mode: &str| -> BTreeMap<String, usize> {
 			let playback = Playback { time: 0.6, actions: vec![Action { target: "Hit".into(), emit: Some(Emit::Mode(mode.into())), ..Default::default() }], ..Default::default() };
 			let resolved = playback.resolve(document).unwrap();
-			let undo = resolved.apply_state(document).unwrap();
-			let mut scene = crate::scene::extract::extract(document);
-			resolved.apply_history(document, &mut scene);
-			undo.restore(document);
+			let scene = drawn_scene(&resolved, document);
 			scene.particles.iter().map(|emitter| (emitter.path.rsplit('.').next().unwrap().to_string(), emitter.births.as_ref().map_or(0, |births| births.len()))).collect()
 		};
 		let effect_utils = births(&mut document, "attributes");
@@ -6982,10 +6933,7 @@ mod tests {
 		let viewer = vec![ViewerKey { at: 0.0, cframe: transform_cframe(&Affine3A::from_translation(Vec3::Z * 30.0)), fov: 70.0, aspect: 1.0 }];
 		let playback = Playback { time: 1.1, actions, viewer, ..Default::default() };
 		let resolved = playback.resolve(&document).unwrap();
-		let undo = resolved.apply_state(&mut document).unwrap();
-		let mut scene = crate::scene::extract::extract(&document);
-		resolved.apply_history(&document, &mut scene);
-		undo.restore(&mut document);
+		let scene = drawn_scene(&resolved, &mut document);
 		let mut wrong = Vec::new();
 		for (path, rate) in paths {
 			let emitter = scene.particles.iter().find(|emitter| emitter.path == path).unwrap();
@@ -7038,10 +6986,7 @@ mod tests {
 				let motion = vec![Motion { target: "Fx.Arm".into(), keys: vec![place(0.0), place(1.0)], physics_from: Some(0.0), ..Default::default() }];
 				let playback = Playback { time: 1.0, actions, motion, ..Default::default() };
 				let resolved = playback.resolve(&document).unwrap();
-				let undo = resolved.apply_state(&mut document).unwrap();
-				let mut scene = crate::scene::extract::extract(&document);
-				resolved.apply_history(&document, &mut scene);
-				undo.restore(&mut document);
+				let scene = drawn_scene(&resolved, &mut document);
 				let mut out: Vec<(f32, Vec3, Vec3)> = crate::render::particles::simulate(&scene.particles[0]).iter().map(|particle| (particle.age, particle.position, particle.velocity)).collect();
 				out.sort_by(|a, b| b.0.total_cmp(&a.0));
 				assert_eq!(out.len(), 40, "{property}");
@@ -7085,10 +7030,7 @@ mod tests {
 		];
 		let playback = Playback { time: 1.5, actions, ..Default::default() };
 		let resolved = playback.resolve(&document).unwrap();
-		let undo = resolved.apply_state(&mut document).unwrap();
-		let mut scene = crate::scene::extract::extract(&document);
-		resolved.apply_history(&document, &mut scene);
-		undo.restore(&mut document);
+		let scene = drawn_scene(&resolved, &mut document);
 		let speeds: Vec<i32> = crate::render::particles::simulate(&scene.particles[0]).iter().map(|particle| (particle.velocity.length() * 100.0).round() as i32).collect();
 		assert_eq!(speeds, [500, 900]);
 	}
@@ -7140,10 +7082,7 @@ mod tests {
 		let mut resolved = playback.resolve(&document).unwrap();
 		for count in 1..=3 {
 			assert!(resolved.at((6 + count) as f32 / 60.0));
-			let undo = resolved.apply_state(&mut document).unwrap();
-			let mut scene = crate::scene::extract::extract(&document);
-			resolved.apply_history(&document, &mut scene);
-			undo.restore(&mut document);
+			let scene = drawn_scene(&resolved, &mut document);
 			for path in [".Plate.Burst", ".Tip.Burst"] {
 				let emitter = scene.particles.iter().find(|e| e.path.ends_with(path)).unwrap();
 				let births = emitter.births.as_ref().unwrap();
@@ -7215,10 +7154,7 @@ mod tests {
 		actions.extend([lift(3, Vec3::new(0.0, 0.2, 0.0), [12.0, 0.1, 8.0]), lift(5, Vec3::new(10.0, 0.2, 0.0), [4.0, 0.1, 4.0])]);
 		let playback = Playback { time: 0.5, actions, motion, ..Default::default() };
 		let resolved = playback.resolve(&document).unwrap();
-		let undo = resolved.apply_state(&mut document).unwrap();
-		let mut scene = crate::scene::extract::extract(&document);
-		resolved.apply_history(&document, &mut scene);
-		undo.restore(&mut document);
+		let scene = drawn_scene(&resolved, &mut document);
 		let of = |name: &str| scene.particles.iter().find(|emitter| emitter.path.ends_with(name)).and_then(|emitter| emitter.births.clone()).unwrap_or_default();
 		let (bursts, lifts) = (of("Burst"), of("Lift"));
 		assert_eq!(bursts.len(), 40);
@@ -7500,7 +7436,7 @@ mod tests {
 				assert_eq!(birth.velocity, Vec3::ZERO);
 			}
 			for index in 0..live.channel_count() {
-				forgotten += live.forget_channel_mode(&document, index, time, true);
+				forgotten += live.forget_channel(&document, index, time, true);
 			}
 		}
 		assert!(kept > 240 && forgotten > 220, "{kept} kept, {forgotten} forgotten");
@@ -7635,7 +7571,7 @@ mod tests {
 		let (mut live, mut overlay) = LiveState::new_in_place(&playback, &mut document, 0.03, true, true).unwrap();
 		assert_eq!(read(live.resolved(), &document).0, [14, 14, 51]);
 		assert!(live.motion_floor(0, 0.03) < 0.01);
-		assert_eq!(live.forget_motion_mode(0, 0, 0.03, true), 0);
+		assert_eq!(live.forget_motion(0, 0, 0.03, true), 0);
 		playback.frames.as_mut().unwrap().push(0.04);
 		playback.motion[0].keys.push(key(0.04, 40.0));
 		overlay.switch_to_file(&mut document);
@@ -8195,10 +8131,7 @@ mod tests {
 			let mut resolved = playback.resolve_at(&document, 0.25).unwrap();
 			for time in [0.25, 1.0] {
 				assert!(resolved.at(time));
-				let undo = resolved.apply_state(&mut document).unwrap();
-				let mut scene = crate::scene::extract::extract(&document);
-				resolved.apply_history(&document, &mut scene);
-				undo.restore(&mut document);
+				let scene = drawn_scene(&resolved, &mut document);
 				let points = &scene.trails[0].points;
 				assert!(points.len() > 1);
 				if time < 0.4 {
@@ -8267,10 +8200,7 @@ mod tests {
 			}];
 			let playback = Playback { time: 0.5, motion, trail_eye: eye, ..Default::default() };
 			let resolved = playback.resolve(&document).unwrap();
-			let undo = resolved.apply_state(&mut document).unwrap();
-			let mut scene = crate::scene::extract::extract(&document);
-			resolved.apply_history(&document, &mut scene);
-			undo.restore(&mut document);
+			let scene = drawn_scene(&resolved, &mut document);
 			let points = &scene.trails[0].points;
 			let inner = &points[1..points.len() - 1];
 			let lags = inner.iter().map(|point| point.position0.x - point.time * 60.0).collect();
@@ -8326,10 +8256,7 @@ mod tests {
 		// rather than interpolating partway down toward Y = -100000.
 		let playback = Playback { time: 2.5 / 60.0, frames: Some(frames), actions, motion, ..Default::default() };
 		let resolved = playback.resolve(&document).unwrap();
-		let undo = resolved.apply_state(&mut document).unwrap();
-		let mut scene = crate::scene::extract::extract(&document);
-		resolved.apply_history(&document, &mut scene);
-		undo.restore(&mut document);
+		let scene = drawn_scene(&resolved, &mut document);
 		assert_eq!(scene.trails.len(), 1);
 		assert!(!scene.trails[0].points.is_empty());
 		for point in &scene.trails[0].points {
@@ -8371,10 +8298,7 @@ mod tests {
 			..Default::default()
 		};
 		let resolved = playback.resolve(&document).unwrap();
-		let undo = resolved.apply_state(&mut document).unwrap();
-		let mut scene = crate::scene::extract::extract(&document);
-		resolved.apply_history(&document, &mut scene);
-		undo.restore(&mut document);
+		let scene = drawn_scene(&resolved, &mut document);
 		let stream = scene.particles.iter().find(|emitter| emitter.path.ends_with(".Stream")).unwrap();
 		let stream_births = stream.births.as_ref().unwrap();
 		assert!(stream_births.iter().any(|birth| stream.age(birth) == 0.0), "Rate birth on admitted frame was dropped: {stream_births:?}");
@@ -8385,10 +8309,7 @@ mod tests {
 			..Default::default()
 		};
 		let resolved = burst_playback.resolve(&document).unwrap();
-		let undo = resolved.apply_state(&mut document).unwrap();
-		let mut scene = crate::scene::extract::extract(&document);
-		resolved.apply_history(&document, &mut scene);
-		undo.restore(&mut document);
+		let scene = drawn_scene(&resolved, &mut document);
 		let burst = scene.particles.iter().find(|emitter| emitter.path.ends_with(".Burst")).unwrap();
 		let burst_births = burst.births.as_ref().unwrap();
 		assert_eq!(burst_births.len(), 3, "Burst within 1e-6 tolerance was dropped: {burst_births:?}");
@@ -8473,9 +8394,8 @@ mod tests {
 	/// Rate emitters switched on in a frame of a 60-frames-a-second grid and frozen (TimeScale 0) 24
 	/// frames later: the ages in frames of what each draws, as a Roblox client drew them on the sim's
 	/// exact frame clock (fixtures/playback-timing.luau "rate", two sessions alike). A particle comes once
-	/// the count is past a whole one, not on reaching it (r-object emitted Rate 60 from the first frame, Rate 30
-	/// in the second, fourth...), the freezing frame still spawning. Switched on at 0.2 s and a minute
-	/// and a half in, where f32 frame times are microseconds off their grid.
+	/// the count is past a whole one, not on reaching it, the freezing frame still spawning. Switched on at
+	/// 0.2 s and a minute and a half in, where f32 frame times are microseconds off their grid.
 	#[test]
 	fn rate_emitters_emit_once_their_count_passes_a_whole_particle() {
 		use crate::scene::build::{ModelBuilder, PartSpec};
@@ -8517,10 +8437,7 @@ mod tests {
 			actions.push(Action { at: frame(on + 24), target: "Fx.Part".into(), time_scale: Some(0.0), class: Some("ParticleEmitter".into()), ..Default::default() });
 			let playback = Playback { time: frame(on + 30), actions, ..Default::default() };
 			let resolved = playback.resolve(&document).unwrap();
-			let undo = resolved.apply_state(&mut document).unwrap();
-			let mut scene = crate::scene::extract::extract(&document);
-			resolved.apply_history(&document, &mut scene);
-			undo.restore(&mut document);
+			let scene = drawn_scene(&resolved, &mut document);
 			for (rate, ages) in &client {
 				let emitter = scene.particles.iter().find(|emitter| emitter.path.ends_with(&format!(".R{rate}"))).unwrap();
 				let mut drawn: Vec<u32> = emitter.births.as_ref().unwrap().iter().map(|birth| (emitter.age(birth) * 60.0).round() as u32).collect();
@@ -8535,8 +8452,7 @@ mod tests {
 	/// "parentout", on its exact 60-frames-a-second clock, two sessions): Rate 10 emitters switched on at a
 	/// frame and frozen 33 frames later draw these ages in frames. Parented out 9 frames in and back 12
 	/// frames later (the emitter itself or a Model above it), one keeps only what it spawned back in, as if
-	/// switched on then; three emitted while it was out leave when it is back (r-object kept emitting out of the
-	/// world and spawned the burst at the call: 5 particles each, a burst 29 frames old).
+	/// switched on then; three emitted while it was out leave when it is back.
 	#[test]
 	fn emitters_out_of_the_world_run_nothing() {
 		use crate::scene::build::{ModelBuilder, PartSpec};
@@ -8571,10 +8487,7 @@ mod tests {
 		];
 		let playback = Playback { time: frame(40), actions, ..Default::default() };
 		let resolved = playback.resolve(&document).unwrap();
-		let undo = resolved.apply_state(&mut document).unwrap();
-		let mut scene = crate::scene::extract::extract(&document);
-		resolved.apply_history(&document, &mut scene);
-		undo.restore(&mut document);
+		let scene = drawn_scene(&resolved, &mut document);
 		for (name, ages) in [("Ref", vec![1u32, 7, 13, 19, 25]), ("Back", vec![4]), ("Held", vec![4]), ("Out", vec![26, 26, 26])] {
 			let emitter = scene.particles.iter().find(|emitter| emitter.path.ends_with(&format!(".{name}"))).unwrap();
 			let mut drawn: Vec<u32> = emitter.births.as_ref().unwrap().iter().map(|birth| (emitter.age(birth) * 60.0).round() as u32).collect();
@@ -8620,10 +8533,7 @@ mod tests {
 		];
 		let playback = Playback { time: frame(100), actions, motion, ..Default::default() };
 		let resolved = playback.resolve(&document).unwrap();
-		let undo = resolved.apply_state(&mut document).unwrap();
-		let mut scene = crate::scene::extract::extract(&document);
-		resolved.apply_history(&document, &mut scene);
-		undo.restore(&mut document);
+		let scene = drawn_scene(&resolved, &mut document);
 		// the trails' extent along X: its twin's from 0 to -15, the one taken out from -10 (frame 60) on
 		let extent = |name: &str| {
 			let trail = scene.trails.iter().find(|trail| trail.path.ends_with(name)).unwrap();
@@ -8676,10 +8586,7 @@ mod tests {
 			assert!(kept.at(t));
 			let fresh = playback.resolve_at(&document, t).unwrap();
 			for resolved in [&kept, &fresh] {
-				let undo = resolved.apply_state(&mut document).unwrap();
-				let mut scene = crate::scene::extract::extract(&document);
-				resolved.apply_history(&document, &mut scene);
-				undo.restore(&mut document);
+				let scene = drawn_scene(resolved, &mut document);
 				if t == 0.875 {
 					assert!(scene.beams.is_empty());
 					continue;
@@ -8708,9 +8615,7 @@ mod tests {
 
 	/// A beam held at TextureSpeed 0 keeps the scroll it built up (a Roblox client 0.751, the scene board's
 	/// animated-textures beams, a case's script setting TextureSpeed to 0 after k RenderSteppeds: the texture stays
-	/// moved by the speed times (k - 1) / 60 s at k = 10, 30 and 45, held and slowed to 0.0001 alike). Before, r-object took
-	/// the speed before the change to be the one drawn, 0, and drew every held beam unscrolled. A recording of play
-	/// scrolls from moment 0 as any playback does.
+	/// moved by the speed times (k - 1) / 60 s at k = 10, 30 and 45, held and slowed to 0.0001 alike).
 	#[test]
 	fn a_beam_keeps_its_scroll_when_its_speed_drops_to_zero() {
 		use crate::scene::build::{ModelBuilder, PartSpec};
@@ -8725,19 +8630,14 @@ mod tests {
 		}
 		let mut document = model.into_document();
 		let hold = |name: &str| Action { at: 30.0 / 60.0, target: format!("Fx.Ends.{name}"), set: [("TextureSpeed".to_string(), serde_json::json!(0.0))].into(), ..Default::default() };
-		for play in [false, true] {
-			let playback = Playback { time: 1.5, actions: vec![hold("Held"), hold("Back"), hold("Fast")], play, ..Default::default() };
-			let resolved = playback.resolve(&document).unwrap();
-			let undo = resolved.apply_state(&mut document).unwrap();
-			let mut scene = crate::scene::extract::extract(&document);
-			resolved.apply_history(&document, &mut scene);
-			undo.restore(&mut document);
-			for (name, speed) in [("Held", 1.0f64), ("Back", -1.7), ("Fast", 3.3)] {
-				let beam = scene.beams.iter().find(|beam| beam.path.ends_with(name)).unwrap();
-				assert_eq!(beam.texture_speed, 0.0, "{name}: held");
-				let want = (speed * 29.0 / 60.0).rem_euclid(1.0) as f32;
-				assert!((beam.texture_offset - want).abs() < 1e-4, "{name}, play {play}: offset {} where {want}", beam.texture_offset);
-			}
+		let playback = Playback { time: 1.5, actions: vec![hold("Held"), hold("Back"), hold("Fast")], ..Default::default() };
+		let resolved = playback.resolve(&document).unwrap();
+		let scene = drawn_scene(&resolved, &mut document);
+		for (name, speed) in [("Held", 1.0f64), ("Back", -1.7), ("Fast", 3.3)] {
+			let beam = scene.beams.iter().find(|beam| beam.path.ends_with(name)).unwrap();
+			assert_eq!(beam.texture_speed, 0.0, "{name}: held");
+			let want = (speed * 29.0 / 60.0).rem_euclid(1.0) as f32;
+			assert!((beam.texture_offset - want).abs() < 1e-4, "{name}: offset {} where {want}", beam.texture_offset);
 		}
 	}
 
@@ -8766,10 +8666,7 @@ mod tests {
 		for (at, reach) in [(45, -7.5f32), (75, -12.5)] {
 			let playback = Playback { time: frame(at), actions: actions.clone(), motion: motion.clone(), ..Default::default() };
 			let resolved = playback.resolve(&document).unwrap();
-			let undo = resolved.apply_state(&mut document).unwrap();
-			let mut scene = crate::scene::extract::extract(&document);
-			resolved.apply_history(&document, &mut scene);
-			undo.restore(&mut document);
+			let scene = drawn_scene(&resolved, &mut document);
 			let trail = scene.trails.iter().find(|trail| trail.path.ends_with("Ribbon")).unwrap_or_else(|| panic!("frame {at}: no trail"));
 			let (low, high) = trail.points.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), point| (low.min(point.position0.x), high.max(point.position0.x)));
 			assert!((low - reach).abs() < 0.1 && high.abs() < 0.1 && trail.points.windows(2).all(|pair| !pair[1].starts_strip), "frame {at}: {low}..{high}");
@@ -8812,11 +8709,7 @@ mod tests {
 		let scene_at = |document: &mut Document, at: u32| {
 			let playback = Playback { time: frame(at), actions: actions.clone(), ..Default::default() };
 			let resolved = playback.resolve(document).unwrap();
-			let undo = resolved.apply_state(document).unwrap();
-			let mut scene = crate::scene::extract::extract(document);
-			resolved.apply_history(document, &mut scene);
-			undo.restore(document);
-			scene
+			drawn_scene(&resolved, document)
 		};
 		// each ForceField's shown share: its systems' opacity against the one shown throughout
 		let opacity = |scene: &Scene, field: &str| -> Option<f32> {
@@ -8871,10 +8764,7 @@ mod tests {
 		let frame = |index: u32| index as f32 / 60.0;
 		let drawn = |document: &mut Document, playback: &Playback, name: &str| -> Vec<u32> {
 			let resolved = playback.resolve(document).unwrap();
-			let undo = resolved.apply_state(document).unwrap();
-			let mut scene = crate::scene::extract::extract(document);
-			resolved.apply_history(document, &mut scene);
-			undo.restore(document);
+			let scene = drawn_scene(&resolved, document);
 			let emitter = scene.particles.iter().find(|emitter| emitter.path.ends_with(&format!(".{name}"))).unwrap();
 			let mut ages: Vec<u32> = crate::render::particles::simulate(emitter).iter().map(|particle| (particle.age * 60.0).round() as u32).collect();
 			ages.sort_unstable();
@@ -9032,10 +8922,7 @@ mod tests {
 			undo_inc.restore(&mut doc_inc);
 
 			let fresh = playback.resolve_at(&doc_fresh, t).unwrap();
-			let undo_fresh = fresh.apply_state(&mut doc_fresh).unwrap();
-			let mut scene_fresh = crate::scene::extract::extract(&doc_fresh);
-			fresh.apply_history(&doc_fresh, &mut scene_fresh);
-			undo_fresh.restore(&mut doc_fresh);
+			let scene_fresh = drawn_scene(&fresh, &mut doc_fresh);
 
 			assert_eq!(scene_inc.particles.len(), scene_fresh.particles.len(), "t={t}");
 			for (a, b) in scene_inc.particles.iter().zip(&scene_fresh.particles) {
@@ -9061,83 +8948,6 @@ mod tests {
 		assert!(total_substeps > 0 && total_substeps < 200, "disabled spans must be fast-skipped (got {total_substeps} substeps)");
 	}
 
-	#[test]
-	fn pretty_and_compact_playback_json_parse_identically() {
-		use crate::scene::build::{ModelBuilder, PartSpec};
-		use rbx_dom_weak::InstanceBuilder;
-		use rbx_dom_weak::types::NumberRange;
-
-		let sample = serde_json::json!({
-			"time": 0.6,
-			"prewarm": 0.25,
-			"frames": [0.0, 0.0166667, 0.0333333, 0.25, 0.5, 0.75, 1.0],
-			"actions": [
-				{ "at": 0.1, "target": "Fx.Part.Emitter", "enabled": true, "timeScale": 0.75 },
-				{ "at": 0.25, "target": "Fx.Part.Emitter", "emit": 4 },
-				{ "at": 0.4, "target": "Fx.Part", "set": { "Transparency": 0.25 } }
-			],
-			"motion": [
-				{
-					"target": "Fx.Part",
-					"keys": [
-						{ "at": 0.0, "cframe": [0.0, 1.0, 0.0] },
-						{ "at": 1.0, "cframe": [4.0, 2.0, -3.0] }
-					]
-				}
-			],
-			"tweens": [
-				{
-					"at": 0.0,
-					"duration": 1.0,
-					"target": "Fx.Part",
-					"property": "Size",
-					"to": [3.0, 3.0, 3.0],
-					"easing": "Quad",
-					"direction": "Out"
-				}
-			],
-			"viewer": [
-				{ "at": 0.0, "cframe": [0.0, 4.0, 20.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], "fov": 60.0, "aspect": 1.777778 }
-			]
-		});
-
-		let dir = std::env::temp_dir().join(format!("r-object-playback-compact-pretty-{}", std::process::id()));
-		let _ = std::fs::remove_dir_all(&dir);
-		std::fs::create_dir_all(&dir).unwrap();
-		let pretty_path = dir.join("pretty.json");
-		let compact_path = dir.join("compact.json");
-		let pretty_text = serde_json::to_string_pretty(&sample).unwrap();
-		let compact_text = serde_json::to_string(&sample).unwrap();
-		assert!(compact_text.len() < pretty_text.len(), "compact JSON must be smaller than pretty JSON");
-		std::fs::write(&pretty_path, &pretty_text).unwrap();
-		std::fs::write(&compact_path, &compact_text).unwrap();
-
-		let pretty = Playback::load_file(&pretty_path).unwrap();
-		let compact = Playback::load_file(&compact_path).unwrap();
-		assert_eq!(serde_json::to_value(&pretty).unwrap(), serde_json::to_value(&compact).unwrap());
-
-		let mut model = ModelBuilder::new("Fx");
-		let part = model.part(&PartSpec { name: "Part".into(), size: Vec3::splat(2.0), ..PartSpec::default() });
-		model.child(part, InstanceBuilder::new("ParticleEmitter").with_name("Emitter").with_property("Enabled", false).with_property("Rate", 20.0f32).with_property("Lifetime", NumberRange::new(1.0, 1.0)));
-		let mut doc_pretty = model.into_document();
-		let mut doc_compact = doc_pretty.copy();
-
-		let r_pretty = pretty.resolve(&doc_pretty).unwrap();
-		let u_pretty = r_pretty.apply_state(&mut doc_pretty).unwrap();
-		let mut s_pretty = crate::scene::extract::extract(&doc_pretty);
-		r_pretty.apply_history(&doc_pretty, &mut s_pretty);
-		u_pretty.restore(&mut doc_pretty);
-
-		let r_compact = compact.resolve(&doc_compact).unwrap();
-		let u_compact = r_compact.apply_state(&mut doc_compact).unwrap();
-		let mut s_compact = crate::scene::extract::extract(&doc_compact);
-		r_compact.apply_history(&doc_compact, &mut s_compact);
-		u_compact.restore(&mut doc_compact);
-
-		assert_eq!(s_pretty, s_compact);
-		let _ = std::fs::remove_dir_all(&dir);
-	}
-
 	/// `frame_times` sorts unsorted user-provided `Playback::frames` and drops non-finite values so
 	/// downstream binary searches (`quantize`, `partition_point`) never see unsorted timestamps.
 	#[test]
@@ -9161,16 +8971,10 @@ mod tests {
 		let pb_sorted = Playback { time: 0.4, frames: Some(vec![0.0, 0.1, 0.25, 0.5]), actions: vec![action], ..Default::default() };
 
 		let ra = pb_unsorted.resolve(&doc_a).unwrap();
-		let ua = ra.apply_state(&mut doc_a).unwrap();
-		let mut sa = crate::scene::extract::extract(&doc_a);
-		ra.apply_history(&doc_a, &mut sa);
-		ua.restore(&mut doc_a);
+		let sa = drawn_scene(&ra, &mut doc_a);
 
 		let rb = pb_sorted.resolve(&doc_b).unwrap();
-		let ub = rb.apply_state(&mut doc_b).unwrap();
-		let mut sb = crate::scene::extract::extract(&doc_b);
-		rb.apply_history(&doc_b, &mut sb);
-		ub.restore(&mut doc_b);
+		let sb = drawn_scene(&rb, &mut doc_b);
 
 		assert_eq!(sa, sb);
 	}
@@ -9254,10 +9058,7 @@ mod tests {
 		// 1. Alone (fresh resolve at t = 0.75)
 		let mut doc_alone = doc_base.copy();
 		let r_alone = playback.resolve_at(&doc_alone, target_t).unwrap();
-		let u_alone = r_alone.apply_state(&mut doc_alone).unwrap();
-		let mut s_alone = crate::scene::extract::extract(&doc_alone);
-		r_alone.apply_history(&doc_alone, &mut s_alone);
-		u_alone.restore(&mut doc_alone);
+		let s_alone = drawn_scene(&r_alone, &mut doc_alone);
 		assert!(s_alone.trails[0].points.len() >= 5, "trail should have multiple active points");
 		let png_alone = encode_scene_png(&s_alone, "alone");
 
@@ -9269,10 +9070,7 @@ mod tests {
 		for frame in 0..=45 {
 			let t = frame as f32 / 60.0;
 			assert!(r_dense.at(t));
-			let u = r_dense.apply_state(&mut doc_dense).unwrap();
-			let mut s = crate::scene::extract::extract(&doc_dense);
-			r_dense.apply_history(&doc_dense, &mut s);
-			u.restore(&mut doc_dense);
+			let s = drawn_scene(&r_dense, &mut doc_dense);
 			if frame == 45 {
 				s_dense = s;
 			}

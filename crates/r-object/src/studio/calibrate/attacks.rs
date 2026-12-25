@@ -207,19 +207,6 @@ pub(super) fn drawn_bounds(bytes: &[u8], playback: &Playback, moments: &[f32]) -
 	Ok((center - half, center + half))
 }
 
-/// A number attribute of an instance.
-pub(super) fn attribute(instance: &rbx_dom_weak::Instance, name: &str) -> Option<f32> {
-	match instance.properties.get(&rbx_dom_weak::ustr("Attributes")) {
-		Some(Variant::Attributes(attributes)) => match attributes.get(name)? {
-			Variant::Float64(value) => Some(*value as f32),
-			Variant::Float32(value) => Some(*value),
-			Variant::Int32(value) => Some(*value as f32),
-			_ => None,
-		},
-		_ => None,
-	}
-}
-
 /// A generic run of any bundle effect, `auto:<effect path>[|move|still][|only:<names>][|bare][|nolights][|<moment>,...]`,
 /// played much as effect scripts play effects by their emit attributes (notes/render.md "Playback"):
 /// at 0 every emitter emits by its attributes as the runs were captured ("delayed": EmitCount, 5
@@ -322,7 +309,7 @@ pub(super) fn auto_play(bundle: &Bundle, effect: &str, moving: Option<bool>, sta
 	let referent = find(&bundle.model.dom, effect)?;
 	let members: Vec<&rbx_dom_weak::Instance> = descendants(&bundle.model.dom, referent).into_iter().filter_map(|child| bundle.model.dom.get_by_ref(child)).collect();
 	let has_trails = members.iter().any(|child| child.class == "Trail");
-	let first_burst = members.iter().filter(|child| child.class == "ParticleEmitter").map(|emitter| attribute(emitter, "EmitDelay").unwrap_or(0.0).max(0.0)).fold(f32::INFINITY, f32::min);
+	let first_burst = members.iter().filter(|child| child.class == "ParticleEmitter").map(|emitter| props::attribute_number(emitter, "EmitDelay").unwrap_or(0.0).max(0.0)).fold(f32::INFINITY, f32::min);
 	let actions = vec![emit(start, effect), switch(start, effect, true, Some("Trail")), switch(start, effect, true, Some("Beam"))];
 	let moving = moving.unwrap_or(has_trails);
 	let mut motion = Vec::new();
@@ -438,12 +425,7 @@ pub fn vfx_emitter(spec: &str) -> Result<Experiment> {
 			Some(_) => anchor,
 			None => bundle.model.child(anchor, InstanceBuilder::new("Attachment").with_name("At").with_property("CFrame", cframe(Affine3A { matrix3: rotation, translation: glam::Vec3A::ZERO }))),
 		};
-		let mut builder = InstanceBuilder::new("ParticleEmitter").with_name("Emitter");
-		for (name, value) in &properties {
-			if name.as_str() != "Name" {
-				builder = builder.with_property(name.as_str(), value.clone());
-			}
-		}
+		let builder = InstanceBuilder::new("ParticleEmitter").with_name("Emitter").with_properties(properties.clone());
 		bundle.model.child(holder, builder.with_property("Enabled", false));
 		let target = format!("{ROOT}.{label}");
 		let emitter = if parent_size.is_some() { format!("{target}.Emitter") } else { format!("{target}.At.Emitter") };

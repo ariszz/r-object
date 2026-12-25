@@ -26,6 +26,8 @@ use anyhow::{Context, Result, bail};
 use glam::Vec3;
 use serde::Serialize;
 
+use particles::{constant, solid};
+
 use super::CaptureStudio;
 use super::compare::{CaptureSession, derived_images};
 use super::evidence::{Evidence, Picture};
@@ -398,15 +400,7 @@ fn burst(name: &str) -> Option<(u32, u64)> {
 
 /// Lighting with only the sun: no ambient, no sky light, no shadows.
 pub fn sun_only(brightness: f32) -> Environment {
-	Environment {
-		brightness,
-		ambient: Vec3::ZERO,
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		..Environment::default()
-	}
+	Environment { brightness, ..dark() }
 }
 
 /// Tiles facing the sun (gray ramps, colours) and tiles tilted away from it (n·l falloff), seen
@@ -507,15 +501,7 @@ pub fn ambient_cubes() -> Experiment {
 			});
 		}
 	}
-	let dark = |ambient: f32, outdoor: f32| Environment {
-		brightness: 0.0,
-		ambient: Vec3::splat(ambient),
-		outdoor_ambient: Vec3::splat(outdoor),
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		..Environment::default()
-	};
+	let dark = |ambient: f32, outdoor: f32| Environment { ambient: Vec3::splat(ambient), outdoor_ambient: Vec3::splat(outdoor), ..dark() };
 	let views = [("a", 35.0f32, 30.0f32), ("b", 215.0, -30.0)];
 	let mut runs = Vec::new();
 	for (view, yaw, pitch) in views {
@@ -569,15 +555,7 @@ pub fn neon_rows() -> Experiment {
 			probes.push(Probe { label, position: (center - Vec3::Z * 0.1).into(), inputs: serde_json::json!({"color": color, "size": size}) });
 		}
 	}
-	let dark = Environment {
-		brightness: 0.0,
-		ambient: Vec3::ZERO,
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		..Environment::default()
-	};
+	let dark = dark();
 	// in front of the row (on its -Z side), looking +Z
 	let camera = CameraSpec::LookAt { eye: [0.0, 0.0, -52.0], target: [0.0, 0.0, 0.0], fov: 70.0 };
 	let runs = vec![
@@ -624,15 +602,7 @@ pub fn shapes_close() -> Experiment {
 			.with_property("MeshType", rbx_dom_weak::types::Enum::from_u32(0))
 			.with_property("Scale", rbx_dom_weak::types::Vector3::new(1.25, 1.25, 1.25)),
 	);
-	let lit = Environment {
-		brightness: 2.0,
-		ambient: Vec3::splat(0.35),
-		outdoor_ambient: Vec3::splat(0.35),
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		..Environment::default()
-	};
+	let lit = Environment { brightness: 2.0, ambient: Vec3::splat(0.35), outdoor_ambient: Vec3::splat(0.35), ..dark() };
 	let mut runs = Vec::new();
 	for (label, yaw, pitch) in [("front", 0.0f32, 15.0f32), ("right", 90.0, 15.0), ("back", 180.0, 15.0), ("left", 270.0, 15.0), ("top", 0.0, 80.0)] {
 		runs.push(Run {
@@ -687,15 +657,7 @@ pub fn specialmesh_sizes() -> Experiment {
 		);
 		probes.push(Probe { label, position: center.into(), inputs: serde_json::json!({"meshType": mesh_type, "size": size, "scale": scale, "color": color}) });
 	}
-	let flat = Environment {
-		brightness: 0.0,
-		ambient: Vec3::splat(0.7),
-		outdoor_ambient: Vec3::splat(0.7),
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		..Environment::default()
-	};
+	let flat = Environment { ambient: Vec3::splat(0.7), outdoor_ambient: Vec3::splat(0.7), ..dark() };
 	let runs = vec![
 		Run { label: "front".into(), environment: flat.clone(), camera: CameraSpec::LookAt { eye: [0.0, 0.0, -200.0], target: [0.0, 0.0, 0.0], fov: 10.0 } },
 		Run { label: "top".into(), environment: flat, camera: CameraSpec::LookAt { eye: [0.0, 200.0, 0.001], target: [0.0, 0.0, 0.0], fov: 10.0 } },
@@ -709,15 +671,7 @@ pub fn specialmesh_sizes() -> Experiment {
 pub fn tessellation(shape: u32) -> Experiment {
 	let mut model = ModelBuilder::new("Tessellation");
 	model.part(&PartSpec { name: "Shape".into(), size: Vec3::splat(10.0), color: [255, 255, 255], material: 272, shape: Some(shape), ..Default::default() });
-	let flat = Environment {
-		brightness: 0.0,
-		ambient: Vec3::splat(0.6),
-		outdoor_ambient: Vec3::splat(0.6),
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		..Environment::default()
-	};
+	let flat = Environment { ambient: Vec3::splat(0.6), outdoor_ambient: Vec3::splat(0.6), ..dark() };
 	let views: [(&str, [f32; 3]); 3] = [("x", [120.0, 0.0, 0.0]), ("y", [0.0, 120.0, 0.0001]), ("z", [0.0, 0.0, -120.0])];
 	let runs = views
 		.iter()
@@ -777,15 +731,7 @@ pub fn shadow_contact() -> Experiment {
 }
 
 pub fn shadow_edge() -> Experiment {
-	let base = Environment {
-		brightness: 2.0,
-		ambient: Vec3::splat(0.3),
-		outdoor_ambient: Vec3::splat(0.3),
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: true,
-		..Environment::default()
-	};
+	let base = Environment { brightness: 2.0, ambient: Vec3::splat(0.3), outdoor_ambient: Vec3::splat(0.3), global_shadows: true, ..dark() };
 	let sun = sun_direction(base.clock_time, base.geographic_latitude);
 	let mut model = ModelBuilder::new("ShadowEdge");
 	model.part(&PartSpec {
@@ -885,15 +831,7 @@ pub fn bloom_probe() -> Experiment {
 /// occluder), eight ShadowSoftness values, and two cameras framing the same area from 35 and 100
 /// studs (a view-dependent shadow resolution would show as different widths).
 pub fn shadow_steps() -> Experiment {
-	let base = Environment {
-		brightness: 2.0,
-		ambient: Vec3::splat(0.3),
-		outdoor_ambient: Vec3::splat(0.3),
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: true,
-		..Environment::default()
-	};
+	let base = Environment { brightness: 2.0, ambient: Vec3::splat(0.3), outdoor_ambient: Vec3::splat(0.3), global_shadows: true, ..dark() };
 	let sun = sun_direction(base.clock_time, base.geographic_latitude);
 	let mut model = ModelBuilder::new("ShadowSteps");
 	model.part(&PartSpec {
@@ -961,15 +899,7 @@ pub fn sky_light() -> Experiment {
 		let sphere_center = Vec3::new((index as f32 - 1.0) * 5.0, 5.0, 0.0);
 		model.part(&PartSpec { name: format!("ball{gray}"), cframe: glam::Affine3A::from_translation(sphere_center), size: Vec3::splat(3.0), color: [*gray; 3], material: 272, shape: Some(0), ..Default::default() });
 	}
-	let sky_only = |diffuse: f32, specular: f32| Environment {
-		brightness: 0.0,
-		ambient: Vec3::ZERO,
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: diffuse,
-		environment_specular_scale: specular,
-		global_shadows: false,
-		..Environment::default()
-	};
+	let sky_only = |diffuse: f32, specular: f32| Environment { environment_diffuse_scale: diffuse, environment_specular_scale: specular, ..dark() };
 	let mut runs = Vec::new();
 	for (view, yaw, pitch) in [("a", 35.0f32, 30.0f32), ("b", 215.0, -30.0)] {
 		let camera = CameraSpec::Orbit { yaw, pitch, distance: Some(60.0), padding: 0.0, target: Some([0.0, 2.5, 0.0]), fov: 20.0 };
@@ -992,16 +922,7 @@ pub fn sky_kernel() -> Experiment {
 		let center = Vec3::new(index as f32 * 5.0 - 5.0, 5.0, 0.0);
 		model.part(&PartSpec { name: format!("ball{gray}"), cframe: glam::Affine3A::from_translation(center), size: Vec3::splat(3.0), color: [*gray; 3], material: 272, shape: Some(0), ..Default::default() });
 	}
-	let sky_only = |sky: Option<scene::environment::Sky>| Environment {
-		brightness: 0.0,
-		ambient: Vec3::ZERO,
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 1.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		sky,
-		..Environment::default()
-	};
+	let sky_only = |sky: Option<scene::environment::Sky>| Environment { environment_diffuse_scale: 1.0, sky, ..dark() };
 	let faces = |white: Option<usize>| {
 		let skybox = std::array::from_fn(|face| if white == Some(face) || white == Some(6) { SKY_WHITE.to_string() } else { SKY_DARK.to_string() });
 		Some(scene::environment::Sky { skybox, celestial_bodies_shown: false, ..Default::default() })
@@ -1029,15 +950,7 @@ pub fn sky_kernel() -> Experiment {
 pub fn sun_sky_mix() -> Experiment {
 	let mut experiment = sky_light();
 	experiment.name = "sun-sky-mix".into();
-	let mix = |brightness: f32, diffuse: f32, specular: f32| Environment {
-		brightness,
-		ambient: Vec3::ZERO,
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: diffuse,
-		environment_specular_scale: specular,
-		global_shadows: false,
-		..Environment::default()
-	};
+	let mix = |brightness: f32, diffuse: f32, specular: f32| Environment { brightness, environment_diffuse_scale: diffuse, environment_specular_scale: specular, ..dark() };
 	let mut runs = Vec::new();
 	for (view, yaw, pitch) in [("a", 35.0f32, 30.0f32), ("b", 215.0, -30.0)] {
 		let camera = CameraSpec::Orbit { yaw, pitch, distance: Some(60.0), padding: 0.0, target: Some([0.0, 2.5, 0.0]), fov: 20.0 };
@@ -1051,27 +964,23 @@ pub fn sun_sky_mix() -> Experiment {
 	experiment
 }
 
-/// A model file under each lighting term alone (sun, flat ambient, sky diffuse, sky specular) and
-/// all together, from the default orbit camera: which term a model's mismatch comes from.
-pub fn decompose(path: &std::path::Path) -> Result<Experiment> {
-	let document = crate::scene::load::read_file(path)?;
-	let mut model = ModelBuilder::new("Decompose");
+/// A loaded model's instances under a fresh Model called `name`, in the document's own DOM.
+fn from_document(name: &str, document: crate::scene::load::Document) -> ModelBuilder {
+	let mut model = ModelBuilder::new(name);
 	model.dom = document.dom;
-	let roots = document.roots.clone();
-	// re-root the loaded model's instances under a fresh Model in its own DOM
-	let container = model.dom.insert(model.dom.root_ref(), rbx_dom_weak::InstanceBuilder::new("Model").with_name("Decompose"));
-	for root in roots {
+	let container = model.dom.insert(model.dom.root_ref(), rbx_dom_weak::InstanceBuilder::new("Model").with_name(name));
+	for root in document.roots {
 		model.dom.transfer_within(root, container);
 	}
 	model.model = container;
-	let off = Environment {
-		brightness: 0.0,
-		ambient: Vec3::ZERO,
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		..Environment::default()
-	};
+	model
+}
+
+/// A model file under each lighting term alone (sun, flat ambient, sky diffuse, sky specular) and
+/// all together, from the default orbit camera: which term a model's mismatch comes from.
+pub fn decompose(path: &std::path::Path) -> Result<Experiment> {
+	let model = from_document("Decompose", crate::scene::load::read_file(path)?);
+	let off = Environment { global_shadows: true, ..dark() };
 	let base = Environment::default();
 	let camera = CameraSpec::default();
 	let runs = vec![
@@ -1352,10 +1261,8 @@ pub fn beam_color() -> Experiment {
 /// Neon tiles of known emission; LightInfluence 0.25-0.75 under flat ambient and the sun.
 pub fn beam_brightness() -> Experiment {
 	use glam::Affine3A;
-	use rbx_dom_weak::types::{Color3, ColorSequence, ColorSequenceKeypoint, Variant};
 
 	let mut model = ModelBuilder::new("BeamBrightness");
-	let solid = |c: [f32; 3]| -> Variant { ColorSequence { keypoints: vec![ColorSequenceKeypoint::new(0.0, Color3::new(c[0], c[1], c[2])), ColorSequenceKeypoint::new(1.0, Color3::new(c[0], c[1], c[2]))] }.into() };
 	let mut probes = Vec::new();
 	let brightness = [0.5f32, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 6.0, 10.0];
 	// rows of vertical beams 1.5 studs wide, 4 apart: white, orange, gray
@@ -1416,10 +1323,8 @@ pub fn beam_brightness() -> Experiment {
 /// Brightness 0 to 15, unlit (LightEmission 0) on black, in the dark, under flat ambient and under the sun.
 pub fn beam_influence() -> Experiment {
 	use glam::Affine3A;
-	use rbx_dom_weak::types::{Color3, ColorSequence, ColorSequenceKeypoint, Variant};
 
 	let mut model = ModelBuilder::new("BeamInfluence");
-	let solid = |c: [f32; 3]| -> Variant { ColorSequence { keypoints: vec![ColorSequenceKeypoint::new(0.0, Color3::new(c[0], c[1], c[2])), ColorSequenceKeypoint::new(1.0, Color3::new(c[0], c[1], c[2]))] }.into() };
 	let mut probes = Vec::new();
 	let influences = [0.0f32, 0.1, 0.25, 0.5, 0.7, 0.9, 1.0];
 	let brightness = [0.0f32, 0.5, 1.0, 3.0, 15.0];
@@ -1459,11 +1364,10 @@ pub fn beam_influence() -> Experiment {
 pub fn beam_ties() -> Experiment {
 	use glam::Affine3A;
 	use rbx_dom_weak::InstanceBuilder;
-	use rbx_dom_weak::types::{Color3, ColorSequence, ColorSequenceKeypoint, NumberSequence, NumberSequenceKeypoint, Variant};
+	use rbx_dom_weak::types::{NumberSequence, NumberSequenceKeypoint, Variant};
 
 	let mut model = ModelBuilder::new("BeamTies");
 	let mut probes = Vec::new();
-	let solid = |c: [f32; 3]| -> Variant { ColorSequence { keypoints: vec![ColorSequenceKeypoint::new(0.0, Color3::new(c[0], c[1], c[2])), ColorSequenceKeypoint::new(1.0, Color3::new(c[0], c[1], c[2]))] }.into() };
 	let opaque: Variant = NumberSequence { keypoints: vec![NumberSequenceKeypoint::new(0.0, 0.0, 0.0), NumberSequenceKeypoint::new(1.0, 0.0, 0.0)] }.into();
 	let colors = [("red", [1.0f32, 0.0, 0.0]), ("green", [0.0, 1.0, 0.0]), ("blue", [0.0, 0.0, 1.0])];
 	// (label, beams as (colour index, width, ZOffset, LightEmission), FaceCamera, each beam under its own anchor part)
@@ -1591,11 +1495,9 @@ pub fn beam_sequence() -> Experiment {
 /// other, and ZOffset pulling a beam out from behind an opaque block or pushing one behind it.
 pub fn beam_order() -> Experiment {
 	use glam::{Affine3A, Quat};
-	use rbx_dom_weak::types::{Color3, ColorSequence, ColorSequenceKeypoint, NumberSequence, NumberSequenceKeypoint, Variant};
+	use rbx_dom_weak::types::Variant;
 
 	let mut model = ModelBuilder::new("BeamOrder");
-	let solid = |c: [f32; 3]| -> Variant { ColorSequence { keypoints: vec![ColorSequenceKeypoint::new(0.0, Color3::new(c[0], c[1], c[2])), ColorSequenceKeypoint::new(1.0, Color3::new(c[0], c[1], c[2]))] }.into() };
-	let constant = |value: f32| -> Variant { NumberSequence { keypoints: vec![NumberSequenceKeypoint::new(0.0, value, 0.0), NumberSequenceKeypoint::new(1.0, value, 0.0)] }.into() };
 	let at = |x: f32, z: f32| Affine3A::from_translation(Vec3::new(x, 0.0, z));
 	let wide = |set: &[(&'static str, Variant)]| -> Vec<(&'static str, Variant)> {
 		let mut all = vec![("Width0", 3.0f32.into()), ("Width1", 3.0f32.into())];
@@ -1663,10 +1565,8 @@ pub fn beam_order() -> Experiment {
 /// beams, whose order matters only against alpha-blended geometry.
 pub fn beam_sort() -> Experiment {
 	use glam::{Affine3A, Quat};
-	use rbx_dom_weak::types::{Color3, ColorSequence, ColorSequenceKeypoint, Variant};
 
 	let mut model = ModelBuilder::new("BeamSort");
-	let solid = |c: [f32; 3]| -> Variant { ColorSequence { keypoints: vec![ColorSequenceKeypoint::new(0.0, Color3::new(c[0], c[1], c[2])), ColorSequenceKeypoint::new(1.0, Color3::new(c[0], c[1], c[2]))] }.into() };
 	// the attachments' X axes turned to -Z (towards the camera), so CurveSize 4 / -4 bulges the beam
 	// that way by 3 studs
 	let toward = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
@@ -1713,10 +1613,8 @@ pub fn beam_sort() -> Experiment {
 /// additive) against the same beams out of it.
 pub fn beam_misc() -> Experiment {
 	use glam::{Affine3A, Quat};
-	use rbx_dom_weak::types::{Color3, ColorSequence, ColorSequenceKeypoint, Variant};
 
 	let mut model = ModelBuilder::new("BeamMisc");
-	let solid = |c: [f32; 3]| -> Variant { ColorSequence { keypoints: vec![ColorSequenceKeypoint::new(0.0, Color3::new(c[0], c[1], c[2])), ColorSequenceKeypoint::new(1.0, Color3::new(c[0], c[1], c[2]))] }.into() };
 	let at = |x: f32, rotation: Quat| Affine3A::from_rotation_translation(rotation, Vec3::new(x, 0.0, 0.0));
 	let diagonal = Quat::from_axis_angle(Vec3::ONE.normalize(), 120f32.to_radians());
 	let mut runs = Vec::new();
@@ -1826,15 +1724,7 @@ pub fn neon_transparency() -> Experiment {
 			}
 		}
 	}
-	let lit = Environment {
-		brightness: 2.0,
-		ambient: Vec3::splat(0.3),
-		outdoor_ambient: Vec3::splat(0.3),
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		..Environment::default()
-	};
+	let lit = Environment { brightness: 2.0, ambient: Vec3::splat(0.3), outdoor_ambient: Vec3::splat(0.3), ..dark() };
 	let runs = vec![
 		Run { label: "front".into(), environment: lit.clone(), camera: CameraSpec::LookAt { eye: [0.0, 0.0, -60.0], target: [0.0, 0.0, 0.0], fov: 45.0 } },
 		Run { label: "above".into(), environment: lit, camera: CameraSpec::LookAt { eye: [0.0, 32.0, -52.0], target: [0.0, 0.0, 0.0], fov: 45.0 } },
@@ -1904,67 +1794,61 @@ pub fn specular_spheres() -> Experiment {
 	Experiment { name: "specular-spheres".into(), model, probes: Vec::new(), runs }
 }
 
+/// The textured materials, with SmoothPlastic.
+const TEXTURED_MATERIALS: [(&str, u32); 41] = [
+	("Plastic", 256),
+	("SmoothPlastic", 272),
+	("Wood", 512),
+	("WoodPlanks", 528),
+	("Marble", 784),
+	("Basalt", 788),
+	("Slate", 800),
+	("CrackedLava", 804),
+	("Concrete", 816),
+	("Limestone", 820),
+	("Granite", 832),
+	("Pavement", 836),
+	("Brick", 848),
+	("Pebble", 864),
+	("Cobblestone", 880),
+	("Rock", 896),
+	("Sandstone", 912),
+	("CorrodedMetal", 1040),
+	("DiamondPlate", 1056),
+	("Foil", 1072),
+	("Metal", 1088),
+	("Grass", 1280),
+	("LeafyGrass", 1284),
+	("Sand", 1296),
+	("Fabric", 1312),
+	("Snow", 1328),
+	("Mud", 1344),
+	("Ground", 1360),
+	("Asphalt", 1376),
+	("Salt", 1392),
+	("Ice", 1536),
+	("Glacier", 1552),
+	("Glass", 1568),
+	("Cardboard", 2304),
+	("Carpet", 2305),
+	("CeramicTiles", 2306),
+	("ClayRoofTiles", 2307),
+	("RoofShingles", 2308),
+	("Leather", 2309),
+	("Plaster", 2310),
+	("Rubber", 2311),
+];
+
 /// Every textured material on a white 36 x 36 stud slab seen straight down, under flat ambient
 /// light (the albedo texture alone) and a low sun from +X (the normal map's relief): which texture
 /// pack each material uses, and how it tiles.
 pub fn material_swatches() -> Experiment {
-	let materials: [(&str, u32); 41] = [
-		("Plastic", 256),
-		("SmoothPlastic", 272),
-		("Wood", 512),
-		("WoodPlanks", 528),
-		("Marble", 784),
-		("Basalt", 788),
-		("Slate", 800),
-		("CrackedLava", 804),
-		("Concrete", 816),
-		("Limestone", 820),
-		("Granite", 832),
-		("Pavement", 836),
-		("Brick", 848),
-		("Pebble", 864),
-		("Cobblestone", 880),
-		("Rock", 896),
-		("Sandstone", 912),
-		("CorrodedMetal", 1040),
-		("DiamondPlate", 1056),
-		("Foil", 1072),
-		("Metal", 1088),
-		("Grass", 1280),
-		("LeafyGrass", 1284),
-		("Sand", 1296),
-		("Fabric", 1312),
-		("Snow", 1328),
-		("Mud", 1344),
-		("Ground", 1360),
-		("Asphalt", 1376),
-		("Salt", 1392),
-		("Ice", 1536),
-		("Glacier", 1552),
-		("Glass", 1568),
-		("Cardboard", 2304),
-		("Carpet", 2305),
-		("CeramicTiles", 2306),
-		("ClayRoofTiles", 2307),
-		("RoofShingles", 2308),
-		("Leather", 2309),
-		("Plaster", 2310),
-		("Rubber", 2311),
-	];
-	let flat = Environment {
-		brightness: 0.0,
-		ambient: Vec3::splat(0.7),
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		..Environment::default()
-	};
+	let flat = flat_ambient();
 	// ClockTime 8: the sun 27 degrees above the horizon, from +X
 	let low_sun = Environment { clock_time: 8.0, ..sun_only(2.0) };
 	let mut model = ModelBuilder::new("MaterialSwatches");
 	let mut runs = Vec::new();
-	for (index, (name, material)) in materials.iter().enumerate() {
+	for (index, (name, material)) in TEXTURED_MATERIALS.iter().enumerate() {
 		let center = Vec3::new(index as f32 * 100.0, 0.0, 0.0);
 		model.part(&PartSpec { name: (*name).into(), cframe: glam::Affine3A::from_translation(center), size: Vec3::new(36.0, 2.0, 36.0), color: [255, 255, 255], material: *material, ..Default::default() });
 		// straight down (a hair off vertical so the view has an up direction: +Z is up in the image)
@@ -1982,15 +1866,7 @@ pub fn material_swatches() -> Experiment {
 pub fn surfaces() -> Experiment {
 	use rbx_dom_weak::types::Enum;
 
-	let flat = Environment {
-		brightness: 0.0,
-		ambient: Vec3::splat(0.7),
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		..Environment::default()
-	};
+	let flat = flat_ambient();
 	// ClockTime 8 / 16: the sun 27 degrees above the horizon, from +X / -X
 	let sun_east = Environment { clock_time: 8.0, ..sun_only(2.0) };
 	let sun_west = Environment { clock_time: 16.0, ..sun_only(2.0) };
@@ -2083,15 +1959,7 @@ pub fn surfaces() -> Experiment {
 pub fn surfaces_shapes() -> Experiment {
 	use rbx_dom_weak::types::Enum;
 
-	let flat = Environment {
-		brightness: 0.0,
-		ambient: Vec3::splat(0.7),
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		..Environment::default()
-	};
+	let flat = flat_ambient();
 	let mut model = ModelBuilder::new("SurfaceShapes");
 	let mut runs = Vec::new();
 	let faces = ["TopSurface", "BottomSurface", "FrontSurface", "BackSurface", "LeftSurface", "RightSurface"];
@@ -2130,15 +1998,7 @@ pub fn highlights() -> Experiment {
 	use rbx_dom_weak::InstanceBuilder;
 	use rbx_dom_weak::types::{Color3, Enum};
 
-	let flat = Environment {
-		brightness: 0.0,
-		ambient: Vec3::splat(0.7),
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		..Environment::default()
-	};
+	let flat = flat_ambient();
 	let mut model = ModelBuilder::new("Highlights");
 	let root = model.model;
 	let mut runs = Vec::new();
@@ -2202,15 +2062,7 @@ pub fn highlights() -> Experiment {
 /// white SmoothPlastic wall, flat ambient light only (black 0, the wall one level), seen head-on: the
 /// edge pixels' values give the sample count and the space the samples are averaged in.
 pub fn aa_edges() -> Experiment {
-	let flat = Environment {
-		brightness: 0.0,
-		ambient: Vec3::splat(0.7),
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		..Environment::default()
-	};
+	let flat = flat_ambient();
 	let mut model = ModelBuilder::new("AaEdges");
 	// the wall far behind the bars: Studio's ambient occlusion darkens it within ~1 stud of a bar
 	// 1 stud in front (aa-edges at gap 1)
@@ -2230,15 +2082,7 @@ pub fn aa_edges() -> Experiment {
 /// a roof at 2, 4, 8 and 16 studs, and white cubes of 1, 2, 4 and 8 studs standing alone; seen from
 /// above-front under OutdoorAmbient alone, Ambient alone, the sky's diffuse alone and the sun alone.
 pub fn lightgrid() -> Experiment {
-	let off = Environment {
-		brightness: 0.0,
-		ambient: Vec3::ZERO,
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: true,
-		..Environment::default()
-	};
+	let off = lightgrid::off();
 	let mut model = ModelBuilder::new("LightGrid");
 	for (index, height) in [2.0f32, 4.0, 8.0, 16.0].iter().enumerate() {
 		let x = index as f32 * 60.0;
@@ -2289,16 +2133,7 @@ pub fn neon_slabs() -> Experiment {
 		("mid-gold", [143, 118, 63]),
 		("white", [200, 200, 200]),
 	];
-	let dark = Environment {
-		brightness: 0.0,
-		ambient: Vec3::ZERO,
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		effects: vec![PostEffect::Bloom { intensity: 0.0, size: 24.0, threshold: 2.0 }],
-		..Environment::default()
-	};
+	let dark = Environment { effects: vec![PostEffect::Bloom { intensity: 0.0, size: 24.0, threshold: 2.0 }], ..dark() };
 	let mut model = ModelBuilder::new("NeonSlabs");
 	let mut runs = Vec::new();
 	let mut probes = Vec::new();
@@ -2331,15 +2166,7 @@ pub fn neon_slabs_bloom() -> Experiment {
 		("g255-r96-b48", [96, 255, 48]),
 		("r255-g0-b0", [255, 0, 0]),
 	];
-	let dark = Environment {
-		brightness: 0.0,
-		ambient: Vec3::ZERO,
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		..Environment::default()
-	};
+	let dark = dark();
 	let mut model = ModelBuilder::new("NeonSlabsBloom");
 	let mut runs = Vec::new();
 	let mut probes = Vec::new();
@@ -2378,17 +2205,7 @@ pub fn neon_angles() -> Experiment {
 			probes.push(Probe { label: format!("tile-{name}-{angle}"), position: (center + normal * 0.2).into(), inputs: serde_json::json!({"color": color, "angle": angle}) });
 		}
 	}
-	let dark = |exposure: f32| Environment {
-		brightness: 0.0,
-		ambient: Vec3::ZERO,
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		exposure_compensation: exposure,
-		effects: vec![PostEffect::Bloom { intensity: 0.0, size: 24.0, threshold: 2.0 }],
-		..Environment::default()
-	};
+	let dark = |exposure: f32| Environment { exposure_compensation: exposure, effects: vec![PostEffect::Bloom { intensity: 0.0, size: 24.0, threshold: 2.0 }], ..dark() };
 	let camera = CameraSpec::LookAt { eye: [0.0, 0.0, -45.0], target: [0.0, 0.0, 0.0], fov: 30.0 };
 	let runs = vec![
 		Run { label: "ev0".into(), environment: dark(0.0), camera: camera.clone() },
@@ -2404,16 +2221,7 @@ pub fn neon_tone() -> Experiment {
 	use crate::scene::environment::PostEffect;
 
 	let levels: [u8; 12] = [128, 143, 150, 158, 163, 168, 174, 180, 189, 199, 217, 255];
-	let dark = Environment {
-		brightness: 0.0,
-		ambient: Vec3::ZERO,
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		effects: vec![PostEffect::Bloom { intensity: 0.0, size: 24.0, threshold: 2.0 }],
-		..Environment::default()
-	};
+	let dark = Environment { effects: vec![PostEffect::Bloom { intensity: 0.0, size: 24.0, threshold: 2.0 }], ..dark() };
 	let mut model = ModelBuilder::new("NeonTone");
 	let mut runs = Vec::new();
 	let mut probes = Vec::new();
@@ -2433,15 +2241,7 @@ pub fn neon_tone() -> Experiment {
 pub fn tone_top() -> Experiment {
 	use crate::scene::environment::PostEffect;
 
-	let base = Environment {
-		ambient: Vec3::ZERO,
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		effects: vec![PostEffect::Bloom { intensity: 0.0, size: 24.0, threshold: 2.0 }],
-		..Environment::default()
-	};
+	let base = Environment { effects: vec![PostEffect::Bloom { intensity: 0.0, size: 24.0, threshold: 2.0 }], ..dark() };
 	let sun = sun_direction(base.clock_time, base.geographic_latitude);
 	let mut model = ModelBuilder::new("ToneTop");
 	let mut probes = Vec::new();
@@ -2460,15 +2260,7 @@ pub fn tone_top() -> Experiment {
 /// dark, the halo profile out to ~600 px (neon-slabs-bloom: inside large Neon areas Studio's glow is
 /// 1.8 x the emission per channel, r-object's two Gaussians 1.16).
 pub fn bloom_wide() -> Experiment {
-	let dark = Environment {
-		brightness: 0.0,
-		ambient: Vec3::ZERO,
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		..Environment::default()
-	};
+	let dark = dark();
 	let mut model = ModelBuilder::new("BloomWide");
 	// a black backdrop so the sky does not add light
 	model.part(&PartSpec { name: "Backdrop".into(), cframe: glam::Affine3A::from_translation(Vec3::new(100.0, 0.0, 30.0)), size: Vec3::new(600.0, 400.0, 1.0), color: [0, 0, 0], material: 272, cast_shadow: false, ..Default::default() });
@@ -2520,15 +2312,7 @@ pub fn humanoid_phase() -> Experiment {
 /// MeshPart (Studio's head mesh), plus Grass (Organic) cubes at two positions; flat ambient light,
 /// every face head-on.
 pub fn material_mapping() -> Experiment {
-	let flat = Environment {
-		brightness: 0.0,
-		ambient: Vec3::splat(0.7),
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		..Environment::default()
-	};
+	let flat = flat_ambient();
 	let mut model = ModelBuilder::new("MaterialMapping");
 	let mut runs = Vec::new();
 	let axes: [(&str, Vec3); 6] = [("px", Vec3::X), ("nx", Vec3::NEG_X), ("py", Vec3::Y), ("ny", Vec3::NEG_Y), ("pz", Vec3::Z), ("nz", Vec3::NEG_Z)];
@@ -2589,8 +2373,7 @@ pub fn material_mapping() -> Experiment {
 	// a MeshPart: Studio's classic head mesh (UV-mapped) at 16 studs
 	let m = Vec3::new(1600.0, 0.0, 0.0);
 	let mesh = part(&mut model, "MeshHead", "MeshPart", glam::Affine3A::from_translation(m), cube, brick, None);
-	model.set(mesh, "MeshId", rbx_dom_weak::types::ContentId::from("rbxasset://avatar/heads/head.mesh"));
-	model.set(mesh, "InitialSize", rbx_dom_weak::types::Vector3::new(1.197849, 1.2024246, 1.197849));
+	set_mesh(&mut model, mesh, HEAD);
 	for (name, axis) in [("nz", Vec3::NEG_Z), ("px", Vec3::X), ("py", Vec3::Y)] {
 		view(format!("meshhead-{name}"), m, axis, 70.0);
 	}
@@ -2682,15 +2465,7 @@ pub fn sky_reflection() -> Experiment {
 		let center = Vec3::new(index as f32 * 30.0 - 45.0, 0.0, 0.0);
 		model.part(&PartSpec { name: (*name).into(), cframe: glam::Affine3A::from_translation(center), size: Vec3::splat(20.0), color: *color, material: *material, shape: Some(0), ..Default::default() });
 	}
-	let environment = Environment {
-		brightness: 0.0,
-		ambient: Vec3::ZERO,
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 1.0,
-		global_shadows: false,
-		..Environment::default()
-	};
+	let environment = Environment { environment_specular_scale: 1.0, ..dark() };
 	let runs = vec![
 		Run { label: "horizon".into(), environment: environment.clone(), camera: CameraSpec::LookAt { eye: [0.0, 0.0, -140.0], target: [0.0, 0.0, 0.0], fov: 30.0 } },
 		Run { label: "above".into(), environment, camera: CameraSpec::LookAt { eye: [0.0, 100.0, -100.0], target: [0.0, 0.0, 0.0], fov: 30.0 } },
@@ -2736,6 +2511,14 @@ task.wait(1)
 return count .. " images"
 "#;
 
+/// Writes an 8 x 8 PNG of one texel into `images`; its file URI.
+fn texel_png(images: &Path, rgba: [u8; 4]) -> Result<String> {
+	let path = images.join(format!("{}_{}_{}_{}.png", rgba[0], rgba[1], rgba[2], rgba[3]));
+	output::write_png(&path, 8, 8, &rgba.repeat(64), false)?;
+	let shown = path.display().to_string();
+	Ok(format!("file:///{}", shown.strip_prefix(r"\\?\").unwrap_or(&shown).replace('\\', "/")))
+}
+
 /// How AlphaMode TintMask mixes SurfaceAppearance.Color into the colour map: eight-step alpha ramps (0,
 /// 1/7 ... 1) of one texel under one Color on flat quads, and beside each ramp three rows of the colour
 /// each candidate predicts, drawn as an alpha-0 TintMask texel (shown as it is): the mix in stored
@@ -2771,13 +2554,9 @@ pub fn tintmask_ramp() -> Result<Experiment> {
 	let mut probes = Vec::new();
 	let mut row = 0.0f32;
 	let cell = |model: &mut ModelBuilder, probes: &mut Vec<Probe>, label: String, center: Vec3, rgba: [u8; 4], color: [f32; 3], inputs: serde_json::Value| -> Result<()> {
-		let path = images.join(format!("{}_{}_{}_{}.png", rgba[0], rgba[1], rgba[2], rgba[3]));
-		output::write_png(&path, 8, 8, &rgba.repeat(64), false)?;
-		let shown = path.display().to_string();
-		let uri = format!("file:///{}", shown.strip_prefix(r"\\?\").unwrap_or(&shown).replace('\\', "/"));
+		let uri = texel_png(&images, rgba)?;
 		let part = model.part(&PartSpec { class: "MeshPart", name: label.clone(), cframe: quad_cframe(center, 1.0, 0.0), size: Vec3::new(1.0, 1.0, 0.05), color: [255; 3], material: 272, cast_shadow: false, ..Default::default() });
-		model.set(part, "MeshId", ContentId::from(QUAD_MESH.0));
-		model.set(part, "InitialSize", rbx_dom_weak::types::Vector3::new(QUAD_MESH.1[0], QUAD_MESH.1[1], QUAD_MESH.1[2]));
+		set_mesh(model, part, QUAD_MESH);
 		model.child(
 			part,
 			InstanceBuilder::new("SurfaceAppearance")
@@ -2842,12 +2621,6 @@ pub fn tintmask_emission() -> Result<Experiment> {
 	let mut probes = Vec::new();
 	let strengths = [0.0f32, 1.0, 2.0, 4.0];
 	let cases: [(&str, [u8; 3], [f32; 3]); 2] = [("gray", [82, 82, 82], [0.4, 0.4, 0.4]), ("warm", [92, 38, 20], [0.6, 0.3, 0.2])];
-	let png = |rgba: [u8; 4]| -> Result<String> {
-		let path = images.join(format!("{}_{}_{}_{}.png", rgba[0], rgba[1], rgba[2], rgba[3]));
-		output::write_png(&path, 8, 8, &rgba.repeat(64), false)?;
-		let shown = path.display().to_string();
-		Ok(format!("file:///{}", shown.strip_prefix(r"\\?\").unwrap_or(&shown).replace('\\', "/")))
-	};
 	let mut row = 0.0f32;
 	for (case, original, color) in cases {
 		let stored: [u8; 3] = std::array::from_fn(|c| (original[c] as f32 / color[c]).round().min(255.0) as u8);
@@ -2864,14 +2637,13 @@ pub fn tintmask_emission() -> Result<Experiment> {
 			("maskimg-red", stored, 255, color, stored, red),
 		];
 		for (name, texel, alpha, sa_color, mask, tint) in rows {
-			let map = png([texel[0], texel[1], texel[2], alpha])?;
-			let mask_uri = png([mask[0], mask[1], mask[2], 255])?;
+			let map = texel_png(&images, [texel[0], texel[1], texel[2], alpha])?;
+			let mask_uri = texel_png(&images, [mask[0], mask[1], mask[2], 255])?;
 			for (column, strength) in strengths.iter().enumerate() {
 				let label = format!("{case}:{name}:{strength}");
 				let center = Vec3::new((column as f32 - 1.5) * 1.25, -row * 1.25, 0.0);
 				let part = model.part(&PartSpec { class: "MeshPart", name: label.clone(), cframe: quad_cframe(center, 1.0, 0.0), size: Vec3::new(1.0, 1.0, 0.05), color: [255; 3], material: 272, cast_shadow: false, ..Default::default() });
-				model.set(part, "MeshId", ContentId::from(QUAD_MESH.0));
-				model.set(part, "InitialSize", rbx_dom_weak::types::Vector3::new(QUAD_MESH.1[0], QUAD_MESH.1[1], QUAD_MESH.1[2]));
+				set_mesh(&mut model, part, QUAD_MESH);
 				model.child(
 					part,
 					InstanceBuilder::new("SurfaceAppearance")
@@ -2925,15 +2697,7 @@ pub fn material_offsets() -> Experiment {
 		("Plaster", 2310),
 		("Rubber", 2311),
 	];
-	let flat = Environment {
-		brightness: 0.0,
-		ambient: Vec3::splat(0.7),
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		..Environment::default()
-	};
+	let flat = flat_ambient();
 	let mut model = ModelBuilder::new("MaterialOffsets");
 	let mut runs = Vec::new();
 	for (index, (name, material)) in materials.iter().enumerate() {
@@ -2962,19 +2726,9 @@ pub fn material_offsets() -> Experiment {
 /// Studio's head mesh as a MeshPart and on a block of the same size, under a low sun (relief) and
 /// flat ambient (albedo), seen from the front.
 pub fn meshpart_materials() -> Experiment {
-	use rbx_dom_weak::types::{ContentId, Vector3};
-
 	let mut model = ModelBuilder::new("MeshPartMaterials");
 	let mut runs = Vec::new();
-	let flat = Environment {
-		brightness: 0.0,
-		ambient: Vec3::splat(0.7),
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		..Environment::default()
-	};
+	let flat = flat_ambient();
 	// ClockTime 7.5: a low sun from +X, grazing the front faces
 	let low_sun = Environment { clock_time: 7.5, global_shadows: false, ..sun_only(2.0) };
 	for (index, (name, material)) in [("Plastic", 256u32), ("Brick", 848), ("Slate", 800)].iter().enumerate() {
@@ -2988,8 +2742,7 @@ pub fn meshpart_materials() -> Experiment {
 			material: *material,
 			..Default::default()
 		});
-		model.set(mesh, "MeshId", ContentId::from("rbxasset://avatar/heads/head.mesh"));
-		model.set(mesh, "InitialSize", Vector3::new(1.197849, 1.2024246, 1.197849));
+		set_mesh(&mut model, mesh, HEAD);
 		model.part(&PartSpec {
 			name: format!("{name}-block"),
 			cframe: glam::Affine3A::from_translation(center + Vec3::new(6.0, 0.0, 0.0)),
@@ -3011,15 +2764,7 @@ pub fn meshpart_materials() -> Experiment {
 /// and turned 90 degrees, plus a cube's side faces; flat ambient light, the swatches' top-down
 /// camera.
 pub fn material_placement() -> Experiment {
-	let flat = Environment {
-		brightness: 0.0,
-		ambient: Vec3::splat(0.7),
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		..Environment::default()
-	};
+	let flat = flat_ambient();
 	let materials: [(&str, u32); 7] = [("Pebble", 864), ("Pavement", 836), ("CrackedLava", 804), ("Wood", 512), ("Fabric", 1312), ("Cobblestone", 880), ("Brick", 848)];
 	let placements: [(&str, Vec3, Vec3, f32); 4] = [
 		("a", Vec3::ZERO, Vec3::new(36.0, 2.0, 36.0), 0.0),
@@ -3053,15 +2798,7 @@ pub fn material_placement() -> Experiment {
 /// Whether a material's texture scale depends on the viewing distance: big white slabs seen straight
 /// down from 8 to 128 studs (30 degree field of view), flat ambient light.
 pub fn material_distance() -> Experiment {
-	let flat = Environment {
-		brightness: 0.0,
-		ambient: Vec3::splat(0.7),
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		..Environment::default()
-	};
+	let flat = flat_ambient();
 	let materials: [(&str, u32); 6] = [("Slate", 800), ("Concrete", 816), ("CorrodedMetal", 1040), ("Granite", 832), ("Sand", 1296), ("Cobblestone", 880)];
 	let mut model = ModelBuilder::new("MaterialDistance");
 	let mut runs = Vec::new();
@@ -3082,15 +2819,7 @@ pub fn material_distance() -> Experiment {
 /// degrees (does the blend follow depth or the screen footprint?); flat ambient light, plus Slate
 /// under a low sun (its normal map).
 pub fn material_far() -> Experiment {
-	let flat = Environment {
-		brightness: 0.0,
-		ambient: Vec3::splat(0.7),
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		..Environment::default()
-	};
+	let flat = flat_ambient();
 	let low_sun = Environment { clock_time: 8.0, ..sun_only(2.0) };
 	let materials: [(&str, u32); 4] = [("Granite", 832), ("Slate", 800), ("CorrodedMetal", 1040), ("Concrete", 816)];
 	let mut views: Vec<(f32, f32)> = [10.0, 14.0, 20.0, 28.0, 40.0, 56.0, 80.0, 113.0, 160.0].iter().map(|&distance| (distance, 30.0)).collect();
@@ -3120,60 +2849,11 @@ pub fn material_far() -> Experiment {
 /// and 120 studs (30 degree field of view) under flat ambient light, and from 12 and 120 under a
 /// low sun (the normal map's scale).
 pub fn material_depths() -> Experiment {
-	let flat = Environment {
-		brightness: 0.0,
-		ambient: Vec3::splat(0.7),
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		..Environment::default()
-	};
+	let flat = flat_ambient();
 	let low_sun = Environment { clock_time: 8.0, ..sun_only(2.0) };
-	let materials: [(&str, u32); 39] = [
-		("Plastic", 256),
-		("Wood", 512),
-		("WoodPlanks", 528),
-		("Marble", 784),
-		("Basalt", 788),
-		("Slate", 800),
-		("CrackedLava", 804),
-		("Concrete", 816),
-		("Limestone", 820),
-		("Granite", 832),
-		("Pavement", 836),
-		("Brick", 848),
-		("Pebble", 864),
-		("Cobblestone", 880),
-		("Rock", 896),
-		("Sandstone", 912),
-		("CorrodedMetal", 1040),
-		("DiamondPlate", 1056),
-		("Foil", 1072),
-		("Metal", 1088),
-		("Grass", 1280),
-		("LeafyGrass", 1284),
-		("Sand", 1296),
-		("Fabric", 1312),
-		("Snow", 1328),
-		("Mud", 1344),
-		("Ground", 1360),
-		("Asphalt", 1376),
-		("Salt", 1392),
-		("Ice", 1536),
-		("Glacier", 1552),
-		("Glass", 1568),
-		("Cardboard", 2304),
-		("Carpet", 2305),
-		("CeramicTiles", 2306),
-		("ClayRoofTiles", 2307),
-		("RoofShingles", 2308),
-		("Leather", 2309),
-		("Rubber", 2311),
-	];
 	let mut model = ModelBuilder::new("MaterialDepths");
 	let mut runs = Vec::new();
-	for (index, (name, material)) in materials.iter().enumerate() {
+	for (index, (name, material)) in TEXTURED_MATERIALS.iter().filter(|(name, _)| !matches!(*name, "SmoothPlastic" | "Plaster")).enumerate() {
 		let center = Vec3::new(index as f32 * 400.0, 0.0, 0.0);
 		model.part(&PartSpec { name: (*name).into(), cframe: glam::Affine3A::from_translation(center), size: Vec3::new(300.0, 2.0, 300.0), color: [255, 255, 255], material: *material, ..Default::default() });
 		let target = center + Vec3::Y;
@@ -3521,6 +3201,15 @@ pub fn forcefield_pattern() -> Experiment {
 /// Studio's flat quad (1024 x 1024 in the XY plane, normal +Z, uv 0..1 with v down) and smooth
 /// sphere: meshes whose uv layout is known.
 const QUAD_MESH: (&str, [f32; 3]) = ("rbxasset://avatar/compositing/CompositQuad.mesh", [1024.0, 1024.0, 0.000_166_830_75]);
+/// Studio's classic head mesh.
+const HEAD: (&str, [f32; 3]) = ("rbxasset://avatar/heads/head.mesh", [1.197849, 1.2024246, 1.197849]);
+
+/// Gives a MeshPart a mesh (its MeshId and InitialSize).
+fn set_mesh(model: &mut ModelBuilder, part: rbx_dom_weak::types::Ref, (uri, [x, y, z]): (&str, [f32; 3])) {
+	model.set(part, "MeshId", rbx_dom_weak::types::ContentId::from(uri));
+	model.set(part, "InitialSize", rbx_dom_weak::types::Vector3::new(x, y, z));
+}
+
 
 
 
@@ -3566,8 +3255,7 @@ pub fn forcefield_blend() -> Experiment {
 		let size = Vec3::new(36.0, 2.5, 0.05);
 		let cframe = glam::Affine3A::from_rotation_translation(rotation, center - rotation * Vec3::new(size.x * 0.5, size.y * 0.5, 0.0));
 		let part = model.part(&PartSpec { class: "MeshPart", name: (*name).into(), cframe, size, color: *color, material: 1584, transparency: *transparency, cast_shadow: false, ..Default::default() });
-		model.set(part, "MeshId", rbx_dom_weak::types::ContentId::from(QUAD_MESH.0));
-		model.set(part, "InitialSize", rbx_dom_weak::types::Vector3::new(QUAD_MESH.1[0], QUAD_MESH.1[1], QUAD_MESH.1[2]));
+		set_mesh(&mut model, part, QUAD_MESH);
 		for (index, (gray, material)) in stripes.iter().enumerate() {
 			// on the quads' plane, in line (from the camera 60 studs away) with the stripe's centre
 			// on the backdrop's face 67.5 studs away
@@ -3620,8 +3308,7 @@ pub fn forcefield_angles() -> Experiment {
 			let yaw = phi + (-target / horizontal).clamp(-1.0, 1.0).acos();
 			let label = format!("t{transparency}_{target}");
 			let part = model.part(&PartSpec { class: "MeshPart", name: label.clone(), cframe: quad_cframe(center, 4.0, yaw.to_degrees()), size: Vec3::new(4.0, 4.0, 0.05), color: [255; 3], material: 1584, transparency: *transparency, cast_shadow: false, ..Default::default() });
-			model.set(part, "MeshId", rbx_dom_weak::types::ContentId::from(QUAD_MESH.0));
-			model.set(part, "InitialSize", rbx_dom_weak::types::Vector3::new(QUAD_MESH.1[0], QUAD_MESH.1[1], QUAD_MESH.1[2]));
+			set_mesh(&mut model, part, QUAD_MESH);
 			probes.push(Probe { label, position: center.into(), inputs: serde_json::json!({"center": center.to_array(), "yaw": yaw.to_degrees(), "target": target, "transparency": transparency}) });
 		}
 	}
@@ -3698,8 +3385,7 @@ pub fn forcefield_depth() -> Experiment {
 				cast_shadow: false,
 				..Default::default()
 			});
-			model.set(part, "MeshId", rbx_dom_weak::types::ContentId::from(QUAD_MESH.0));
-			model.set(part, "InitialSize", rbx_dom_weak::types::Vector3::new(QUAD_MESH.1[0], QUAD_MESH.1[1], QUAD_MESH.1[2]));
+			set_mesh(&mut model, part, QUAD_MESH);
 			probes.push(Probe { label, position: corner.into(), inputs: serde_json::json!({"corner": corner.to_array(), "width": width, "length": length, "tilt": tilt, "color": color, "transparency": transparency, "backdrop": backdrop}) });
 		}
 	}
@@ -3734,8 +3420,7 @@ pub fn forcefield_contact() -> Experiment {
 		let corner = Vec3::new(x + width * 0.5, -0.6, -0.02);
 		let label = format!("tilt{degrees}_t{transparency}");
 		let part = model.part(&PartSpec { class: "MeshPart", name: label.clone(), cframe: glam::Affine3A::from_rotation_translation(rotation, corner), size: Vec3::new(width, length, 0.05), color: [255; 3], material: 1584, transparency: *transparency, cast_shadow: false, ..Default::default() });
-		model.set(part, "MeshId", rbx_dom_weak::types::ContentId::from(QUAD_MESH.0));
-		model.set(part, "InitialSize", rbx_dom_weak::types::Vector3::new(QUAD_MESH.1[0], QUAD_MESH.1[1], QUAD_MESH.1[2]));
+		set_mesh(&mut model, part, QUAD_MESH);
 		probes.push(Probe { label, position: corner.into(), inputs: serde_json::json!({"corner": corner.to_array(), "width": width, "length": length, "tilt": tilt, "color": [255, 255, 255], "transparency": transparency, "backdrop": 0}) });
 	}
 	let camera = CameraSpec::LookAt { eye: [0.0, 0.0, -14.0], target: [0.0, 0.0, 0.0], fov: 40.0 };
@@ -3759,8 +3444,7 @@ pub fn forcefield_neon() -> Experiment {
 		for (index, (gap, transparency)) in quads.iter().enumerate() {
 			let at = center + Vec3::new(-9.1 + index as f32 * 2.6, 0.0, -gap);
 			let part = model.part(&PartSpec { class: "MeshPart", name: format!("{label}-gap{gap}-t{transparency}"), cframe: quad_cframe(at, 2.0, 0.0), size: Vec3::new(2.0, 2.0, 0.001), color: green, material: 1584, transparency: *transparency, cast_shadow: false, ..Default::default() });
-			model.set(part, "MeshId", rbx_dom_weak::types::ContentId::from(QUAD_MESH.0));
-			model.set(part, "InitialSize", rbx_dom_weak::types::Vector3::new(QUAD_MESH.1[0], QUAD_MESH.1[1], QUAD_MESH.1[2]));
+			set_mesh(&mut model, part, QUAD_MESH);
 		}
 		runs.push(Run { label: (*label).into(), environment: dark(), camera: CameraSpec::LookAt { eye: (center + Vec3::new(0.0, 0.0, -22.0)).into(), target: center.into(), fov: 40.0 } });
 	}
@@ -3805,17 +3489,9 @@ pub fn forcefield_levels() -> Experiment {
 }
 
 
-/// Flat ambient light alone (Ambient 0.7): material colour maps show their albedo.
+/// Flat ambient light alone (Ambient 0.7): material colour maps show their albedo (x = 0.98 · albedo).
 fn flat_ambient() -> Environment {
-	Environment {
-		brightness: 0.0,
-		ambient: Vec3::splat(0.7),
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		..Environment::default()
-	}
+	Environment { ambient: Vec3::splat(0.7), ..dark() }
 }
 
 /// Straight down onto a top face from 59 studs (20° field of view: 53.64 px per stud at a 1116 px
@@ -4147,15 +3823,7 @@ const SKY_DARK: &str = "rbxasset://textures/AvatarEditorImages/DarkPixel.png";
 
 /// The sky specular alone (no sun, ambient or sky diffuse).
 fn sky_specular_only(scale: f32) -> Environment {
-	Environment {
-		brightness: 0.0,
-		ambient: Vec3::ZERO,
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: scale,
-		global_shadows: false,
-		..Environment::default()
-	}
+	Environment { environment_specular_scale: scale, ..dark() }
 }
 
 /// The default sky without sun and moon discs, and a sky that is white straight up (the Up image)
@@ -4599,7 +4267,6 @@ pub fn experiment(name: &str) -> Result<Experiment> {
 		other => bail!("unknown experiment {other:?} (the names are in crates/r-object/src/studio/calibrate.rs, experiment())"),
 	})
 }
-
 
 
 /// `glass-distort`'s black Plastic wall (80 x 40 studs about the origin, head-on from 51 studs) reads

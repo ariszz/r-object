@@ -252,11 +252,9 @@ return function(Context)
 				for Column, Transparency in if Skip then {} else VP_SEE do
 					local Position = Vector3.new((Column - 4.5) * 4, (3.5 - Row) * 4, 0)
 					local Part = Make(Kind, Position, if Kind == "wm" then Holder else Frame, 3)
-					if Key == "plain" then
-						Part.Color = RED
-					elseif Key == "saW0" then
+					if Key == "saW0" then
 						Surface(Part, "Transparency", "W0")
-					else
+					elseif Key ~= "plain" then
 						Texture(Part, Key)
 					end
 					Part.Color = RED
@@ -390,10 +388,9 @@ return function(Context)
 			{ "va", "plain" }, { "va", "T255" }, { "va", "saOverlay" }, { "va", "saTransparency" }, { "va", "saTransparency128" }, { "va", "saTintMask" },
 			{ "vac", "plain" }, { "vac", "saTransparency" }, { "vac", "T255" },
 		}
-		local Top = 0
 		for RowIndex, Spec in VA_ROWS do
 			local Kind, Key = Spec[1], Spec[2]
-			local RowY = Top - RowIndex * 5
+			local RowY = -RowIndex * 5
 			for Column, Transparency in if Key == "T255" and not TEXTURES.T255 then {} else VA_SEE do
 				local Position = Vector3.new(-300 + (Column - 4) * 5, RowY, 0)
 				local Part = Make(Kind, Position, Va, 4)

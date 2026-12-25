@@ -740,7 +740,7 @@ pub fn tween_fades(document: &Document, playback: &Playback) -> Vec<Fade> {
 		};
 		let instances: Vec<Ref> = match &tween.class {
 			None => targets,
-			Some(class) => targets.into_iter().flat_map(|target| descendants(document, target)).filter(|&referent| document.dom.get_by_ref(referent).is_some_and(|instance| props::is_a(instance, class))).collect(),
+			Some(class) => targets.into_iter().flat_map(|target| crate::scene::playback::descendants(document, target)).filter(|&referent| document.dom.get_by_ref(referent).is_some_and(|instance| props::is_a(instance, class))).collect(),
 		};
 		for referent in instances {
 			if document.dom.get_by_ref(referent).is_some_and(|instance| fades_by(instance, &tween.property)) {
@@ -749,18 +749,6 @@ pub fn tween_fades(document: &Document, playback: &Playback) -> Vec<Fade> {
 		}
 	}
 	fades.into_iter().collect()
-}
-
-fn descendants(document: &Document, referent: Ref) -> Vec<Ref> {
-	let mut list = Vec::new();
-	let mut stack = vec![referent];
-	while let Some(current) = stack.pop() {
-		list.push(current);
-		if let Some(instance) = document.dom.get_by_ref(current) {
-			stack.extend(instance.children().iter().copied());
-		}
-	}
-	list
 }
 
 /// Whether a tween fades linearly ([`tween_fades`]), whatever it tweens.

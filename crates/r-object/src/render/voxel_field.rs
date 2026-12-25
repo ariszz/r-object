@@ -448,6 +448,15 @@ mod tests {
 		grid.cover(&grid.query(min, dims), min, dims, lamp, 32.0).map_or(vec![1.0; voxels], |cover| cover[1].iter().map(|cover| 1.0 - cover).collect())
 	}
 
+	/// What the voxel at `at` keeps past `model`'s parts of a light of Range 16 at the centre of the voxel (0..4, 8..12, 0..4).
+	fn kept_past(model: crate::scene::build::ModelBuilder, at: IVec3) -> f32 {
+		let scene = crate::scene::extract::extract(&model.into_document());
+		let seen = visibility(&LocalFillers::new(&scene), std::iter::once(Some((Vec3::new(2.0, 10.0, 2.0), 16.0)))).expect("one light");
+		let [x, y, z, first, nx, _, nz, _] = seen.table[0];
+		let p = at - IVec3::new(x, y, z);
+		seen.bytes[first as usize + (p.x + nx * (p.z + nz * p.y)) as usize] as f32 / 255.0
+	}
+
 	fn terrain_scene(bytes: Vec<u8>) -> crate::scene::Scene {
 		use crate::scene::{extract, load::Document, terrain::VOXELS};
 		use rbx_dom_weak::{InstanceBuilder, WeakDom, types::Variant};
@@ -732,16 +741,11 @@ mod tests {
 	#[test]
 	fn a_shadowed_lights_voxels_keep_what_the_parts_let_past() {
 		use crate::scene::build::{ModelBuilder, PartSpec};
-		let light = Vec3::new(2.0, 10.0, 2.0);
 		// what the voxel at `at` keeps with one part of `size` centred at `centre`
 		let kept = |centre: Vec3, size: Vec3, transparency: f32, at: IVec3| -> f32 {
 			let mut model = ModelBuilder::new("Visibility");
 			model.part(&PartSpec { cframe: glam::Affine3A::from_translation(centre), size, transparency, ..Default::default() });
-			let scene = crate::scene::extract::extract(&model.into_document());
-			let seen = visibility(&LocalFillers::new(&scene), std::iter::once(Some((light, 16.0)))).expect("one light");
-			let [x, y, z, first, nx, _, nz, _] = seen.table[0];
-			let p = at - IVec3::new(x, y, z);
-			seen.bytes[first as usize + (p.x + nx * (p.z + nz * p.y)) as usize] as f32 / 255.0
+			kept_past(model, at)
 		};
 		let block = Vec3::splat(4.0);
 		// the block level with the light along -X darkens the voxels behind it, along +X none
@@ -768,15 +772,10 @@ mod tests {
 	#[test]
 	fn a_plate_closes_its_layer_only_across() {
 		use crate::scene::build::{ModelBuilder, PartSpec};
-		let light = Vec3::new(2.0, 10.0, 2.0);
 		let kept = |plate_y: f32, at: IVec3| -> f32 {
 			let mut model = ModelBuilder::new("Visibility");
 			model.part(&PartSpec { cframe: glam::Affine3A::from_translation(Vec3::new(2.0, plate_y, 2.0)), size: Vec3::new(40.0, 0.4, 40.0), ..Default::default() });
-			let scene = crate::scene::extract::extract(&model.into_document());
-			let seen = visibility(&LocalFillers::new(&scene), std::iter::once(Some((light, 16.0)))).expect("one light");
-			let [x, y, z, first, nx, _, nz, _] = seen.table[0];
-			let p = at - IVec3::new(x, y, z);
-			seen.bytes[first as usize + (p.x + nx * (p.z + nz * p.y)) as usize] as f32 / 255.0
+			kept_past(model, at)
 		};
 		// a ceiling plate in the light's own layer (8..12): along -X under it a tenth goes in each voxel
 		for (voxel, share) in [(-1, 0.9), (-2, 0.8), (-3, 0.7)] {
@@ -794,18 +793,13 @@ mod tests {
 	#[test]
 	fn a_parts_own_voxel_keeps_what_the_part_lets_past() {
 		use crate::scene::build::{ModelBuilder, PartSpec};
-		let light = Vec3::new(2.0, 10.0, 2.0);
 		let kept = |blocks: i32, transparency: f32, at: IVec3| -> f32 {
 			let mut model = ModelBuilder::new("Visibility");
 			for block in 0..blocks {
 				let centre = Vec3::new(-2.0 - 4.0 * block as f32, 10.0, 2.0);
 				model.part(&PartSpec { cframe: glam::Affine3A::from_translation(centre), size: Vec3::splat(4.0), transparency, ..Default::default() });
 			}
-			let scene = crate::scene::extract::extract(&model.into_document());
-			let seen = visibility(&LocalFillers::new(&scene), std::iter::once(Some((light, 16.0)))).expect("one light");
-			let [x, y, z, first, nx, _, nz, _] = seen.table[0];
-			let p = at - IVec3::new(x, y, z);
-			seen.bytes[first as usize + (p.x + nx * (p.z + nz * p.y)) as usize] as f32 / 255.0
+			kept_past(model, at)
 		};
 		for (blocks, transparency, own, next, behind) in [(1, 0.0, 0.0, 0.0, 0.0), (1, 0.5, 0.5, 0.5, 0.5), (2, 0.5, 0.5, 0.0, 0.0), (2, 0.75, 0.75, 0.5, 0.5)] {
 			for (voxel, share) in [(-1, own), (-2, next), (-3, behind)] {
@@ -820,15 +814,10 @@ mod tests {
 	#[test]
 	fn a_wall_closes_its_voxel_wherever_it_stands_in_it() {
 		use crate::scene::build::{ModelBuilder, PartSpec};
-		let light = Vec3::new(2.0, 10.0, 2.0);
 		let kept = |centre: Vec3, size: Vec3, at: IVec3| -> f32 {
 			let mut model = ModelBuilder::new("Visibility");
 			model.part(&PartSpec { cframe: glam::Affine3A::from_translation(centre), size, ..Default::default() });
-			let scene = crate::scene::extract::extract(&model.into_document());
-			let seen = visibility(&LocalFillers::new(&scene), std::iter::once(Some((light, 16.0)))).expect("one light");
-			let [x, y, z, first, nx, _, nz, _] = seen.table[0];
-			let p = at - IVec3::new(x, y, z);
-			seen.bytes[first as usize + (p.x + nx * (p.z + nz * p.y)) as usize] as f32 / 255.0
+			kept_past(model, at)
 		};
 		let wall = Vec3::new(1.0, 16.0, 40.0);
 		// in the voxel (8..12, 8..12, 0..4) two along +X from the light's, whole light reaching it
@@ -848,17 +837,12 @@ mod tests {
 	#[test]
 	fn two_parts_in_a_voxel_add_up_whatever_the_order() {
 		use crate::scene::build::{ModelBuilder, PartSpec};
-		let light = Vec3::new(2.0, 10.0, 2.0);
 		let kept = |parts: &[(Vec3, Vec3)]| -> f32 {
 			let mut model = ModelBuilder::new("Visibility");
 			for &(centre, size) in parts {
 				model.part(&PartSpec { cframe: glam::Affine3A::from_translation(centre), size, ..Default::default() });
 			}
-			let scene = crate::scene::extract::extract(&model.into_document());
-			let seen = visibility(&LocalFillers::new(&scene), std::iter::once(Some((light, 16.0)))).expect("one light");
-			let [x, y, z, first, nx, _, nz, _] = seen.table[0];
-			let p = IVec3::new(2, 2, 0) - IVec3::new(x, y, z);
-			seen.bytes[first as usize + (p.x + nx * (p.z + nz * p.y)) as usize] as f32 / 255.0
+			kept_past(model, IVec3::new(2, 2, 0))
 		};
 		// all in the voxel (8..12, 8..12, 0..4)
 		let wall = (Vec3::new(8.5, 8.0, 2.0), Vec3::new(1.0, 16.0, 40.0));

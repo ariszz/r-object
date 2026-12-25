@@ -7,8 +7,8 @@
 #![allow(clippy::too_many_arguments)]
 
 use glam::{Affine3A, Quat, Vec3};
-use rbx_dom_weak::types::{Color3, ColorSequence, ColorSequenceKeypoint, Variant};
 
+use super::particles::solid;
 use super::{Experiment, Probe, Run, add_beam, dark};
 use crate::render::camera::CameraSpec;
 use crate::scene::Environment;
@@ -40,11 +40,6 @@ fn tile(model: &mut ModelBuilder, probes: &mut Vec<Probe>, label: String, center
 	inputs["center"] = serde_json::json!([center.x, center.y, center.z - size.z * 0.5]);
 	inputs["size"] = serde_json::json!([size.x, size.y]);
 	probes.push(Probe { label, position: (center - Vec3::Z * size.z * 0.5).into(), inputs });
-}
-
-fn solid(color: [f32; 3]) -> Variant {
-	let c = Color3::new(color[0], color[1], color[2]);
-	ColorSequence { keypoints: vec![ColorSequenceKeypoint::new(0.0, c), ColorSequenceKeypoint::new(1.0, c)] }.into()
 }
 
 /// An unlit, opaque beam ribbon `width` x `height` studs centred on `center`, facing the camera.

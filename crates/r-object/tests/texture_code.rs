@@ -11,19 +11,7 @@ const OUTSIDE: &[&str] = &[
 	// which asset a key stands for (texels::raw_key asks it whether a key gets RAW_PREFIX): the key is in the file's name
 	"downloads::key_source",
 	// types
-	"MaterialKey",
 	"Renderer",
-	"ClipStandIns",
-	// what to download ahead of a render, and which textures a material has (downloads.rs): names, not texels
-	"materials::SHADING_FORCEFIELD",
-	"materials::built_in_textures",
-	"materials::params",
-	"materials::public_maps",
-	"scene::Geometry",
-	"scene::Scene",
-	"scene::particles",
-	"self.load_texture_in",
-	"self.texture_pack",
 	// the row alignment and extent of the file's layout: wgpu's constants
 	"wgpu::COPY_BYTES_PER_ROW_ALIGNMENT",
 	"wgpu::Extent3d",
@@ -31,7 +19,6 @@ const OUTSIDE: &[&str] = &[
 	"anyhow",
 	// the sources' bytes: an asset's downloads never change
 	"r_object_assets",
-	"self.assets.config",
 	"self.assets.fetch",
 	// in the file's name
 	"self.gpu.supports_bc",

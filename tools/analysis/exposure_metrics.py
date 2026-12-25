@@ -45,8 +45,7 @@ import sys
 import cv2
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import tone  # noqa: E402
+import tone
 
 THRESHOLD = 3.0
 # effect-free averages within this many levels of each other count as one scene

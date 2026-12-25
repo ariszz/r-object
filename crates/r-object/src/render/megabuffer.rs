@@ -367,29 +367,15 @@ impl GeometryMegabuffer {
 		}
 	}
 
-	/// Drops the GPU buffers when the renderer releases idle memory.
-	#[allow(dead_code)]
-	pub fn clear(&self) -> u64 {
-		let mut guard = self.inner.lock();
-		let Some(inner) = guard.take() else { return 0 };
-		inner.vertex_buffer.size() + inner.index_buffer.size()
-	}
 }
 
 /// Unit cube `[-0.5, 0.5]^3` with the exact same 12 triangles and outward CCW winding as
 /// `crate::cost::cull::block_triangles`.
 fn occluder_unit_cube() -> (Vec<Vertex>, Vec<u32>) {
-	let corners: [[f32; 3]; 8] = std::array::from_fn(|corner| {
-		[
-			if corner & 1 == 0 { -0.5 } else { 0.5 },
-			if corner & 2 == 0 { -0.5 } else { 0.5 },
-			if corner & 4 == 0 { -0.5 } else { 0.5 },
-		]
-	});
-	const FACES: [[u32; 4]; 6] = [[1, 3, 7, 5], [0, 4, 6, 2], [2, 6, 7, 3], [0, 1, 5, 4], [4, 5, 7, 6], [0, 2, 3, 1]];
-	let vertices: Vec<Vertex> = corners.iter().map(|&position| Vertex { position, normal: [0.0, 1.0, 0.0], uv: [0.0; 2], tangent: [1.0, 0.0, 0.0, 1.0], color: [255; 4] }).collect();
+	use crate::cost::cull::{FACES, box_corners};
+	let vertices: Vec<Vertex> = box_corners(&glam::Affine3A::IDENTITY, glam::Vec3::ONE).iter().map(|corner| Vertex { position: corner.to_array(), normal: [0.0, 1.0, 0.0], uv: [0.0; 2], tangent: [1.0, 0.0, 0.0, 1.0], color: [255; 4] }).collect();
 	let mut indices = Vec::with_capacity(36);
-	for face in FACES {
+	for face in FACES.map(|face| face.map(|corner| corner as u32)) {
 		indices.extend_from_slice(&[face[0], face[1], face[2], face[0], face[2], face[3]]);
 	}
 	(vertices, indices)
@@ -441,8 +427,7 @@ struct BindlessInner {
 	materials_capacity: usize,
 	materials_dirty: bool,
 	views_dirty: bool,
-	cached_group: Option<(u64, wgpu::Buffer, wgpu::Buffer, wgpu::BindGroup)>,
-	version: u64,
+	cached_group: Option<(wgpu::Buffer, wgpu::Buffer, wgpu::BindGroup)>,
 }
 
 impl BindlessTable {
@@ -465,29 +450,19 @@ impl BindlessTable {
 				materials_dirty: true,
 				views_dirty: true,
 				cached_group: None,
-				version: 0,
 			}),
 		}
 	}
 
 	fn alloc_texture_slot(inner: &mut BindlessInner, capacity: u32, tex: &Arc<GpuTexture>, base: u32, view: wgpu::TextureView) -> Option<u32> {
 		let ptr = Arc::as_ptr(tex) as usize;
+		// (the slot's guard keeps the address taken: this entry is this texture's)
 		if let Some(&(slot, old_base)) = inner.tex_slots.get(&ptr) {
-			let dyn_idx = (slot - FIRST_DYNAMIC_TEXTURE_SLOT) as usize;
-			let alive = inner.tex_guards.get(dyn_idx).and_then(|g| g.as_ref()).is_some_and(|(w, _)| w.strong_count() > 0 && w.as_ptr() == Arc::as_ptr(tex));
-			if alive {
-				if old_base != base {
-					inner.views[slot as usize] = view;
-					inner.tex_slots.insert(ptr, (slot, base));
-					inner.views_dirty = true;
-				}
-				return Some(slot);
+			if old_base != base {
+				inner.views[slot as usize] = view;
+				inner.tex_slots.insert(ptr, (slot, base));
+				inner.views_dirty = true;
 			}
-			// Stale pointer reuse: overwrite slot in place.
-			inner.views[slot as usize] = view;
-			inner.tex_guards[dyn_idx] = Some((Arc::downgrade(tex), ptr));
-			inner.tex_slots.insert(ptr, (slot, base));
-			inner.views_dirty = true;
 			return Some(slot);
 		}
 		if let Some(slot) = inner.free_tex_slots.pop() {
@@ -682,7 +657,7 @@ impl BindlessTable {
 	/// Ensures the GPU material buffer and texture-array bind group are up to date, returning the
 	/// cached bind group (rebuilt only when texture slots, materials buffer, or `instance_materials` change).
 	/// `samplers` holds `[material_repeat, material_clamped, own_repeat, own_clamped]`.
-	pub fn bind_group(&self, gpu: &Gpu, layout: &wgpu::BindGroupLayout, instance_materials: &wgpu::Buffer, samplers: [&wgpu::Sampler; 4]) -> (wgpu::BindGroup, u64) {
+	pub fn bind_group(&self, gpu: &Gpu, layout: &wgpu::BindGroupLayout, instance_materials: &wgpu::Buffer, samplers: [&wgpu::Sampler; 4]) -> wgpu::BindGroup {
 		let mut inner = self.inner.lock();
 		let needed = inner.materials.len().max(1);
 		if inner.materials_buffer.is_none() || needed > inner.materials_capacity {
@@ -705,17 +680,15 @@ impl BindlessTable {
 			inner.materials_dirty = false;
 		}
 		if inner.views_dirty {
-			inner.version += 1;
 			inner.views_dirty = false;
 			inner.cached_group = None;
 		}
 		let mats_buf = inner.materials_buffer.as_ref().expect("materials buffer");
-		if let Some((ver, ref c_mats, ref c_inst, ref bg)) = inner.cached_group
-			&& ver == inner.version
+		if let Some((c_mats, c_inst, bg)) = &inner.cached_group
 			&& c_mats == mats_buf
 			&& c_inst == instance_materials
 		{
-			return (bg.clone(), ver);
+			return bg.clone();
 		}
 		let views_len = if self.partially_bound { inner.views.len() } else { self.capacity as usize };
 		let mut refs: Vec<&wgpu::TextureView> = Vec::with_capacity(views_len);
@@ -738,10 +711,9 @@ impl BindlessTable {
 				wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(samplers[3]) },
 			],
 		});
-		let ver = inner.version;
 		let mats_clone = mats_buf.clone();
-		inner.cached_group = Some((ver, mats_clone, instance_materials.clone(), bg.clone()));
-		(bg, ver)
+		inner.cached_group = Some((mats_clone, instance_materials.clone(), bg.clone()));
+		bg
 	}
 }
 

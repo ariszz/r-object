@@ -7,13 +7,11 @@
 
 pub type Vec3 = [f64; 3];
 
-/// A frame: where it is, and its three axes as Roblox's CFrame names them.
+/// A frame: where it is, and its right axis as Roblox's CFrame names it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
     pub position: Vec3,
     pub right: Vec3,
-    pub up: Vec3,
-    pub look: Vec3,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -267,12 +265,12 @@ mod tests {
 
     /// Looking along -Z with +X to the right, as an unturned CFrame does.
     fn unturned(position: Vec3) -> Frame {
-        Frame { position, right: [1.0, 0.0, 0.0], up: [0.0, 1.0, 0.0], look: [0.0, 0.0, -1.0] }
+        Frame { position, right: [1.0, 0.0, 0.0] }
     }
 
     /// Turned a quarter to the left: looking along -X, with -Z to the right.
     fn turned_left(position: Vec3) -> Frame {
-        Frame { position, right: [0.0, 0.0, -1.0], up: [0.0, 1.0, 0.0], look: [-1.0, 0.0, 0.0] }
+        Frame { position, right: [0.0, 0.0, -1.0] }
     }
 
     /// The guide's chart has a minimum of 10 and a maximum of 100.

@@ -144,14 +144,14 @@ fn write_model(path: &Path, cases: &[Case]) {
 }
 
 /// What a cell of a frame holds of each colour.
-fn read(pixels: &[u8], channels: usize, width: u32, index: u32) -> Cell {
+fn read(pixels: &[u8], width: u32, index: u32) -> Cell {
 	let (left, top) = (index % COLUMNS * CELL, index / COLUMNS * CELL);
 	[RED, BLUE, GREEN, BLACK, YELLOW].map(|color| {
 		let mut bounds = [CELL, CELL, 0, 0];
 		let mut count = 0;
 		for y in 0..CELL {
 			for x in 0..CELL {
-				let at = (((top + y) * width + left + x) as usize) * channels;
+				let at = (((top + y) * width + left + x) as usize) * 4;
 				if (0..3).all(|channel| pixels[at + channel].abs_diff(color[channel]) <= 8) {
 					bounds = [bounds[0].min(x), bounds[1].min(y), bounds[2].max(x + 1), bounds[3].max(y + 1)];
 					count += 1;
@@ -219,15 +219,11 @@ fn a_recording_draws_each_change_from_its_moment_as_a_client_draws_it() {
 	assert_eq!(frames.len(), 2, "{frames:?}");
 	let mut wrong = Vec::new();
 	for (frame, moment) in frames.iter().zip(["before", "after"]) {
-		let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(frame).unwrap()));
-		let mut reader = decoder.read_info().unwrap();
-		let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
-		let info = reader.next_frame(&mut pixels).unwrap();
-		assert_eq!((info.width, info.height), SIZE);
-		let channels = info.color_type.samples();
+		let (width, height, pixels) = r_object::output::decode_png(frame).unwrap();
+		assert_eq!((width, height), SIZE);
 		for (index, case) in cases.iter().enumerate() {
 			let expected = if moment == "before" { case.before } else { case.after };
-			let drawn = read(&pixels, channels, info.width, index as u32);
+			let drawn = read(&pixels, width, index as u32);
 			if !close(drawn, expected) {
 				wrong.push(format!("{} {moment}: drew {drawn:?}, a client draws {expected:?}", case.name));
 			}

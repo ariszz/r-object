@@ -1,7 +1,6 @@
-// Writes the release notes: the renamed names first in the first release after the rename (docs/renamed.md), the
-// public commit subjects since the previous release, how to install and verify the binaries, and where the source is.
-// Needs the full git history and the release tags.
-import { ROOT, commitSubjects, git, identity, main, renamedSection, sourceText, write } from "./common.mjs";
+// Writes the release notes: the public commit subjects since the previous release, how to install and verify the
+// binaries, and where the source is. Needs the full git history and the release tags.
+import { ROOT, commitSubjects, git, identity, main, sourceText, write } from "./common.mjs";
 import { version } from "./version.mjs";
 
 const RELEASE_TAG = /^v\d+\.\d+\.\d+$/;
@@ -32,12 +31,8 @@ export function notes(options, root = ROOT) {
 
 	const previous = previousReleaseTag(tag, commit, root);
 	const bullets = changelog(previous, root);
-	const renamed = renamedSection(previous, root);
 	const sections = [
 		`# r-object ${tag}`,
-		renamed,
-		// (after the Renamed section the subjects need a heading of their own, or they read as its last part)
-		renamed && "## Changes",
 		bullets || "No commit subjects.",
 		"## Installing",
 		"Download the zip for your platform from this release and extract r-object, or add to rokit.toml:",

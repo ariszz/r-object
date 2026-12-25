@@ -696,11 +696,6 @@ pub(super) fn capture(session: &mut CaptureSession, camera: &Camera, timeline: &
 	session.store(camera, rgba, seen, Some(serde_json::to_vec(&captured)?))
 }
 
-/// Points Studio's camera (as `CaptureSession::set_camera`).
-pub(super) fn session_camera(studio: &mut crate::studio::CaptureStudio, camera: &Camera) -> Result<()> {
-	studio.luau(&crate::studio::compare::camera_script(camera))?;
-	Ok(())
-}
 /// The scene r-object draws for a timeline run: the experiment's model at the captured frame's time,
 /// with Studio's frame times.
 pub fn scene(bytes: &[u8], timeline: &Timeline, captured: &Captured) -> Result<crate::scene::Scene> {

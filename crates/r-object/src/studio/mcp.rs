@@ -11,6 +11,8 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::scene::terrain::unbase64;
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct StudioEntry {
 	pub id: String,
@@ -139,7 +141,7 @@ impl Mcp {
 		if encoded.len() != length {
 			bail!("paged {} of {length} base64 characters", encoded.len());
 		}
-		base64_decode(&encoded)
+		unbase64(encoded.as_bytes()).context("invalid base64")
 	}
 
 	/// [`Mcp::run_luau_bytes`] keeping nothing in Studio between calls: every call runs the chunk
@@ -168,7 +170,7 @@ return length .. \":\" .. hash .. \":\" .. __r_object_base64(string.sub(__r_obje
 			let mut fields = text.trim().splitn(3, ':');
 			let length: usize = fields.next().unwrap_or_default().parse().context("paged result length")?;
 			let hash = fields.next().unwrap_or_default().to_string();
-			let page = base64_decode(fields.next().unwrap_or_default())?;
+			let page = unbase64(fields.next().unwrap_or_default().as_bytes()).context("invalid base64")?;
 			match &first {
 				None => first = Some((length, hash)),
 				Some(expected) if *expected != (length, hash.clone()) => bail!("the result changed between pages ({expected:?} then ({length}, {hash}))"),
@@ -260,47 +262,13 @@ pub fn base64_encode(bytes: &[u8]) -> String {
 	out
 }
 
-pub fn base64_decode(text: &str) -> Result<Vec<u8>> {
-	let mut lookup = [255u8; 256];
-	for (index, &byte) in ALPHABET.iter().enumerate() {
-		lookup[byte as usize] = index as u8;
-	}
-	let bytes: Vec<u8> = text.bytes().filter(|byte| !byte.is_ascii_whitespace()).collect();
-	let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
-	for chunk in bytes.chunks(4) {
-		let mut n = 0u32;
-		let mut valid = 0;
-		for (index, &byte) in chunk.iter().enumerate() {
-			if byte == b'=' {
-				break;
-			}
-			let value = lookup[byte as usize];
-			if value == 255 {
-				bail!("invalid base64");
-			}
-			n |= (value as u32) << (18 - 6 * index);
-			valid += 1;
-		}
-		if valid >= 2 {
-			out.push((n >> 16) as u8);
-		}
-		if valid >= 3 {
-			out.push((n >> 8) as u8);
-		}
-		if valid >= 4 {
-			out.push(n as u8);
-		}
-	}
-	Ok(out)
-}
-
 #[cfg(test)]
 mod tests {
 	#[test]
 	fn base64_roundtrip() {
 		for length in 0..20 {
 			let bytes: Vec<u8> = (0..length).map(|value| (value * 37 + 11) as u8).collect();
-			assert_eq!(super::base64_decode(&super::base64_encode(&bytes)).unwrap(), bytes);
+			assert_eq!(super::unbase64(super::base64_encode(&bytes).as_bytes()).unwrap(), bytes);
 		}
 	}
 }

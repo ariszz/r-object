@@ -26,8 +26,6 @@ def extent(view, sample):
 	labels, _ = ndimage.label(close)
 	region = labels == labels[cy, cx]
 	ys, xs = np.nonzero(region)
-	center = np.array(sample["inputs"]["size"])  # unused, keeps the case visible in errors
-	position = np.array(json.loads(json.dumps(sample.get("position", [0, 0, 0]))))
 	return xs.max() - xs.min() + 1, ys.max() - ys.min() + 1
 
 

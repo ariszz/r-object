@@ -1,10 +1,10 @@
 {
-	"version": 3,
+	"version": 4,
 	"files": {
 		"FORMAT.md": "136d09cb1283fdfa51e50d1cf2f4141a6d32094ad8f8e3179392f1b634835ee6",
 		"build.mjs": "28c8cac9816adeac7dc4b28ab535793ea4a0f4b8b445b089661679d43b4d1fa1",
 		"installed.mjs": "e84a583fbc8a0df8c41069eb6a39bc6d03e9a7c83bda730ccecd1c8fe59660ec",
-		"page.css": "da1eda76ca22a530b3344444bca1ba21554e62288ecbca670d1d9930ef0d54af",
+		"page.css": "8c4e10d6503d3fe5646aa3730fa71afded68508912680bb168bf054d2dc406af",
 		"page.js": "4579b45075a01c9a2cb880504a0d14fdf8514773bf4e3a9e0ed7e6c12c2ad06b",
 		"render.mjs": "2334bf6f573ca75e96a497cf428f50f4caa4792c5ef73c71c8ee7c9d644a8b0b",
 		"states.mjs": "9c15cc1e4c6817c378ccbca8c4b5a9b56ee1315df027e8b356b2aae9cc5b2cc4",

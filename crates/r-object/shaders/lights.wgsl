@@ -1,7 +1,7 @@
 // Local lights per pixel, shared by the part and GUI passes (notes/render.md "Local lights"): how far a light
 // reaches, its cone and its shadow, the view's light clusters, and what one light brings to a
 // surface point before the surface's own shading (mesh.wgsl `direct_light`, gui.wgsl's Lambert). Needs the frame,
-// `lights` and shadow.wgsl's `shadow_sampler` declared.
+// `lights` and shadow.wgsl declared.
 
 // local lights with Shadows: the view-projections of six depth faces each (+X, -X, +Y, -Y, +Z, -Z)
 @group(0) @binding(14) var<storage, read> light_shadow_matrices: array<mat4x4<f32>>;
@@ -153,11 +153,6 @@ fn soft_style() -> bool {
 	return (frame.counts.w & 2u) != 0u;
 }
 
-// Whether a SurfaceLight lights its own face (frame.counts.w bit 5; render::surface_light_own_face)
-fn surface_light_own_face() -> bool {
-	return (frame.counts.w & 16u) != 0u;
-}
-
 // How near its face's plane, in studs, a point inside the face takes a SurfaceLight as its own face does
 // (`local_light_share`): the face's own pixels, whose positions come back within a few millionths of a stud of it
 // (that a face takes its own light so: the scene board's surface-face-* scenes in a 0.751 client, the six faces within 30 of
@@ -225,9 +220,6 @@ fn local_light_share(index: u32, world_position: vec3<f32>, geometric_normal: ve
 			return share;
 		}
 		own_face = ahead <= SURFACE_LIGHT_INSET + SURFACE_LIGHT_ON_FACE && abs(across.x) <= light.right.w + SURFACE_LIGHT_ON_FACE && abs(across.y) <= light.up.w + SURFACE_LIGHT_ON_FACE;
-		if (own_face && !surface_light_own_face()) {
-			return share;
-		}
 		straight = abs(across.x) <= light.right.w && abs(across.y) <= light.up.w;
 	}
 	let to_light = source - world_position;

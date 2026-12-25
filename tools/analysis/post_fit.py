@@ -3,7 +3,6 @@
     python tools/analysis/post_fit.py color      # ColorCorrection: luma weights, order of operations (post-color)
     python tools/analysis/post_fit.py blur       # BlurEffect: sigma per Size on the shown values (post-blur)
     python tools/analysis/post_fit.py sunrays    # SunRays: profile per Spread, colour by elevation (post-sunrays-*)
-    python tools/analysis/post_fit.py shade      # SunRays: the path weights that shade the rays (post-sunrays, -sky)
 
 DepthOfField's blur by circle of confusion was read off per-row Gaussian fits of post-depth's
 checker rows in radiance (sigma 6.6 px at c = 1, smoothstep(0.08, 1, c) · min(1, 2 FarIntensity)).
@@ -11,16 +10,14 @@ checker rows in radiance (sigma 6.6 px at c = 1, smoothstep(0.08, 1, c) · min(1
 
 import itertools
 import json
-import os
 import sys
 
 import numpy as np
 from PIL import Image
 from scipy.ndimage import gaussian_filter
-from scipy.optimize import minimize, minimize_scalar
+from scipy.optimize import minimize_scalar
 
-sys.path.insert(0, os.path.dirname(__file__))
-from atmosphere_fit import ROOT, directions, image, radiance, runs, sun_direction  # noqa: E402
+from atmosphere_fit import ROOT, directions, image, radiance, runs, sun_direction
 
 SPREADS = {
 	0.0: [("post-sunrays-sky", "s0", 0.05)],
@@ -131,21 +128,5 @@ def sunrays():
 		print(f"  {label:12s} elevation {np.degrees(np.arcsin(sun[1])):5.1f}: {np.round((after - before)[near].mean(axis=0) / 0.05, 2)}")
 
 
-def shade():
-	"""The share of the path weight before f (from the pixel), from the wall below the sun (blocked
-	from the pixel to the wall's top, post-sunrays-sky) and the slab over it (blocked from 140 px to
-	the sun, post-sunrays); w(f) = (f / f1)^k below f1, 1 beyond."""
-	wall = [(10 / 300, 0.01), (70 / 360, 0.04), (100 / 390, 0.07), (130 / 420, 0.10), (160 / 450, 0.13), (190 / 480, 0.16), (220 / 510, 0.20), (250 / 540, 0.24)]
-	streak = [(20 / 160, 0.02), (60 / 200, 0.14), (90 / 230, 0.25), (120 / 260, 0.35), (160 / 300, 0.47), (210 / 350, 0.58), (260 / 400, 0.64), (310 / 450, 0.69), (360 / 500, 0.73), (400 / 540, 0.74)]
-
-	def cdf(f, f1, k):
-		x = np.linspace(0.0, 1.0, 2001)
-		c = np.cumsum(np.where(x < f1, (x / f1) ** k, 1.0))
-		return np.interp(f, x, c / c[-1])
-
-	best = minimize(lambda p: sum((cdf(f, *p) - v) ** 2 for f, v in wall + streak) if 0.01 < p[0] < 1 and p[1] >= 0 else 1e9, [0.5, 2.0], method="Nelder-Mead")
-	print(f"f1 {best.x[0]:.3f}  k {best.x[1]:.2f}  rms {np.sqrt(best.fun / len(wall + streak)):.3f}")
-
-
 if __name__ == "__main__":
-	{"color": color, "blur": blur, "sunrays": sunrays, "shade": shade}[sys.argv[1]]()
+	{"color": color, "blur": blur, "sunrays": sunrays}[sys.argv[1]]()

@@ -24,11 +24,9 @@ from PIL import Image
 from scipy.optimize import lsq_linear
 
 ROOT = os.path.join("out", "calibrate")
-GROUPS = os.path.join("out", "groups")
-# `VFX_GROUPS`: another build's tools binary (a baseline's; an older build's vfx_groups.exe works too)
-TOOL = os.environ.get("VFX_GROUPS") or os.path.join("target", "release", "examples", "tools.exe")
-TOOL = [TOOL] if os.path.basename(TOOL).startswith("vfx_groups") else [TOOL, "vfx_groups"]
-GROUPS = os.environ.get("VFX_GROUPS_OUT") or GROUPS
+# `VFX_GROUPS`: another build's tools binary (a baseline's)
+TOOL = [os.environ.get("VFX_GROUPS") or os.path.join("target", "release", "examples", "tools.exe"), "vfx_groups"]
+GROUPS = os.environ.get("VFX_GROUPS_OUT") or os.path.join("out", "groups")
 
 
 def load(path, size=None):
@@ -80,7 +78,7 @@ def attribute(run_dir, group_dir, factor=6):
 	# the control: r-object's own effect from other random streams, fitted the same way (what random
 	# positions alone do to the gains)
 	alt_path = os.path.join(group_dir, "alt.png")
-	gains_c = fit(pool(load(alt_path) - bare, factor).ravel(), columns) if os.path.exists(alt_path) else gains_r
+	gains_c = fit(pool(load(alt_path) - bare, factor).ravel(), columns)
 	energy = np.array([np.abs(column).sum() for column in columns])
 	share = energy / energy.sum()
 	residual = target_s - np.stack(columns, axis=1) @ gains_s
@@ -92,7 +90,7 @@ def attribute(run_dir, group_dir, factor=6):
 	total = magnitude.sum(axis=0) + 1e-9
 	studio_px = target_s.reshape(pixels, 3).sum(axis=1)
 	r_object_px = target_r.reshape(pixels, 3).sum(axis=1)
-	alt_px = pool(load(alt_path) - bare, factor).ravel().reshape(pixels, 3).sum(axis=1) if os.path.exists(alt_path) else r_object_px
+	alt_px = pool(load(alt_path) - bare, factor).ravel().reshape(pixels, 3).sum(axis=1)
 	rows = []
 	for index, (entry, a, b, c, s) in enumerate(zip(entries, gains_s, gains_r, gains_c, share)):
 		region = (magnitude[index] > 0.6 * total) & (magnitude[index] > 6)

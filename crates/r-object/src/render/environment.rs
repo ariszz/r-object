@@ -427,17 +427,13 @@ pub fn brdf_table() -> &'static [u16] {
 	TABLE.get_or_init(|| table)
 }
 
-/// The GGX half vectors about +Z that [`split_sum_brdf`] sums over at a roughness.
+/// The GGX half vectors about +Z that [`split_sum_over`] sums over at a roughness.
 fn ggx_halves(roughness: f32, samples: u32) -> Vec<Vec3> {
 	(0..samples).map(|sample| importance_sample_ggx(hammersley(sample, samples), roughness, Vec3::Z)).collect()
 }
 
-/// One entry of [`brdf_lut`]: (scale, bias) of F0 at a roughness and N·V.
-pub fn split_sum_brdf(roughness: f32, n_dot_v: f32, samples: u32) -> [f32; 2] {
-	split_sum_over(&ggx_halves(roughness, samples), roughness, n_dot_v)
-}
-
-/// [`split_sum_brdf`] over its roughness' half vectors ([`ggx_halves`]).
+/// One entry of [`brdf_lut`]: (scale, bias) of F0 at a roughness and N·V, over the roughness' half vectors
+/// ([`ggx_halves`]).
 fn split_sum_over(halves: &[Vec3], roughness: f32, n_dot_v: f32) -> [f32; 2] {
 	let v = Vec3::new((1.0 - n_dot_v * n_dot_v).sqrt(), 0.0, n_dot_v);
 	let a2 = (roughness * roughness).powi(2);
@@ -671,15 +667,12 @@ pub fn night_depth(clock_time: f32) -> f32 {
 }
 
 /// Deep in the night the night's light is this much stronger, times [`night_depth`], and the sky lights a face turned sideways
-/// [`NIGHT_SKY_SIDE`] times what its picture gives (toward 1 by the depth; a face turned up or down as it is). A face turned up
-/// had a factor of its own, (0.93, 0.88, 0.92), until surfaces mirrored the sky dimmer than it is drawn
-/// ([`CubeImage::mirrored`]), which takes the same light; the figures below were measured with it. Recorded with our own automation tool (studio-automation), one scene a session: a white
+/// [`NIGHT_SKY_SIDE`] times what its picture gives (toward 1 by the depth; a face turned up or down as it is).
+/// Recorded with our own automation tool (studio-automation), one scene a session: a white
 /// SmoothPlastic wall and floor with no Ambient, at midnight at Brightness 0 to 4 (the wall facing the moon, away from it and
 /// side-on), where an upward face read G and B 1-2 of 255 bright and a side face R 1 dark, and the moonlit ones 1-2 dark;
 /// the same at 19.5, 21, 22.5, 1.5, 3 and 4.5 o'clock, where the changes help from 22.5 to 1.5 and leave 21 and 3 o'clock
-/// best as they were. Those scenes' pixels 2 or more off: 5.84 -> 2.93 summed over the midnight ones. The scene board's 157
-/// scenes in the moon's hours: pixels past its rule 4.76 -> 1.77 million (-62.8 %), 126 closer and 9 further; the 125 at
-/// midnight -73.7 %; the 32 at other hours -11.2 %.
+/// best as they were.
 const NIGHT_LIGHT_MORE: f32 = 0.025;
 pub const NIGHT_SKY_SIDE: [f32; 3] = [1.2, 1.05, 1.0];
 
@@ -705,7 +698,7 @@ pub fn night_sky_side(clock_time: f32) -> Option<Vec3> {
 const VIEWPORT_LIGHT: f32 = 1.01;
 const VIEWPORT_AMBIENT: f32 = 1.03;
 const VIEWPORT_TOWARDS: f32 = 1.0;
-/// Neon in a ViewportFrame as a share of its emission in Lighting's world (`neon_emission`; Roblox
+/// Neon in a ViewportFrame as a share of its emission in Lighting's world (`NEON_EMISSION`; Roblox
 /// draws Neon "at the lowest quality" there), beside the light every surface there shows,
 /// [`VIEWPORT_FLOOR`]: the cards with Neon fit about half (one card's shiny card: its 39,556 Neon
 /// pixels a mean 2.0 of 255 off at 0.5, 15.8 at 1); a Roblox client (0.747 and 0.748 at level 21,
@@ -783,15 +776,14 @@ pub fn glare_light(clock_time: f32, latitude_degrees: f32) -> (Vec3, Vec3) {
 /// ([`tint_at`] blends them). From 17.5 to 19 o'clock
 /// our own automation tool's frames decide it (studio-automation sim-53d9d2c, the scene board's scenes of those hours
 /// that show a plain sky): straight lines through 18.0, 18.333 and 19.0, fitted on 40 scenes and checked on 19 others,
-/// picked by their keys before any was looked at. The sky's mean error, summed over the scenes and the three channels,
-/// falls from 59.2 to 23.8 levels of 255 on the first and from 29.4 to 12.6 on the others; what is left, about 0.2 a
+/// picked by their keys before any was looked at. What is left of the sky's mean error, about 0.2 levels of 255 a
 /// channel, is there at 17.5 too, where nothing is tinted. At 19.0 Studio is still half a level brighter looking up
 /// (sun/clock-19-sky). The night and the dawn are the same
 /// recordings', from 19.0 to 6.5: straight lines through the hours below, fitted to the scenes' plain sky over
-/// r-object's own untinted sky from the same camera. The sky's mean error a channel falls from 0.53 to 0.27 levels of
-/// 255 by night (72 scenes, 21 to 4.1 o'clock), from 0.46 to 0.40 in the evening (20, to 21) and from 0.52 to 0.39 at
-/// dawn (18, from 5). No recording shows a plain sky between 19.9 and 21 or between 4.1 and 5 o'clock: there the lines
-/// are a guess, and the points at 4 and 5 rest on one scene each.
+/// r-object's own untinted sky from the same camera. The sky's mean error a channel is 0.27 levels of 255 by night (72
+/// scenes, 21 to 4.1 o'clock), 0.40 in the evening (20, to 21) and 0.39 at dawn (18, from 5). No recording shows
+/// a plain sky between 19.9 and 21 or between 4.1 and 5 o'clock: there the lines are a guess, and the points at 4 and 5
+/// rest on one scene each.
 const SKY_TINT: [(f32, [f32; 3], [f32; 3]); 14] = [
 	(0.0, [0.2, 0.203, 0.202], [0.102, 0.101, 0.102]),
 	(3.0, [0.123, 0.124, 0.124], [0.2, 0.199, 0.199]),
@@ -816,9 +808,7 @@ const SKY_TINT: [(f32, [f32; 3], [f32; 3]); 14] = [
 /// above the horizon per unit of the light below it. 52 more were held out, picked by a seeded draw before any was looked
 /// at. The rows at 17:30 to 17:52, 6:15 to 6:30 and midnight are kept as they were; the others were added one at a time,
 /// each only where leaving a clock's scenes out of the fit showed it lowers their miss by 3 % or more, which gave the six at
-/// 18:00, 18:18, 23:00, 4:30, 5:30 and 6:00. Against the 30 rows before, with what surfaces mirror following the drawn
-/// sky: the board's 407 scenes from 17:30 to 6:30 draw 12 % less past the rule (54 matching, 37 before, none lost); the
-/// held-out ones 7 % less (6 matching, 3 before).
+/// 18:00, 18:18, 23:00, 4:30, 5:30 and 6:00.
 /// Unsure: blue is too flat from 4:30 to 5:30, too dark around 5:00 (by 2.5 of 255 in atmosphere/fuzz-00 at 5:04, held
 /// out, and 1.9 in particles/fuzz-12 at 5:06): only one fitting scene is near, so no row was added there. The 18:00 row is
 /// pulled up by the scenes at 17:54, as no fitting scene shows lit ground at 18:00 (the technology scenes were left out:
@@ -1354,10 +1344,10 @@ mod tests {
 	#[test]
 	fn split_sum_keeps_its_bounds() {
 		for n_dot_v in [0.1f32, 0.5, 1.0] {
-			let [a, b] = split_sum_brdf(0.001, n_dot_v, 4096);
+			let [a, b] = split_sum_over(&ggx_halves(0.001, 4096), 0.001, n_dot_v);
 			let rise = (1.0 - n_dot_v).powi(5);
 			assert!((a + b - 1.0).abs() < 0.01 && (b - rise).abs() < 0.01, "smooth, n·v {n_dot_v}: {a} {b}");
-			let [rough_a, rough_b] = split_sum_brdf(1.0, n_dot_v, 4096);
+			let [rough_a, rough_b] = split_sum_over(&ggx_halves(1.0, 4096), 1.0, n_dot_v);
 			assert!(rough_a > 0.0 && rough_b >= 0.0 && rough_a + rough_b < a + b, "rough, n·v {n_dot_v}: {rough_a} {rough_b}");
 		}
 	}

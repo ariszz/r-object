@@ -50,8 +50,6 @@ codegen-units = 1
 [profile.iter]
 inherits = "release"
 lto = "off"
-debug-assertions = false
-overflow-checks = false
 
 [profile.iter.package.r-object]
 opt-level = 1

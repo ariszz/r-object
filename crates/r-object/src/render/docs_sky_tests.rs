@@ -17,7 +17,6 @@ type Properties<'a> = &'a [(&'static str, Variant)];
 /// [`studio`]'s own image there. The front is along -Z, as a part's and a camera's is, and the back opposite it. The docs
 /// don't say which of +X and -X a skybox's left is, seen from inside: +X is r-object's.
 const SIDES: [(Vec3, &str, [u8; 3]); 6] = [(Vec3::Z, "bk", [200, 40, 40]), (Vec3::NEG_Y, "dn", [40, 200, 40]), (Vec3::NEG_Z, "ft", [40, 40, 200]), (Vec3::X, "lf", [200, 200, 40]), (Vec3::NEG_X, "rt", [40, 200, 200]), (Vec3::Y, "up", [200, 40, 200])];
-const CONTENT: [&str; 6] = ["SkyboxBackContent", "SkyboxDownContent", "SkyboxFrontContent", "SkyboxLeftContent", "SkyboxRightContent", "SkyboxUpContent"];
 const IDS: [&str; 6] = ["SkyboxBk", "SkyboxDn", "SkyboxFt", "SkyboxLf", "SkyboxRt", "SkyboxUp"];
 const WHITE: [u8; 3] = [250; 3];
 
@@ -82,18 +81,18 @@ fn shows_on_its_side(property: &'static str, side: usize) {
 	}
 }
 
-/// Every side but one set through `names`: that one shows the file it defaults to, `sky512_<name>.tex`.
-fn defaults_to_its_file(names: [&'static str; 6], side: usize) {
-	let views = studio();
-	let mut sky = InstanceBuilder::new("Sky");
-	for (index, property) in names.into_iter().enumerate() {
-		if index != side {
-			sky = sky.with_property(property, image(&views, property, WHITE));
-		}
-	}
-	let shown = sides(&views, sky);
-	for (index, (_, name, color)) in SIDES.into_iter().enumerate() {
-		assert!(is(shown[index], if index == side { color } else { WHITE }), "{} unset: the side {name} shows {:?}", names[side], shown[index]);
+/// Sky.SkyboxBackContent and Sky.SkyboxBk: "Defaults to rbxasset://textures/sky/sky512_bk.tex."
+/// Sky.SkyboxDownContent and Sky.SkyboxDn: "Defaults to rbxasset://textures/sky/sky512_dn.tex."
+/// Sky.SkyboxFrontContent and Sky.SkyboxFt: "Defaults to rbxasset://textures/sky/sky512_ft.tex."
+/// Sky.SkyboxLeftContent and Sky.SkyboxLf: "Defaults to rbxasset://textures/sky/sky512_lf.tex."
+/// Sky.SkyboxRightContent and Sky.SkyboxRt: "Defaults to rbxasset://textures/sky/sky512_rt.tex."
+/// Sky.SkyboxUpContent and Sky.SkyboxUp: "Defaults to rbxasset://textures/sky/sky512_up.tex."
+/// Source: docs https://create.roblox.com/docs/reference/engine/classes/Sky
+#[test]
+fn a_bare_skys_sides_have_their_defaults() {
+	let shown = sides(&studio(), InstanceBuilder::new("Sky"));
+	for (shown, (_, name, color)) in shown.into_iter().zip(SIDES) {
+		assert!(is(shown, color), "the side {name} shows {shown:?}");
 	}
 }
 
@@ -104,25 +103,11 @@ fn skybox_back_content_is_the_back() {
 	shows_on_its_side("SkyboxBackContent", 0);
 }
 
-/// Sky.SkyboxBackContent: "Defaults to rbxasset://textures/sky/sky512_bk.tex."
-/// Source: docs https://create.roblox.com/docs/reference/engine/classes/Sky
-#[test]
-fn skybox_back_content_has_its_default() {
-	defaults_to_its_file(CONTENT, 0);
-}
-
 /// Sky.SkyboxBk: "The texture asset ID for the back surface of the skybox."
 /// Source: docs https://create.roblox.com/docs/reference/engine/classes/Sky
 #[test]
 fn skybox_bk_is_the_back() {
 	shows_on_its_side("SkyboxBk", 0);
-}
-
-/// Sky.SkyboxBk: "Defaults to rbxasset://textures/sky/sky512_bk.tex."
-/// Source: docs https://create.roblox.com/docs/reference/engine/classes/Sky
-#[test]
-fn skybox_bk_has_its_default() {
-	defaults_to_its_file(IDS, 0);
 }
 
 /// Sky.SkyboxDownContent: "The Content image displayed on the bottom surface of the skybox."
@@ -132,25 +117,11 @@ fn skybox_down_content_is_the_bottom() {
 	shows_on_its_side("SkyboxDownContent", 1);
 }
 
-/// Sky.SkyboxDownContent: "Defaults to rbxasset://textures/sky/sky512_dn.tex."
-/// Source: docs https://create.roblox.com/docs/reference/engine/classes/Sky
-#[test]
-fn skybox_down_content_has_its_default() {
-	defaults_to_its_file(CONTENT, 1);
-}
-
 /// Sky.SkyboxDn: "The texture asset ID for the bottom surface of the skybox."
 /// Source: docs https://create.roblox.com/docs/reference/engine/classes/Sky
 #[test]
 fn skybox_dn_is_the_bottom() {
 	shows_on_its_side("SkyboxDn", 1);
-}
-
-/// Sky.SkyboxDn: "Defaults to rbxasset://textures/sky/sky512_dn.tex."
-/// Source: docs https://create.roblox.com/docs/reference/engine/classes/Sky
-#[test]
-fn skybox_dn_has_its_default() {
-	defaults_to_its_file(IDS, 1);
 }
 
 /// Sky.SkyboxFrontContent: "The Content image displayed on the front surface of the skybox."
@@ -160,25 +131,11 @@ fn skybox_front_content_is_the_front() {
 	shows_on_its_side("SkyboxFrontContent", 2);
 }
 
-/// Sky.SkyboxFrontContent: "Defaults to rbxasset://textures/sky/sky512_ft.tex."
-/// Source: docs https://create.roblox.com/docs/reference/engine/classes/Sky
-#[test]
-fn skybox_front_content_has_its_default() {
-	defaults_to_its_file(CONTENT, 2);
-}
-
 /// Sky.SkyboxFt: "The texture asset ID for the front surface of the skybox."
 /// Source: docs https://create.roblox.com/docs/reference/engine/classes/Sky
 #[test]
 fn skybox_ft_is_the_front() {
 	shows_on_its_side("SkyboxFt", 2);
-}
-
-/// Sky.SkyboxFt: "Defaults to rbxasset://textures/sky/sky512_ft.tex."
-/// Source: docs https://create.roblox.com/docs/reference/engine/classes/Sky
-#[test]
-fn skybox_ft_has_its_default() {
-	defaults_to_its_file(IDS, 2);
 }
 
 /// Sky.SkyboxLeftContent: "The Content image displayed on the left surface of the skybox."
@@ -188,25 +145,11 @@ fn skybox_left_content_is_the_left() {
 	shows_on_its_side("SkyboxLeftContent", 3);
 }
 
-/// Sky.SkyboxLeftContent: "Defaults to rbxasset://textures/sky/sky512_lf.tex."
-/// Source: docs https://create.roblox.com/docs/reference/engine/classes/Sky
-#[test]
-fn skybox_left_content_has_its_default() {
-	defaults_to_its_file(CONTENT, 3);
-}
-
 /// Sky.SkyboxLf: "The texture asset ID for the left surface of the skybox."
 /// Source: docs https://create.roblox.com/docs/reference/engine/classes/Sky
 #[test]
 fn skybox_lf_is_the_left() {
 	shows_on_its_side("SkyboxLf", 3);
-}
-
-/// Sky.SkyboxLf: "Defaults to rbxasset://textures/sky/sky512_lf.tex."
-/// Source: docs https://create.roblox.com/docs/reference/engine/classes/Sky
-#[test]
-fn skybox_lf_has_its_default() {
-	defaults_to_its_file(IDS, 3);
 }
 
 /// Sky.SkyboxRightContent: "The Content image displayed on the right surface of the skybox."
@@ -216,25 +159,11 @@ fn skybox_right_content_is_the_right() {
 	shows_on_its_side("SkyboxRightContent", 4);
 }
 
-/// Sky.SkyboxRightContent: "Defaults to rbxasset://textures/sky/sky512_rt.tex."
-/// Source: docs https://create.roblox.com/docs/reference/engine/classes/Sky
-#[test]
-fn skybox_right_content_has_its_default() {
-	defaults_to_its_file(CONTENT, 4);
-}
-
 /// Sky.SkyboxRt: "The texture asset ID for the right surface of the skybox."
 /// Source: docs https://create.roblox.com/docs/reference/engine/classes/Sky
 #[test]
 fn skybox_rt_is_the_right() {
 	shows_on_its_side("SkyboxRt", 4);
-}
-
-/// Sky.SkyboxRt: "Defaults to rbxasset://textures/sky/sky512_rt.tex."
-/// Source: docs https://create.roblox.com/docs/reference/engine/classes/Sky
-#[test]
-fn skybox_rt_has_its_default() {
-	defaults_to_its_file(IDS, 4);
 }
 
 /// Sky.SkyboxUpContent: "The Content image displayed on the top surface of the skybox."
@@ -244,25 +173,11 @@ fn skybox_up_content_is_the_top() {
 	shows_on_its_side("SkyboxUpContent", 5);
 }
 
-/// Sky.SkyboxUpContent: "Defaults to rbxasset://textures/sky/sky512_up.tex."
-/// Source: docs https://create.roblox.com/docs/reference/engine/classes/Sky
-#[test]
-fn skybox_up_content_has_its_default() {
-	defaults_to_its_file(CONTENT, 5);
-}
-
 /// Sky.SkyboxUp: "The texture asset ID for the top surface of the skybox."
 /// Source: docs https://create.roblox.com/docs/reference/engine/classes/Sky
 #[test]
 fn skybox_up_is_the_top() {
 	shows_on_its_side("SkyboxUp", 5);
-}
-
-/// Sky.SkyboxUp: "Defaults to rbxasset://textures/sky/sky512_up.tex."
-/// Source: docs https://create.roblox.com/docs/reference/engine/classes/Sky
-#[test]
-fn skybox_up_has_its_default() {
-	defaults_to_its_file(IDS, 5);
 }
 
 /// The sky straight up over black sides, where the sun stands at 12 and the moon at 0 o'clock.
@@ -295,7 +210,7 @@ fn sun_texture_content_is_the_suns_image() {
 	body_image("SunTextureContent", NOON, true);
 }
 
-/// Sky.SunTextureContent: "Defaults to rbxasset://sky/sun.jpg."
+/// Sky.SunTextureContent and Sky.SunTextureId: "Defaults to rbxasset://sky/sun.jpg."
 /// Source: docs https://create.roblox.com/docs/reference/engine/classes/Sky
 #[test]
 fn sun_texture_content_has_its_default() {
@@ -309,13 +224,6 @@ fn sun_texture_id_is_the_suns_image() {
 	body_image("SunTextureId", NOON, true);
 }
 
-/// Sky.SunTextureId: "Defaults to rbxasset://sky/sun.jpg."
-/// Source: docs https://create.roblox.com/docs/reference/engine/classes/Sky
-#[test]
-fn sun_texture_id_has_its_default() {
-	body_image("SunTextureId", NOON, false);
-}
-
 /// Sky.MoonTextureContent: "The Content image displayed for the moon while using this skybox."
 /// Source: docs https://create.roblox.com/docs/reference/engine/classes/Sky
 #[test]
@@ -323,7 +231,7 @@ fn moon_texture_content_is_the_moons_image() {
 	body_image("MoonTextureContent", MIDNIGHT, true);
 }
 
-/// Sky.MoonTextureContent: "Defaults to rbxasset://sky/moon.jpg."
+/// Sky.MoonTextureContent and Sky.MoonTextureId: "Defaults to rbxasset://sky/moon.jpg."
 /// Source: docs https://create.roblox.com/docs/reference/engine/classes/Sky
 #[test]
 fn moon_texture_content_has_its_default() {
@@ -335,13 +243,6 @@ fn moon_texture_content_has_its_default() {
 #[test]
 fn moon_texture_id_is_the_moons_image() {
 	body_image("MoonTextureId", MIDNIGHT, true);
-}
-
-/// Sky.MoonTextureId: "Defaults to rbxasset://sky/moon.jpg."
-/// Source: docs https://create.roblox.com/docs/reference/engine/classes/Sky
-#[test]
-fn moon_texture_id_has_its_default() {
-	body_image("MoonTextureId", MIDNIGHT, false);
 }
 
 /// How many of the pixels of a wide view along `direction` are lit: over black sides, the stars'.

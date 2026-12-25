@@ -193,14 +193,9 @@ impl FileStamp {
 		FileStamp { kind: StampKind::Content { len: bytes.len() as u64, hash: hash_bytes(bytes) }, untrusted_hash: false }
 	}
 
-	/// Reads `path`'s metadata (and content hash when recent or untrusted) and builds its stamp.
-	pub fn try_of(path: &Path) -> std::io::Result<FileStamp> {
-		Self::snapshot(path).map(|snapshot| snapshot.stamp)
-	}
-
-	/// Reads `path`'s metadata and builds its stamp, or `None` if it cannot be read.
+	/// Reads `path`'s metadata (and content hash when recent or untrusted) and builds its stamp, or `None` if it cannot be read.
 	pub fn of(path: &Path) -> Option<FileStamp> {
-		Self::try_of(path).ok()
+		Self::snapshot(path).ok().map(|snapshot| snapshot.stamp)
 	}
 
 	/// Like [`FileStamp::of`], returning `None` unless `path` is a regular file.
@@ -211,21 +206,6 @@ impl FileStamp {
 	/// Reads only the OS-level metadata stamp for `path` (exposed for diagnostics and tests).
 	pub fn os_stamp(path: &Path) -> std::io::Result<OsStamp> {
 		read_os_stamp(path).map(|(os, _, _, _)| os)
-	}
-
-	/// Builds a stamp from explicit `(len, modified, change)` parts (synthetic/untrusted fallback
-	/// used in unit tests when no real OS file ID / USN is supplied).
-	pub fn from_parts(path: &Path, len: u64, modified_time: Option<SystemTime>, change_time: Option<SystemTime>) -> FileStamp {
-		let os = OsStamp {
-			len,
-			modified_nanos: unix_nanos(modified_time),
-			change_nanos: unix_nanos(change_time),
-			volume: 0,
-			file_id: [0; 16],
-			usn: 0,
-			trusted: false,
-		};
-		Self::from_os_stamp(path, os, modified_time, change_time)
 	}
 
 	/// Builds a stamp from an already-read [`OsStamp`] and its timestamps (exposed for deterministic
@@ -337,12 +317,6 @@ impl FileStamp {
 	/// Stamps a URI or path string with this file identity.
 	pub fn stamp_uri(&self, uri: &str) -> String {
 		format!("{uri}@{}", self.key_suffix())
-	}
-
-	/// The inode/metadata change time of `path` (NTFS/ReFS `FILE_BASIC_INFO.ChangeTime` on Windows,
-	/// `ctime` on Unix).
-	pub fn change_time(path: &Path, _meta: &std::fs::Metadata) -> Option<SystemTime> {
-		read_os_stamp(path).ok().and_then(|(_, _, _, change_time)| change_time)
 	}
 }
 
@@ -798,13 +772,13 @@ mod tests {
 		let bytes = b"untrusted-volume-payload";
 		std::fs::write(&path, bytes).unwrap();
 		let old = SystemTime::now() - Duration::from_secs(3600);
-		let untrusted = FileStamp::from_parts(&path, bytes.len() as u64, Some(old), Some(old));
+		let (os, _, mod_t, chg_t) = read_os_stamp(&path).unwrap();
+		let untrusted = FileStamp::from_os_stamp(&path, OsStamp { trusted: false, ..os }, Some(old), Some(old));
 		let of_bytes = FileStamp::of_bytes(bytes);
 		assert!(untrusted.is_content_hashed());
 		assert!(untrusted.is_untrusted_hash(), "untrusted OS stamp must mark untrusted_hash");
 		assert!(!of_bytes.is_untrusted_hash(), "in-memory stamp must not mark untrusted_hash");
 		assert_eq!(untrusted, of_bytes, "untrusted_hash flag must not change stamp equality");
-		let (os, _, mod_t, chg_t) = read_os_stamp(&path).unwrap();
 		if os.trusted {
 			let trusted_fresh = FileStamp::from_os_stamp(&path, os, mod_t, chg_t);
 			assert!(!trusted_fresh.is_untrusted_hash(), "trusted fresh hash must not report untrusted_hash");

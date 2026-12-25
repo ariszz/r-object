@@ -1,8 +1,8 @@
 """A seeded pairwise fuzz across the board's domains: one subject part beside a white reference block, its shape,
 material, transparency, reflectance, surface layer, size and the 2022 materials switch crossed with the light, air,
 post effect, highlight and camera, so that every pair of values from any two of those factors meets in at least one
-case. A failing case names its row's values; the case that holds just its pair (two factors, the rest at their first
-value) tells which pair breaks."""
+case. The case that holds just a failing case's pair (two factors, the rest at their first value) tells which pair
+breaks."""
 
 from kit import camera, case, cf, c3, e, floor, inst, lighting, part, rng, v3
 
@@ -27,7 +27,6 @@ NAMES = list(FACTORS)
 NIGHT = lighting(ClockTime=0, Brightness=0, Ambient=c3(0.03, 0.03, 0.04), OutdoorAmbient=c3(0.05, 0.05, 0.07))
 LIGHTS = {"day": lighting(ClockTime=14.5), "low-sun": lighting(ClockTime=7.2), "dusk": lighting(ClockTime=17.6),
 	"night-point": NIGHT, "night-spot": NIGHT, "night-surface": NIGHT}
-SHORT = {"SmoothPlastic": "smooth", "ForceField": "ff", "CornerWedge": "cwedge", "Cylinder": "cyl"}
 
 
 def covering(seed=0, candidates=60):
@@ -108,37 +107,25 @@ def view(v):
 	return camera((s * 3.5, s * 0.08, s * 0.6), (-s * 0.3, s * 0.3, 0), 50)
 
 
-def build(name, v, note=None):
+def build(name, v):
 	light = list(LIGHTS[v["light"]])
 	if v["air"] == "fog":
 		light += lighting(FogStart=v["size"] * 2, FogEnd=v["size"] * 45, FogColor=c3(0.6, 0.65, 0.7))
 	services = None if v["materials2022"] else [("MaterialService", "Use2022Materials", False)]
-	return case(name, world=world(v), light=light, cam=view(v), services=services, note=note)
-
-
-def label(v):
-	def one(n):
-		x = v[n]
-		if isinstance(x, bool):
-			return n if x else None
-		if n in ("transparency", "reflectance", "size"):
-			return f"{n[0]}{x}"
-		return SHORT.get(x, str(x).lower()) if x != "none" else None
-	return "-".join(p for p in (one(n) for n in NAMES) if p and p not in ("materials2022",)) + (
-		"" if v["materials2022"] else "-legacy")
+	return case(name, world=world(v), light=light, cam=view(v), services=services)
 
 
 def cases():
 	out = []
 	for k, row in enumerate(covering()):
 		v = {n: FACTORS[n][i] for n, i in zip(NAMES, row)}
-		out.append(build(f"row{k:02d}", v, label(v)))
+		out.append(build(f"row{k:02d}", v))
 	# Singles: every factor at its first value, then each factor moved to each of its other values alone. A row that
 	# differs while all of its singles match breaks on an interaction; a single that differs breaks on its own.
 	base = {n: FACTORS[n][0] for n in NAMES}
-	out.append(build("single-base", base, label(base) or "base"))
+	out.append(build("single-base", base))
 	for n in NAMES:
 		for x in FACTORS[n][1:]:
 			v = {**base, n: x}
-			out.append(build(f"single-{n}-{str(x).lower()}", v, label(v)))
+			out.append(build(f"single-{n}-{str(x).lower()}", v))
 	return out

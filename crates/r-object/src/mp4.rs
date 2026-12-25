@@ -72,7 +72,7 @@ pub(crate) struct AudioTrack {
 }
 
 /// Iterates ISO BMFF boxes in `buf`, yielding `(type, full_box_bytes, body_bytes)`.
-fn mp4_boxes(mut buf: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8], &[u8])> {
+pub(crate) fn mp4_boxes(mut buf: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8], &[u8])> {
 	std::iter::from_fn(move || {
 		if buf.len() < 8 {
 			return None;

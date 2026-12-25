@@ -10,6 +10,7 @@ use super::recorded_light_tests::{Block, Case};
 
 /// Eye, target and vertical field of view
 const LAYOUT_1_CAMERA: ([f32; 3], [f32; 3], f32) = ([0.0, 0.0, 30.0], [0.0, 0.0, 0.0], 50.0);
+/// Points, in reading order: tiles 1 to 5 of the upper row, tiles 1 to 5 of the lower row, the wall between the rows.
 const LAYOUT_1: [Block; 11] = [
 	([400.0, 400.0, 1.0], [0.0, 0.0, -1.0], [20, 20, 20], 272),
 	([4.0, 4.0, 1.0], [-10.0, 2.5, 0.0], [40, 40, 40], 272),
@@ -25,6 +26,8 @@ const LAYOUT_1: [Block; 11] = [
 ];
 /// Eye, target and vertical field of view
 const LAYOUT_2_CAMERA: ([f32; 3], [f32; 3], f32) = ([0.0, 0.0, 30.0], [0.0, 0.0, 0.0], 50.0);
+/// Points, in reading order: the white square 0.2, 0.5 and 4 studs inside its left edge; the wall 0.2, 0.5 and 1 studs left
+/// of where the white square hides it; the middle of the thin bar; the middle of the red square.
 const LAYOUT_2: [Block; 4] = [
 	([400.0, 400.0, 1.0], [0.0, 0.0, -1.0], [20, 20, 20], 272),
 	([8.0, 8.0, 1.0], [-6.0, 0.0, 0.0], [255, 255, 255], 272),
@@ -33,6 +36,8 @@ const LAYOUT_2: [Block; 4] = [
 ];
 /// Eye, target and vertical field of view
 const LAYOUT_3_CAMERA: ([f32; 3], [f32; 3], f32) = ([0.0, 0.0, 30.0], [0.0, 0.0, 0.0], 50.0);
+/// Points, in reading order: the wall 0.3, 0.6, 1, 1.5 and 2.5 studs left of where the white bar hides it, 0.4 and 0.9 studs
+/// above the white cube, and 0.4 and 0.9 studs below the orange cube.
 const LAYOUT_3: [Block; 4] = [
 	([400.0, 400.0, 1.0], [0.0, 0.0, -1.0], [255, 255, 255], 272),
 	([4.0, 10.0, 1.0], [-6.0, 0.0, 0.0], [255, 255, 255], 288),
@@ -41,6 +46,8 @@ const LAYOUT_3: [Block; 4] = [
 ];
 /// Eye, target and vertical field of view
 const LAYOUT_4_CAMERA: ([f32; 3], [f32; 3], f32) = ([0.0, 0.0, 0.0], [0.0, 0.0, -10.0], 50.0);
+/// Points, in reading order: the boards 8, 16, 28, 40, 60 and 110 studs away, each at 2 % and 0.6 % of its depth into the
+/// white side, then 0.6 % and 2 % into the dark side.
 const LAYOUT_4: [Block; 13] = [
 	([2000.0, 2000.0, 1.0], [0.0, 0.0, -300.0], [20, 20, 20], 272),
 	([0.48, 3.2, 0.5], [-3.04, 0.0, -8.25], [255, 255, 255], 272),
@@ -66,9 +73,7 @@ const LAYOUT_5: [Block; 4] = [
 ];
 
 /// Decides "ColorCorrectionEffect.Brightness 0.3". ColorCorrectionEffect: Brightness, Contrast and Saturation adjust the
-/// picture; TintColor multiplies it. Points: tile 1 of the upper row; tile 2 of the upper row; tile 3 of the upper row;
-/// tile 4 of the upper row; tile 5 of the upper row; tile 1 of the lower row; tile 2 of the lower row; tile 3 of the lower
-/// row; tile 4 of the lower row; tile 5 of the lower row; wall between the rows.
+/// picture; TintColor multiplies it.
 /// Recording: 3d-light/audit-colorcorrectioneffect-colorcorrectioneffect-brightness-0-3/2026-12-17-232604-83d8aa (repeat
 /// 1).
 #[test]
@@ -90,9 +95,7 @@ fn recorded_colorcorrectioneffect_brightness_0_3() {
 }
 
 /// Decides "ColorCorrectionEffect.Brightness -0.3". ColorCorrectionEffect: Brightness, Contrast and Saturation adjust the
-/// picture; TintColor multiplies it. Points: tile 1 of the upper row; tile 2 of the upper row; tile 3 of the upper row;
-/// tile 4 of the upper row; tile 5 of the upper row; tile 1 of the lower row; tile 2 of the lower row; tile 3 of the lower
-/// row; tile 4 of the lower row; tile 5 of the lower row; wall between the rows.
+/// picture; TintColor multiplies it.
 /// Recording: 3d-light/audit-colorcorrectioneffect-colorcorrectioneffect-brightness-minus0-3/2026-12-17-232645-8a37c6
 /// (repeat 1).
 #[test]
@@ -114,9 +117,7 @@ fn recorded_colorcorrectioneffect_brightness_minus_0_3() {
 }
 
 /// Decides "ColorCorrectionEffect.Contrast 1". ColorCorrectionEffect: Brightness, Contrast and Saturation adjust the
-/// picture; TintColor multiplies it. Points: tile 1 of the upper row; tile 2 of the upper row; tile 3 of the upper row;
-/// tile 4 of the upper row; tile 5 of the upper row; tile 1 of the lower row; tile 2 of the lower row; tile 3 of the lower
-/// row; tile 4 of the lower row; tile 5 of the lower row; wall between the rows.
+/// picture; TintColor multiplies it.
 /// Recording: 3d-light/audit-colorcorrectioneffect-colorcorrectioneffect-contrast-1/2026-12-17-232736-db9ba8 (repeat 1).
 #[test]
 fn recorded_colorcorrectioneffect_contrast_1() {
@@ -137,9 +138,7 @@ fn recorded_colorcorrectioneffect_contrast_1() {
 }
 
 /// Decides "ColorCorrectionEffect.Contrast -1". ColorCorrectionEffect: Brightness, Contrast and Saturation adjust the
-/// picture; TintColor multiplies it. Points: tile 1 of the upper row; tile 2 of the upper row; tile 3 of the upper row;
-/// tile 4 of the upper row; tile 5 of the upper row; tile 1 of the lower row; tile 2 of the lower row; tile 3 of the lower
-/// row; tile 4 of the lower row; tile 5 of the lower row; wall between the rows.
+/// picture; TintColor multiplies it.
 /// Recording: 3d-light/audit-colorcorrectioneffect-colorcorrectioneffect-contrast-minus1/2026-12-17-232828-c21e9d (repeat
 /// 1).
 #[test]
@@ -161,9 +160,7 @@ fn recorded_colorcorrectioneffect_contrast_minus_1() {
 }
 
 /// Decides "ColorCorrectionEffect.Saturation 1". ColorCorrectionEffect: Brightness, Contrast and Saturation adjust the
-/// picture; TintColor multiplies it. Points: tile 1 of the upper row; tile 2 of the upper row; tile 3 of the upper row;
-/// tile 4 of the upper row; tile 5 of the upper row; tile 1 of the lower row; tile 2 of the lower row; tile 3 of the lower
-/// row; tile 4 of the lower row; tile 5 of the lower row; wall between the rows.
+/// picture; TintColor multiplies it.
 /// Recording: 3d-light/audit-colorcorrectioneffect-colorcorrectioneffect-saturation-1/2026-12-17-232920-9488b4 (repeat 1).
 #[test]
 fn recorded_colorcorrectioneffect_saturation_1() {
@@ -184,9 +181,7 @@ fn recorded_colorcorrectioneffect_saturation_1() {
 }
 
 /// Decides "ColorCorrectionEffect.Saturation -1". ColorCorrectionEffect: Brightness, Contrast and Saturation adjust the
-/// picture; TintColor multiplies it. Points: tile 1 of the upper row; tile 2 of the upper row; tile 3 of the upper row;
-/// tile 4 of the upper row; tile 5 of the upper row; tile 1 of the lower row; tile 2 of the lower row; tile 3 of the lower
-/// row; tile 4 of the lower row; tile 5 of the lower row; wall between the rows.
+/// picture; TintColor multiplies it.
 /// Recording: 3d-light/audit-colorcorrectioneffect-colorcorrectioneffect-saturation-minus1/2026-12-17-233005-fbdffc (repeat
 /// 1).
 #[test]
@@ -208,9 +203,7 @@ fn recorded_colorcorrectioneffect_saturation_minus_1() {
 }
 
 /// Decides "ColorCorrectionEffect.TintColor red". ColorCorrectionEffect: Brightness, Contrast and Saturation adjust the
-/// picture; TintColor multiplies it. Points: tile 1 of the upper row; tile 2 of the upper row; tile 3 of the upper row;
-/// tile 4 of the upper row; tile 5 of the upper row; tile 1 of the lower row; tile 2 of the lower row; tile 3 of the lower
-/// row; tile 4 of the lower row; tile 5 of the lower row; wall between the rows.
+/// picture; TintColor multiplies it.
 /// Recording: 3d-light/audit-colorcorrectioneffect-colorcorrectioneffect-tintcolor-red/2026-12-17-233055-1e7ca1 (repeat 1).
 #[test]
 fn recorded_colorcorrectioneffect_tintcolor_red() {
@@ -231,9 +224,6 @@ fn recorded_colorcorrectioneffect_tintcolor_red() {
 }
 
 /// Decides "ColorGradingEffect.TonemapperPreset Default". ColorGradingEffect.TonemapperPreset: the tone mapping curve.
-/// Points: tile 1 of the upper row; tile 2 of the upper row; tile 3 of the upper row; tile 4 of the upper row; tile 5 of
-/// the upper row; tile 1 of the lower row; tile 2 of the lower row; tile 3 of the lower row; tile 4 of the lower row; tile
-/// 5 of the lower row; wall between the rows.
 /// Recording: 3d-light/audit-colorgradingeffect-colorgradingeffect-tonemapperpreset-default/2026-12-17-233150-cb9ff8
 /// (repeat 1).
 #[test]
@@ -255,9 +245,6 @@ fn recorded_colorgradingeffect_tonemapperpreset_default() {
 }
 
 /// Decides "ColorGradingEffect.TonemapperPreset Retro". ColorGradingEffect.TonemapperPreset: the tone mapping curve.
-/// Points: tile 1 of the upper row; tile 2 of the upper row; tile 3 of the upper row; tile 4 of the upper row; tile 5 of
-/// the upper row; tile 1 of the lower row; tile 2 of the lower row; tile 3 of the lower row; tile 4 of the lower row; tile
-/// 5 of the lower row; wall between the rows.
 /// Recording: 3d-light/audit-colorgradingeffect-colorgradingeffect-tonemapperpreset-retro/2026-12-17-233227-f3f736 (repeat
 /// 1).
 #[test]
@@ -278,10 +265,7 @@ fn recorded_colorgradingeffect_tonemapperpreset_retro() {
 	]);
 }
 
-/// Decides "BlurEffect.Size 2". BlurEffect.Size: the size of the blur. Points: white square, 0.2 studs inside its left
-/// edge; white square, 0.5 studs inside its left edge; white square, 4 studs inside its left edge; wall 0.2 studs left of
-/// where the white square hides it; wall 0.5 studs left of where the white square hides it; wall 1 studs left of where the
-/// white square hides it; middle of the thin bar; middle of the red square.
+/// Decides "BlurEffect.Size 2". BlurEffect.Size: the size of the blur.
 /// Recording: 3d-light/audit-blureffect-blureffect-size-2/2026-12-17-232506-d7d717 (repeat 1).
 #[test]
 fn recorded_blureffect_size_2() {
@@ -298,10 +282,7 @@ fn recorded_blureffect_size_2() {
 	]);
 }
 
-/// Decides "BlurEffect.Size 12". BlurEffect.Size: the size of the blur. Points: white square, 0.2 studs inside its left
-/// edge; white square, 0.5 studs inside its left edge; white square, 4 studs inside its left edge; wall 0.2 studs left of
-/// where the white square hides it; wall 0.5 studs left of where the white square hides it; wall 1 studs left of where the
-/// white square hides it; middle of the thin bar; middle of the red square.
+/// Decides "BlurEffect.Size 12". BlurEffect.Size: the size of the blur.
 /// Recording: 3d-light/audit-blureffect-blureffect-size-12/2026-12-17-232417-76ab7c (repeat 1).
 #[test]
 fn recorded_blureffect_size_12() {
@@ -318,10 +299,7 @@ fn recorded_blureffect_size_12() {
 	]);
 }
 
-/// Decides "BlurEffect.Size 56". BlurEffect.Size: the size of the blur. Points: white square, 0.2 studs inside its left
-/// edge; white square, 0.5 studs inside its left edge; white square, 4 studs inside its left edge; wall 0.2 studs left of
-/// where the white square hides it; wall 0.5 studs left of where the white square hides it; wall 1 studs left of where the
-/// white square hides it; middle of the thin bar; middle of the red square.
+/// Decides "BlurEffect.Size 56". BlurEffect.Size: the size of the blur.
 /// Recording: 3d-light/audit-blureffect-blureffect-size-56/2026-12-17-232535-481223 (repeat 1).
 #[test]
 fn recorded_blureffect_size_56() {
@@ -339,10 +317,7 @@ fn recorded_blureffect_size_56() {
 }
 
 /// Decides "BloomEffect.Intensity 0.4". BloomEffect: Intensity is the glow's strength, Size its spread, Threshold the
-/// brightness above which things glow. Points: wall 0.3 studs left of where the white bar hides it; wall 0.6 studs left of
-/// where the white bar hides it; wall 1 studs left of where the white bar hides it; wall 1.5 studs left of where the white
-/// bar hides it; wall 2.5 studs left of where the white bar hides it; wall 0.4 studs above the white cube; wall 0.9 studs
-/// above the white cube; wall 0.4 studs below the orange cube; wall 0.9 studs below the orange cube.
+/// brightness above which things glow.
 /// Recording: 3d-light/audit-bloomeffect-bloomeffect-intensity-0-4/2026-12-17-231901-834dfa (repeat 1).
 #[test]
 fn recorded_bloomeffect_intensity_0_4() {
@@ -361,10 +336,7 @@ fn recorded_bloomeffect_intensity_0_4() {
 }
 
 /// Decides "BloomEffect.Intensity 3". BloomEffect: Intensity is the glow's strength, Size its spread, Threshold the
-/// brightness above which things glow. Points: wall 0.3 studs left of where the white bar hides it; wall 0.6 studs left of
-/// where the white bar hides it; wall 1 studs left of where the white bar hides it; wall 1.5 studs left of where the white
-/// bar hides it; wall 2.5 studs left of where the white bar hides it; wall 0.4 studs above the white cube; wall 0.9 studs
-/// above the white cube; wall 0.4 studs below the orange cube; wall 0.9 studs below the orange cube.
+/// brightness above which things glow.
 /// Recording: 3d-light/audit-bloomeffect-bloomeffect-intensity-3/2026-12-17-231946-467147 (repeat 1).
 #[ignore = "known failing: 1 of 9 points differ: [-9.27, 0, -0.5]: [120.8, 120.8, 118.0], Studio [119.8, 119.8, 115.2] (blue 2.8 off where 2 is allowed)"]
 #[test]
@@ -384,10 +356,7 @@ fn recorded_bloomeffect_intensity_3() {
 }
 
 /// Decides "BloomEffect.Size 8". BloomEffect: Intensity is the glow's strength, Size its spread, Threshold the brightness
-/// above which things glow. Points: wall 0.3 studs left of where the white bar hides it; wall 0.6 studs left of where the
-/// white bar hides it; wall 1 studs left of where the white bar hides it; wall 1.5 studs left of where the white bar hides
-/// it; wall 2.5 studs left of where the white bar hides it; wall 0.4 studs above the white cube; wall 0.9 studs above the
-/// white cube; wall 0.4 studs below the orange cube; wall 0.9 studs below the orange cube.
+/// above which things glow.
 /// Recording: 3d-light/audit-bloomeffect-bloomeffect-size-8/2026-12-17-232125-d9cf51 (repeat 1).
 #[test]
 fn recorded_bloomeffect_size_8() {
@@ -406,10 +375,7 @@ fn recorded_bloomeffect_size_8() {
 }
 
 /// Decides "BloomEffect.Size 56". BloomEffect: Intensity is the glow's strength, Size its spread, Threshold the brightness
-/// above which things glow. Points: wall 0.3 studs left of where the white bar hides it; wall 0.6 studs left of where the
-/// white bar hides it; wall 1 studs left of where the white bar hides it; wall 1.5 studs left of where the white bar hides
-/// it; wall 2.5 studs left of where the white bar hides it; wall 0.4 studs above the white cube; wall 0.9 studs above the
-/// white cube; wall 0.4 studs below the orange cube; wall 0.9 studs below the orange cube.
+/// above which things glow.
 /// Recording: 3d-light/audit-bloomeffect-bloomeffect-size-56/2026-12-17-232039-b67b1a (repeat 1).
 #[test]
 fn recorded_bloomeffect_size_56() {
@@ -428,10 +394,7 @@ fn recorded_bloomeffect_size_56() {
 }
 
 /// Decides "BloomEffect.Threshold 0.5". BloomEffect: Intensity is the glow's strength, Size its spread, Threshold the
-/// brightness above which things glow. Points: wall 0.3 studs left of where the white bar hides it; wall 0.6 studs left of
-/// where the white bar hides it; wall 1 studs left of where the white bar hides it; wall 1.5 studs left of where the white
-/// bar hides it; wall 2.5 studs left of where the white bar hides it; wall 0.4 studs above the white cube; wall 0.9 studs
-/// above the white cube; wall 0.4 studs below the orange cube; wall 0.9 studs below the orange cube.
+/// brightness above which things glow.
 /// Recording: 3d-light/audit-bloomeffect-bloomeffect-threshold-0-5/2026-12-17-232215-113bbf (repeat 1).
 #[test]
 fn recorded_bloomeffect_threshold_0_5() {
@@ -450,10 +413,7 @@ fn recorded_bloomeffect_threshold_0_5() {
 }
 
 /// Decides "BloomEffect.Threshold 2". BloomEffect: Intensity is the glow's strength, Size its spread, Threshold the
-/// brightness above which things glow. Points: wall 0.3 studs left of where the white bar hides it; wall 0.6 studs left of
-/// where the white bar hides it; wall 1 studs left of where the white bar hides it; wall 1.5 studs left of where the white
-/// bar hides it; wall 2.5 studs left of where the white bar hides it; wall 0.4 studs above the white cube; wall 0.9 studs
-/// above the white cube; wall 0.4 studs below the orange cube; wall 0.9 studs below the orange cube.
+/// brightness above which things glow.
 /// Recording: 3d-light/audit-bloomeffect-bloomeffect-threshold-2/2026-12-17-232308-7d56c0 (repeat 1).
 #[ignore = "known failing: 1 of 9 points differ: [-8.87, 0, -0.5]: [109.0, 109.0, 107.2], Studio [108.5, 108.5, 105.0] (blue 2.2 off where 2 is allowed)"]
 #[test]
@@ -473,10 +433,7 @@ fn recorded_bloomeffect_threshold_2() {
 }
 
 /// Decides "BloomEffect.Enabled false". BloomEffect: Intensity is the glow's strength, Size its spread, Threshold the
-/// brightness above which things glow. Points: wall 0.3 studs left of where the white bar hides it; wall 0.6 studs left of
-/// where the white bar hides it; wall 1 studs left of where the white bar hides it; wall 1.5 studs left of where the white
-/// bar hides it; wall 2.5 studs left of where the white bar hides it; wall 0.4 studs above the white cube; wall 0.9 studs
-/// above the white cube; wall 0.4 studs below the orange cube; wall 0.9 studs below the orange cube.
+/// brightness above which things glow.
 /// Recording: 3d-light/audit-bloomeffect-bloomeffect-enabled-false/2026-12-17-231810-0075e9 (repeat 1).
 #[ignore = "known failing: 1 of 9 points differ: [-8.87, 0, -0.5]: [109.0, 109.0, 107.2], Studio [108.5, 108.5, 105.0] (blue 2.2 off where 2 is allowed)"]
 #[test]
@@ -496,19 +453,7 @@ fn recorded_bloomeffect_enabled_false() {
 }
 
 /// Decides "DepthOfFieldEffect.FocusDistance 10". DepthOfFieldEffect: FocusDistance is where focus lies, InFocusRadius how
-/// deep the sharp band is, FarIntensity and NearIntensity how blurred things beyond and before it are. Points: board 8
-/// studs away, 2 % of its depth into the white side; board 8 studs away, 0.6 % of its depth into the white side; board 8
-/// studs away, 0.6 % of its depth into the dark side; board 8 studs away, 2 % of its depth into the dark side; board 16
-/// studs away, 2 % of its depth into the white side; board 16 studs away, 0.6 % of its depth into the white side; board 16
-/// studs away, 0.6 % of its depth into the dark side; board 16 studs away, 2 % of its depth into the dark side; board 28
-/// studs away, 2 % of its depth into the white side; board 28 studs away, 0.6 % of its depth into the white side; board 28
-/// studs away, 0.6 % of its depth into the dark side; board 28 studs away, 2 % of its depth into the dark side; board 40
-/// studs away, 2 % of its depth into the white side; board 40 studs away, 0.6 % of its depth into the white side; board 40
-/// studs away, 0.6 % of its depth into the dark side; board 40 studs away, 2 % of its depth into the dark side; board 60
-/// studs away, 2 % of its depth into the white side; board 60 studs away, 0.6 % of its depth into the white side; board 60
-/// studs away, 0.6 % of its depth into the dark side; board 60 studs away, 2 % of its depth into the dark side; board 110
-/// studs away, 2 % of its depth into the white side; board 110 studs away, 0.6 % of its depth into the white side; board
-/// 110 studs away, 0.6 % of its depth into the dark side; board 110 studs away, 2 % of its depth into the dark side.
+/// deep the sharp band is, FarIntensity and NearIntensity how blurred things beyond and before it are.
 /// Recording: 3d-light/audit-depthoffieldeffect-depthoffieldeffect-focusdistance-10/2026-12-17-233306-5c5bac (repeat 1).
 #[ignore = "known failing: [39.16, 0, -110] reads 91.2, Studio 94.25; owner RO-FX"]
 #[test]
@@ -543,19 +488,7 @@ fn recorded_depthoffieldeffect_focusdistance_10() {
 }
 
 /// Decides "DepthOfFieldEffect.FocusDistance 40". DepthOfFieldEffect: FocusDistance is where focus lies, InFocusRadius how
-/// deep the sharp band is, FarIntensity and NearIntensity how blurred things beyond and before it are. Points: board 8
-/// studs away, 2 % of its depth into the white side; board 8 studs away, 0.6 % of its depth into the white side; board 8
-/// studs away, 0.6 % of its depth into the dark side; board 8 studs away, 2 % of its depth into the dark side; board 16
-/// studs away, 2 % of its depth into the white side; board 16 studs away, 0.6 % of its depth into the white side; board 16
-/// studs away, 0.6 % of its depth into the dark side; board 16 studs away, 2 % of its depth into the dark side; board 28
-/// studs away, 2 % of its depth into the white side; board 28 studs away, 0.6 % of its depth into the white side; board 28
-/// studs away, 0.6 % of its depth into the dark side; board 28 studs away, 2 % of its depth into the dark side; board 40
-/// studs away, 2 % of its depth into the white side; board 40 studs away, 0.6 % of its depth into the white side; board 40
-/// studs away, 0.6 % of its depth into the dark side; board 40 studs away, 2 % of its depth into the dark side; board 60
-/// studs away, 2 % of its depth into the white side; board 60 studs away, 0.6 % of its depth into the white side; board 60
-/// studs away, 0.6 % of its depth into the dark side; board 60 studs away, 2 % of its depth into the dark side; board 110
-/// studs away, 2 % of its depth into the white side; board 110 studs away, 0.6 % of its depth into the white side; board
-/// 110 studs away, 0.6 % of its depth into the dark side; board 110 studs away, 2 % of its depth into the dark side.
+/// deep the sharp band is, FarIntensity and NearIntensity how blurred things beyond and before it are.
 /// Recording: 3d-light/audit-depthoffieldeffect-depthoffieldeffect-focusdistance-40/2026-12-17-233351-0f80d3 (repeat 1).
 #[test]
 fn recorded_depthoffieldeffect_focusdistance_40() {
@@ -589,19 +522,7 @@ fn recorded_depthoffieldeffect_focusdistance_40() {
 }
 
 /// Decides "DepthOfFieldEffect.InFocusRadius 30". DepthOfFieldEffect: FocusDistance is where focus lies, InFocusRadius how
-/// deep the sharp band is, FarIntensity and NearIntensity how blurred things beyond and before it are. Points: board 8
-/// studs away, 2 % of its depth into the white side; board 8 studs away, 0.6 % of its depth into the white side; board 8
-/// studs away, 0.6 % of its depth into the dark side; board 8 studs away, 2 % of its depth into the dark side; board 16
-/// studs away, 2 % of its depth into the white side; board 16 studs away, 0.6 % of its depth into the white side; board 16
-/// studs away, 0.6 % of its depth into the dark side; board 16 studs away, 2 % of its depth into the dark side; board 28
-/// studs away, 2 % of its depth into the white side; board 28 studs away, 0.6 % of its depth into the white side; board 28
-/// studs away, 0.6 % of its depth into the dark side; board 28 studs away, 2 % of its depth into the dark side; board 40
-/// studs away, 2 % of its depth into the white side; board 40 studs away, 0.6 % of its depth into the white side; board 40
-/// studs away, 0.6 % of its depth into the dark side; board 40 studs away, 2 % of its depth into the dark side; board 60
-/// studs away, 2 % of its depth into the white side; board 60 studs away, 0.6 % of its depth into the white side; board 60
-/// studs away, 0.6 % of its depth into the dark side; board 60 studs away, 2 % of its depth into the dark side; board 110
-/// studs away, 2 % of its depth into the white side; board 110 studs away, 0.6 % of its depth into the white side; board
-/// 110 studs away, 0.6 % of its depth into the dark side; board 110 studs away, 2 % of its depth into the dark side.
+/// deep the sharp band is, FarIntensity and NearIntensity how blurred things beyond and before it are.
 /// Recording: 3d-light/audit-depthoffieldeffect-depthoffieldeffect-infocusradius-30/2026-12-17-233431-6bd7a3 (repeat 1).
 #[test]
 fn recorded_depthoffieldeffect_infocusradius_30() {
@@ -635,19 +556,7 @@ fn recorded_depthoffieldeffect_infocusradius_30() {
 }
 
 /// Decides "DepthOfFieldEffect.NearIntensity 1". DepthOfFieldEffect: FocusDistance is where focus lies, InFocusRadius how
-/// deep the sharp band is, FarIntensity and NearIntensity how blurred things beyond and before it are. Points: board 8
-/// studs away, 2 % of its depth into the white side; board 8 studs away, 0.6 % of its depth into the white side; board 8
-/// studs away, 0.6 % of its depth into the dark side; board 8 studs away, 2 % of its depth into the dark side; board 16
-/// studs away, 2 % of its depth into the white side; board 16 studs away, 0.6 % of its depth into the white side; board 16
-/// studs away, 0.6 % of its depth into the dark side; board 16 studs away, 2 % of its depth into the dark side; board 28
-/// studs away, 2 % of its depth into the white side; board 28 studs away, 0.6 % of its depth into the white side; board 28
-/// studs away, 0.6 % of its depth into the dark side; board 28 studs away, 2 % of its depth into the dark side; board 40
-/// studs away, 2 % of its depth into the white side; board 40 studs away, 0.6 % of its depth into the white side; board 40
-/// studs away, 0.6 % of its depth into the dark side; board 40 studs away, 2 % of its depth into the dark side; board 60
-/// studs away, 2 % of its depth into the white side; board 60 studs away, 0.6 % of its depth into the white side; board 60
-/// studs away, 0.6 % of its depth into the dark side; board 60 studs away, 2 % of its depth into the dark side; board 110
-/// studs away, 2 % of its depth into the white side; board 110 studs away, 0.6 % of its depth into the white side; board
-/// 110 studs away, 0.6 % of its depth into the dark side; board 110 studs away, 2 % of its depth into the dark side.
+/// deep the sharp band is, FarIntensity and NearIntensity how blurred things beyond and before it are.
 /// Recording: 3d-light/audit-depthoffieldeffect-depthoffieldeffect-nearintensity-1/2026-12-17-233514-bc0931 (repeat 1).
 #[test]
 fn recorded_depthoffieldeffect_nearintensity_1() {

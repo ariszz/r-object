@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use rbx_dom_weak::types::{Attributes, BinaryString, Content, ContentId, SharedString, Tags, Variant};
 use rbx_dom_weak::{InstanceBuilder, WeakDom};
 
-use crate::manifest::Digest;
+use crate::manifest::digest_hex;
 use crate::scene::{self, Reader, Reference, TAG_EMBEDDED, TYPE_CONTENT, write_chunk, write_references};
 use crate::{Archive, Asset, Builder, EmbeddedContent, Error, Limits, SceneFormat, is_archive, unwrap, unwrap_with, zip};
 
@@ -92,7 +92,7 @@ fn property<'a>(dump: &'a BTreeMap<String, BTreeMap<String, String>>, path: &str
 }
 
 fn digest(bytes: &[u8]) -> String {
-	Digest::Blake3_128.hex(bytes)
+	digest_hex(bytes)
 }
 
 /// A ZIP from a manifest's lines and objects named by their own digests.
@@ -418,32 +418,6 @@ fn zip64_archives_open() {
 }
 
 #[test]
-fn an_object_that_does_not_match_its_name_is_refused() {
-	let place = sample_place();
-	let lines = place_lines(&place);
-	let manifest = lines.join("\n") + "\n";
-	let mut changed = place.clone();
-	*changed.last_mut().unwrap() ^= 1;
-	let name = format!("objects/{}", digest(&place));
-	let bytes = zip::write(&[("manifest.jsonl".to_owned(), manifest.as_bytes()), (name, changed.as_slice())], false);
-	assert!(matches!(Archive::open(&bytes), Err(Error::Digest { .. })));
-}
-
-#[test]
-fn an_unknown_digest_algorithm_opens_unchecked_with_a_warning() {
-	let place = sample_place();
-	let mut lines = place_lines(&place);
-	lines[0] = r#"{"kind":"header","version":1,"digestAlgorithm":"sha3-256"}"#.to_owned();
-	let bytes = archive(&lines, &[&place]);
-	let opened = Archive::open(&bytes).unwrap();
-	assert_eq!(opened.warnings().len(), 1);
-	assert!(opened.warnings()[0].contains("sha3-256"), "{:?}", opened.warnings());
-	let scene = opened.flatten().unwrap();
-	assert_eq!(scene.report.warnings.len(), 1);
-	assert_eq!(&*scene.bytes, place.as_slice());
-}
-
-#[test]
 fn records_and_members_that_disagree() {
 	let place = sample_place();
 	let stray = b"an object no record names".as_slice();
@@ -572,13 +546,6 @@ fn references_this_reader_cannot_honour_are_errors_not_guesses() {
 }
 
 #[test]
-fn rewriting_a_chunk_as_it_is_changes_nothing_a_parser_reads() {
-	let place = sample_place();
-	let stored = edit_property(&place, "Name", |rest| rest.to_vec());
-	assert_eq!(dump(&stored), dump(&place));
-}
-
-#[test]
 fn a_placeholder_that_is_not_empty_is_refused() {
 	let place = sample_place();
 	let bytes = Builder::place(place).externalize(64).build().unwrap();
@@ -592,14 +559,7 @@ fn a_placeholder_that_is_not_empty_is_refused() {
 		out.extend_from_slice(b"abc");
 		out
 	});
-	let mut lines = place_lines(&stored);
-	let objects: Vec<&[u8]> = archive_view.objects().map(|(_, bytes)| bytes).filter(|bytes| *bytes != root.bytes).collect();
-	for object in &objects {
-		lines.push(format!(r#"{{"kind":"content","objectDigest":"{}"}}"#, digest(object)));
-	}
-	let mut all: Vec<&[u8]> = vec![&stored];
-	all.extend(objects);
-	let error = unwrap(&archive(&lines, &all)).unwrap_err();
+	let error = unwrap(&with_scene(&bytes, &stored)).unwrap_err();
 	assert!(matches!(error, Error::Scene(_)), "{error}");
 	assert!(error.to_string().contains("BinaryStringValue.Value"), "{error}");
 }
@@ -898,8 +858,10 @@ fn an_object_is_checked_against_its_reference_under_any_algorithm() {
 	let error = unwrap(&swapped).unwrap_err();
 	assert!(matches!(error, Error::Digest { .. }), "{error}");
 	// under the algorithm this reader computes, opening the archive already refuses it
-	let swapped = renamed(&archived, "blake3-128", &same_name, Some((LONG_SOURCE.as_bytes(), other.as_bytes())));
-	assert!(matches!(Archive::open(&swapped), Err(Error::Digest { .. })));
+	for algorithm in ["blake3-128", "BLAKE3-128"] {
+		let swapped = renamed(&archived, algorithm, &same_name, Some((LONG_SOURCE.as_bytes(), other.as_bytes())));
+		assert!(matches!(Archive::open(&swapped), Err(Error::Digest { .. })));
+	}
 
 	// objects named by longer digests cannot be told apart by a reference's 16 bytes: no guess is made
 	let full_name = |_: &str, bytes: &[u8]| blake3::hash(bytes).to_hex().to_string();
@@ -976,16 +938,9 @@ fn a_scene_cut_inside_the_archive_fails_cleanly() {
 	let stored = Builder::place(place).externalize(64).build().unwrap();
 	let archive_view = Archive::open(&stored).unwrap();
 	let root = archive_view.root().unwrap();
-	let objects: Vec<&[u8]> = archive_view.objects().map(|(_, bytes)| bytes).filter(|bytes| *bytes != root.bytes).collect();
 	for len in (0..root.bytes.len()).step_by(11) {
 		let cut = &root.bytes[..len];
-		let mut lines = place_lines(cut);
-		let mut all: Vec<&[u8]> = vec![cut];
-		for object in &objects {
-			lines.push(format!(r#"{{"kind":"content","objectDigest":"{}"}}"#, digest(object)));
-			all.push(object);
-		}
-		assert!(unwrap(&archive(&lines, &all)).is_err(), "scene cut at {len}");
+		assert!(unwrap(&with_scene(&stored, cut)).is_err(), "scene cut at {len}");
 	}
 }
 

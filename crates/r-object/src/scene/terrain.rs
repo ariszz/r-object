@@ -56,8 +56,6 @@ const SMOOTH_PLASTIC: u32 = 272;
 /// Slot 0 is Air and slot 1 is Water (Custom terrain materials)
 pub const AIR_SLOT: u8 = 0;
 pub const WATER_SLOT: u8 = 1;
-/// Slots 23 to 63 are free for custom materials
-pub const FIRST_CUSTOM_SLOT: u8 = 23;
 pub const SLOTS: usize = 64;
 /// A slot that was cleared or never set: "the affected terrain turns bright purple" (the exact purple is our own)
 pub const INVALID: [u8; 3] = [255, 0, 255];
@@ -1032,4 +1030,4 @@ fn waves(triangles: &Triangles, size: f32, phase: f32) -> Triangles {
 
 #[cfg(test)]
 #[path = "terrain_tests.rs"]
-mod tests;
+pub(super) mod tests;

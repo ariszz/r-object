@@ -177,8 +177,6 @@ def main():
         variables = make_variables((build / "config.mak").read_text())
         cflags = variables["CFLAGS"].replace("$(SRCPATH)", str(tree)).split()
         asflags = variables["ASFLAGS"].replace("$(SRCPATH)", str(tree)).split()
-        if "-fp:fast" not in cflags and "-O2" not in cflags:
-            print("note: CFLAGS", cflags)
         patched = work / "patched" / "common"
         patched.mkdir(parents=True)
         threads = (tree / "common" / "win32thread.c").read_text()

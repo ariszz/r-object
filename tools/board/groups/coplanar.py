@@ -4,7 +4,7 @@ poking through other parts, very thin parts edge-on and against the sun, and the
 
 import math
 
-from kit import camera, case, cf, c3, e, floor, inst, lighting, part, rng, r3, v3
+from kit import camera, case, cf, c3, e, floor, inst, part, rng, r3, v3
 
 TITLE = "Z-fighting and coplanar faces"
 ORDER = 40

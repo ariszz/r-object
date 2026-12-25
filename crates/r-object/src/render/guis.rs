@@ -375,13 +375,6 @@ impl Drop for GuiTexture {
 /// size. An animated GUI is a new image every frame, its size the same: 13 telegraphs made a ~25 MB
 /// staging buffer and 13 textures with their bind groups every frame, 1.1 ms of each frame's upload
 /// for the buffer alone.
-/// Whether GPU premultiply pools its `RENDER_ATTACHMENT` GUI textures and caches the single-cell bind group:
-/// unless `R_OBJECT_WORLD_GUI_POOL=0` or `R_OBJECT_WORLD_GUI_DIRECT=0`.
-fn world_gui_pool() -> bool {
-	static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-	*ON.get_or_init(|| r_interface::world_gui_direct() && std::env::var("R_OBJECT_WORLD_GUI_POOL").map_or(true, |value| value != "0"))
-}
-
 #[derive(Default)]
 pub struct GuiUploads {
 	staging: Mutex<StagingPair>,
@@ -693,10 +686,8 @@ impl GuiPipelines {
 
 	fn composite(&self) -> &wgpu::RenderPipeline {
 		self.maker.once(&self.composite, &"gui composite", || {
-			let module = self.maker.device.create_shader_module(wgpu::ShaderModuleDescriptor {
-				label: Some("gui composite"),
-				source: wgpu::ShaderSource::Wgsl(super::pipelines::shader_source("gui_composite.wgsl", GUI_COMPOSITE)),
-			});
+			let source = format!("{}\n{}", super::pipelines::shader_source("fullscreen.wgsl", super::pipelines::FULLSCREEN), super::pipelines::shader_source("gui_composite.wgsl", GUI_COMPOSITE));
+			let module = self.maker.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("gui composite"), source: wgpu::ShaderSource::Wgsl(source.into()) });
 			let layout = self.maker.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
 				label: Some("gui composite"),
 				bind_group_layouts: &[&self.composite_layout],
@@ -705,7 +696,7 @@ impl GuiPipelines {
 			self.maker.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
 				label: Some("gui composite"),
 				layout: Some(&layout),
-				vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },
+				vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_fullscreen"), buffers: &[], compilation_options: Default::default() },
 				primitive: wgpu::PrimitiveState::default(),
 				depth_stencil: None,
 				multisample: wgpu::MultisampleState::default(),
@@ -724,7 +715,8 @@ impl GuiPipelines {
 	fn premultiply(&self) -> &(wgpu::BindGroupLayout, wgpu::RenderPipeline, wgpu::Buffer) {
 		self.maker.once(&self.premultiply, &"gui premultiply", || {
 			let device = &self.maker.device;
-			let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("gui premultiply"), source: wgpu::ShaderSource::Wgsl(super::pipelines::shader_source("gui_premultiply.wgsl", GUI_PREMULTIPLY)) });
+			let source = format!("{}\n{}", super::pipelines::shader_source("fullscreen.wgsl", super::pipelines::FULLSCREEN), super::pipelines::shader_source("gui_premultiply.wgsl", GUI_PREMULTIPLY));
+			let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("gui premultiply"), source: wgpu::ShaderSource::Wgsl(source.into()) });
 			let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
 				label: Some("gui premultiply"),
 				entries: &[
@@ -746,7 +738,7 @@ impl GuiPipelines {
 			let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
 				label: Some("gui premultiply"),
 				layout: Some(&pipeline_layout),
-				vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },
+				vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_fullscreen"), buffers: &[], compilation_options: Default::default() },
 				primitive: wgpu::PrimitiveState::default(),
 				depth_stencil: None,
 				multisample: wgpu::MultisampleState::default(),
@@ -2115,13 +2107,6 @@ type AtlasCellSpec<'a> = ((&'a GuiKey, Fit), (u32, u32), [u32; 2]);
 /// Cells grouped by their source atlas texture, keeping each cell's original output index.
 type AtlasCellGroup<'a> = (&'a wgpu::Texture, Vec<(usize, AtlasCellSpec<'a>)>);
 
-/// Whether `resolve_guis` draws all atlas batches sequentially on the calling thread instead of spawning
-/// `std::thread::scope` workers: true for direct in-process `r-interface`, whose GPU and engine caches live in a
-/// `thread_local!` on `r-object-guis-ahead`.
-fn draw_batches_on_caller(in_memory: bool, direct: bool) -> bool {
-	in_memory && direct
-}
-
 /// What a frame's GUIs need, found before it draws: the textures the GPU cache already holds (kept
 /// here, so the cache may let them go meanwhile) and the images, from disk or r-interface, to upload when it
 /// draws, each marked whether the GPU cache keeps it (an image other frames draw too); and what went
@@ -2209,8 +2194,25 @@ impl Renderer {
 		}
 		let stride = device.limits().min_uniform_buffer_offset_alignment.max(16) as usize;
 		let (layout, pipeline, zero_origin) = self.guis.premultiply();
-		let pool = world_gui_pool();
-		let single_zero = pool && cells.len() == 1 && cells[0].2 == [0, 0];
+		let single_zero = cells.len() == 1 && cells[0].2 == [0, 0];
+		let premul_group_of = |origins: &wgpu::Buffer| {
+			let atlas_view = atlas.create_view(&wgpu::TextureViewDescriptor::default());
+			device.create_bind_group(&wgpu::BindGroupDescriptor {
+				label: Some("gui premultiply"),
+				layout,
+				entries: &[
+					wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&atlas_view) },
+					wgpu::BindGroupEntry {
+						binding: 1,
+						resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+							buffer: origins,
+							offset: 0,
+							size: std::num::NonZeroU64::new(16),
+						}),
+					},
+				],
+			})
+		};
 		let premul_group = if single_zero {
 			let mut cached = self.gui_uploads.premul_atlas.lock();
 			if let Some((cached_atlas, group)) = cached.as_ref()
@@ -2218,22 +2220,7 @@ impl Renderer {
 			{
 				group.clone()
 			} else {
-				let atlas_view = atlas.create_view(&wgpu::TextureViewDescriptor::default());
-				let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-					label: Some("gui premultiply"),
-					layout,
-					entries: &[
-						wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&atlas_view) },
-						wgpu::BindGroupEntry {
-							binding: 1,
-							resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-								buffer: zero_origin,
-								offset: 0,
-								size: std::num::NonZeroU64::new(16),
-							}),
-						},
-					],
-				});
+				let group = premul_group_of(zero_origin);
 				*cached = Some((atlas.clone(), group.clone()));
 				group
 			}
@@ -2248,28 +2235,11 @@ impl Renderer {
 				contents: &uniforms,
 				usage: wgpu::BufferUsages::UNIFORM,
 			});
-			let atlas_view = atlas.create_view(&wgpu::TextureViewDescriptor::default());
-			device.create_bind_group(&wgpu::BindGroupDescriptor {
-				label: Some("gui premultiply"),
-				layout,
-				entries: &[
-					wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&atlas_view) },
-					wgpu::BindGroupEntry {
-						binding: 1,
-						resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-							buffer: &uniform_buf,
-							offset: 0,
-							size: std::num::NonZeroU64::new(16),
-						}),
-					},
-				],
-			})
+			premul_group_of(&uniform_buf)
 		};
-		let recycle = pool.then(|| self.gui_uploads.clone());
 		let mut made = Vec::with_capacity(cells.len());
 		for (index, &((key, fit), (width, height), _)) in cells.iter().enumerate() {
-			let reused = pool.then(|| self.gui_uploads.take_render_target(width, height)).flatten();
-			let (raw, view, group) = match reused {
+			let (raw, view, group) = match self.gui_uploads.take_render_target(width, height) {
 				Some((raw, view, group)) => (raw, view, group),
 				None => {
 					let raw = device.create_texture(&wgpu::TextureDescriptor {
@@ -2312,14 +2282,14 @@ impl Renderer {
 				pass.draw(0..3, 0..1);
 			}
 			let texture = GpuTexture::whole(raw, view, width, height, [true, false, false], u64::from(width) * u64::from(height) * 4);
-			// (where r-interface laid out its frames: said with its atlas's report, render_with)
-			made.push(GuiTexture { texture, group, uv: texture_uv(key, &fit, (width, height)), fit, recycle: recycle.clone(), frames: None, letters: None });
+			// (where r-interface laid out its frames: said with its atlas's report, r_interface::render)
+			made.push(GuiTexture { texture, group, uv: texture_uv(key, &fit, (width, height)), fit, recycle: Some(self.gui_uploads.clone()), frames: None, letters: None });
 		}
 		Ok(made)
 	}
 
-	/// Builds one [`GuiTexture`] per cell directly from an in-process `r-interface`'s borrowed frame target texture in one
-	/// queue submission (zero intermediate atlas copy).
+	/// One [`GuiTexture`] per cell of an atlas, in one queue submission.
+	#[cfg(test)]
 	fn gui_textures_from_atlas(&self, atlas: &wgpu::Texture, cells: &[AtlasCellSpec<'_>]) -> Result<Vec<GuiTexture>> {
 		let mut encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("gui premultiply") });
 		let made = self.encode_atlas_cells(&mut encoder, atlas, cells)?;
@@ -2622,19 +2592,8 @@ impl Renderer {
 				}
 			}
 		};
-		// images drawn: those on the GPU into its cache's hands, the others made ready for it
-		let keep = |drawn: Vec<(GuiKey, Fit, &Gui, r_interface::Rendered<GuiTexture>)>, warnings: Vec<String>| {
-			let mut images = Vec::new();
-			let mut direct = Vec::new();
-			for (key, fit, gui, piece) in drawn {
-				match piece {
-					r_interface::Rendered::Direct { texture, stable } => direct.push((key, texture, stable)),
-					r_interface::Rendered::Image(image) => images.push((key, fit, gui, image)),
-				}
-			}
-			if !direct.is_empty() {
-				finished_on_gpu.lock().extend(direct);
-			}
+		// images drawn, made ready for the GPU
+		let keep = |images: Vec<(GuiKey, Fit, &Gui, r_interface::Image)>, warnings: Vec<String>| {
 			if !images.is_empty() {
 				finish(images, warnings, false);
 			} else if !warnings.is_empty() {
@@ -2643,7 +2602,7 @@ impl Renderer {
 		};
 		// one atlas, kept; what reached past the room it had comes back, with the fit it needs and the image it has, unless
 		// this is its `last` try
-		let draw_one = |scales: BatchScales, members: &Members, fits: &HashMap<GuiKey, Fit>, last: bool| -> Result<HashMap<GuiKey, (Fit, r_interface::Rendered<GuiTexture>)>> {
+		let draw_one = |scales: BatchScales, members: &Members, fits: &HashMap<GuiKey, Fit>, last: bool| -> Result<HashMap<GuiKey, (Fit, r_interface::Image)>> {
 			let mut short = HashMap::new();
 			if profile {
 				let line = format!("profile: GUI atlas of {}", members.iter().map(|(key, gui, ..)| format!("{} {:?} at {}", gui.path, key.canvas(), key.scale())).collect::<Vec<_>>().join(", "));
@@ -2660,22 +2619,13 @@ impl Renderer {
 					r_interface::Request { content: laid_out(key, content), dom, canvas: key.canvas(), margins: fit.margins, z_index_behavior: gui.z_index_behavior, local_snaps: (*snaps).clone(), world: world_kind(gui), frames, letters: Arc::ptr_eq(content, &gui.content) && letters_apart(gui, key, fit) }
 				})
 				.collect();
-			let (pieces, report) = r_interface::render_with(&r_interface, &requests, scales.0, scales.1, &directory, offline, |encoder, atlas, offset, sizes, cells| {
-				let spec: Vec<AtlasCellSpec> = sizes.iter().zip(cells).enumerate().map(|(i, (&size, &(x, y)))| ((&members[offset + i].0, drawn_with[offset + i]), size, [x, y])).collect();
-				match encoder {
-					Some(encoder) => self.encode_atlas_cells(encoder, atlas, &spec),
-					None => self.gui_textures_from_atlas(atlas, &spec),
-				}
-			})?;
+			let (pieces, report) = r_interface::render(&r_interface, &requests, scales.0, scales.1, &directory, offline)?;
 			let mut drawn = Vec::new();
 			let reaches = report.reaches.into_iter().chain(std::iter::repeat(None));
 			let laid = report.frames.into_iter().chain(std::iter::repeat(None));
 			for (((((key, gui, ..), mut piece), fit), reach), frames) in members.iter().zip(pieces).zip(&drawn_with).zip(reaches).zip(laid) {
 				// (where r-interface laid out its ViewportFrames goes with the image their backgrounds are in)
-				match &mut piece {
-					r_interface::Rendered::Image(image) => image.frames = frames.clone(),
-					r_interface::Rendered::Direct { texture, .. } => texture.frames = frames.clone(),
-				}
+				piece.frames = frames.clone();
 				// what its content needs: the key's own fit from an r-interface that does not say
 				let wanted = reach.map_or_else(
 					|| key.fit(),
@@ -2692,7 +2642,7 @@ impl Renderer {
 						short.insert(*key, (wanted, piece));
 					}
 					// (cut to what it needs: an image's size follows its content, not what was guessed)
-					r_interface::Rendered::Image(image) if fit.holds(&wanted) && *fit != wanted => drawn.push((*key, wanted, *gui, r_interface::Rendered::Image(image.cut(fit, &wanted, key.canvas())))),
+					piece if fit.holds(&wanted) && *fit != wanted => drawn.push((*key, wanted, *gui, piece.cut(fit, &wanted, key.canvas()))),
 					piece => drawn.push((*key, *fit, *gui, piece)),
 				}
 			}
@@ -2718,7 +2668,7 @@ impl Renderer {
 					return;
 				}
 			};
-			let mut short: HashMap<GuiKey, (Fit, r_interface::Rendered<GuiTexture>)> = short.into_iter().flatten().collect();
+			let mut short: HashMap<GuiKey, (Fit, r_interface::Image)> = short.into_iter().flatten().collect();
 			if short.is_empty() {
 				return;
 			}
@@ -2742,11 +2692,10 @@ impl Renderer {
 				draw_chrome(job, *timing);
 			}
 		};
-		let direct_in_memory = draw_batches_on_caller(in_memory, r_interface::world_gui_direct());
-		// (one atlas and none of Roblox's own GUI, or an in-process direct r-interface whose GPU and engine caches
+		// (one atlas and none of Roblox's own GUI, or an in-process r-interface whose GPU and engine caches
 		// are thread-local on this thread: draw all batches on this thread so multi-atlas frames never spin up
 		// cold scoped worker threads)
-		if missing.is_empty() && !r_interface::world_guis_through_disk() && (batches.len() == 1 || direct_in_memory) {
+		if missing.is_empty() && (batches.len() == 1 || in_memory) {
 			for batch in &batches {
 				draw_atlas(batch);
 			}
@@ -2763,7 +2712,7 @@ impl Renderer {
 						draw_chromes();
 					});
 				}
-				if direct_in_memory {
+				if in_memory {
 					for batch in &batches {
 						draw_atlas(batch);
 					}
@@ -2805,15 +2754,7 @@ impl Renderer {
 		}
 		// (a stable one kept in the GPU cache, as an image uploaded is)
 		for (key, texture, stable) in finished_on_gpu {
-			match if stable { self.gui_textures.get_or_load(&key, || Ok(texture)) } else { Ok(Arc::new(texture)) } {
-				Ok(texture) => {
-					textures.insert(key, texture);
-				}
-				Err(error) => {
-					warnings.push(format!("GUI texture: {error:#}"));
-					skipped.entry(key).or_insert_with(|| format!("texture upload failed: {error:#}"));
-				}
-			}
+			self.keep_made_gui(key, texture, stable, &mut textures, warnings, skipped);
 		}
 		let pruning = Instant::now();
 		if !in_memory {
@@ -2926,16 +2867,7 @@ impl Renderer {
 				made.push((key, cached, GuiTexture { texture, group, uv: texture_uv(&key, &fit, image.image_size()), fit, recycle: recycle.cloned(), frames: image.frames.clone(), letters: image.letters.clone() }));
 			}
 			for (key, cached, texture) in made {
-				let texture = if cached { self.gui_textures.get_or_load(&key, || Ok(texture)) } else { Ok(Arc::new(texture)) };
-				match texture {
-					Ok(texture) => {
-						textures.insert(key, texture);
-					}
-					Err(error) => {
-						warnings.push(format!("GUI texture: {error:#}"));
-						skipped.entry(key).or_insert_with(|| format!("texture upload failed: {error:#}"));
-					}
-				}
+				self.keep_made_gui(key, texture, cached, textures, warnings, skipped);
 			}
 			return;
 		}
@@ -3021,15 +2953,19 @@ impl Renderer {
 		// into the GPU cache only once their copies are submitted: another render may draw with what it
 		// finds there (one that got there first is kept)
 		for (key, cached, texture) in made {
-			let texture = if cached { self.gui_textures.get_or_load(&key, || Ok(texture)) } else { Ok(Arc::new(texture)) };
-			match texture {
-				Ok(texture) => {
-					textures.insert(key, texture);
-				}
-				Err(error) => {
-					warnings.push(format!("GUI texture: {error:#}"));
-					skipped.entry(key).or_insert_with(|| format!("texture upload failed: {error:#}"));
-				}
+			self.keep_made_gui(key, texture, cached, textures, warnings, skipped);
+		}
+	}
+
+	/// Adds a texture made to `textures`: the GPU cache's when `cached`, else this render's alone.
+	fn keep_made_gui(&self, key: GuiKey, texture: GuiTexture, cached: bool, textures: &mut GuiTextures, warnings: &mut Vec<String>, skipped: &mut HashMap<GuiKey, String>) {
+		match if cached { self.gui_textures.get_or_load(&key, || Ok(texture)) } else { Ok(Arc::new(texture)) } {
+			Ok(texture) => {
+				textures.insert(key, texture);
+			}
+			Err(error) => {
+				warnings.push(format!("GUI texture: {error:#}"));
+				skipped.entry(key).or_insert_with(|| format!("texture upload failed: {error:#}"));
 			}
 		}
 	}
@@ -3491,7 +3427,6 @@ impl Renderer {
 			});
 			pass.set_pipeline(self.guis.overlay());
 			pass.set_bind_group(0, &frame_group, &[]);
-			pass.set_bind_group(2, &self.guis.no_window, &[]);
 			pass.set_vertex_buffer(0, buffer.slice(..));
 			for draw in overlays {
 				self.draw_layers(&mut pass, &draw.layers[..draw.under]);
@@ -3632,16 +3567,74 @@ fn composite_overlay_piece(rgba: &mut [u8], layer: &[u8]) {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::render::fixture_state::{FixtureState, file_uri};
+	use crate::render::fixture_state::{FixtureState, file_uri, read_rgba};
 	use crate::render::gui_files::gui_image;
+
+	/// An image for each GUI the view plans, its texels by `fill(draw, column, row, rows)`.
+	fn filled_images(scene: &Scene, request: &ViewRequest, fill: &dyn Fn(&GuiDraw, u32, u32, u32) -> [u8; 4]) -> Vec<(GuiKey, Arc<GuiImage>, bool)> {
+		let camera = request.camera.place(None, request.width, request.height);
+		let mut images = Vec::new();
+		for draw in &plan(scene, &camera, request) {
+			let (columns, rows) = r_interface::image_size(draw.key.canvas(), draw.key.scale(), draw.key.margin());
+			let rgba: Vec<u8> = (0..rows).flat_map(|row| (0..columns).flat_map(move |column| fill(draw, column, row, rows))).collect();
+			images.push((draw.key, Arc::new(GuiImage::from_rgba(columns, rows, rgba).unwrap()), false));
+		}
+		images
+	}
+
+	/// A 4-stud part with an empty SurfaceGui on its front, a view of it and the view's camera. Bound in this order, the renderer
+	/// goes before the folder its files are in.
+	fn display(name: &str) -> (FixtureState, Renderer, Scene, ViewRequest, Camera) {
+		use crate::render::camera::CameraSpec;
+		use crate::scene::build::{ModelBuilder, PartSpec};
+		use rbx_dom_weak::{InstanceBuilder, types::Enum};
+
+		let state = FixtureState::new(name);
+		let renderer = state.renderer();
+		let mut model = ModelBuilder::new("Displays");
+		let part = model.part(&PartSpec { size: Vec3::new(4.0, 4.0, 1.0), ..Default::default() });
+		model.child(part, InstanceBuilder::new("SurfaceGui").with_property("Face", Enum::from_u32(5)));
+		let scene = crate::scene::extract::extract(&model.into_document());
+		let view = ViewRequest { width: 64, height: 64, camera: CameraSpec::LookAt { eye: [0.0, 0.0, -10.0], target: [0.0; 3], fov: 50.0 }, ..Default::default() };
+		let camera = view.camera.place(None, 64, 64);
+		(state, renderer, scene, view, camera)
+	}
+
+	/// The same with a Frame in the SurfaceGui, over black, and its one GUI's key.
+	fn sign(name: &str) -> (FixtureState, Renderer, Scene, ViewRequest, GuiKey) {
+		use crate::render::camera::CameraSpec;
+		use crate::scene::build::{ModelBuilder, PartSpec};
+		use rbx_dom_weak::{InstanceBuilder, types::Enum};
+
+		let state = FixtureState::new(name);
+		let renderer = state.renderer();
+		let mut model = ModelBuilder::new(name);
+		let part = model.part(&PartSpec { name: "Board".into(), size: Vec3::new(4.0, 4.0, 1.0), ..Default::default() });
+		let gui = model.child(part, InstanceBuilder::new("SurfaceGui").with_name("Sign").with_property("Face", Enum::from_u32(5)));
+		model.child(gui, InstanceBuilder::new("Frame").with_property("BackgroundTransparency", 0.0f32));
+		let scene = crate::scene::extract::extract(&model.into_document());
+		let view = ViewRequest { width: 64, height: 64, msaa: 1, bloom: false, background: super::super::Background::Color([0.0; 3]), camera: CameraSpec::LookAt { eye: [0.0, 0.0, -10.0], target: [0.0; 3], fov: 50.0 }, ..Default::default() };
+		let camera = view.camera.place(scene.bounds(), view.width, view.height);
+		let draws = plan(&scene, &camera, &view);
+		assert_eq!(draws.len(), 1);
+		(state, renderer, scene, view, draws[0].key)
+	}
+
+	/// The view with its GUIs drawn from `images`.
+	fn view_with_images(renderer: &Renderer, scene: &Scene, request: &ViewRequest, images: Vec<(GuiKey, Arc<GuiImage>, bool)>) -> (super::super::ViewImage, super::super::RenderStats) {
+		let (mut textures, mut warnings, mut skipped) = (HashMap::new(), Vec::new(), HashMap::new());
+		renderer.upload_guis(images, &mut textures, &mut warnings, &mut skipped);
+		assert!(warnings.is_empty(), "{warnings:?}");
+		let (pending, mut stats) = renderer.submit_views(scene, std::slice::from_ref(request), None, None, Some((textures, skipped)), None, None).unwrap();
+		let image = pending.into_iter().next().unwrap().finish(&mut stats).unwrap();
+		(image, stats)
+	}
 
 	/// A SurfaceGui's ZOffset moves it that many studs towards the camera in the blend order, less 0.08
 	/// (surface_sort_offset): in a Roblox client (gui-zoffset-order) yellow particle squares 2.9 studs in
 	/// front of a half-clear blue SurfaceGui of ZOffset 3 draw under it and 3.1 studs in front over it,
 	/// as do squares on the face whose own ZOffset is 2.9 and 3.1; on a GUI of ZOffset 0 a square 0.07
-	/// studs behind the face still draws over it and one 0.09 behind under it. Before, a GUI kept its
-	/// face's place whatever its ZOffset and every square in front drew over it (an effect's portal
-	/// under the neon frames its emitters scatter round it).
+	/// studs behind the face still draws over it and one 0.09 behind under it.
 	#[test]
 	fn a_surface_guis_zoffset_moves_it_in_the_blend_order() {
 		use crate::render::camera::CameraSpec;
@@ -3651,9 +3644,7 @@ mod tests {
 		use rbx_dom_weak::types::{Color3, ColorSequence, ColorSequenceKeypoint, ContentId, Enum, NumberRange, NumberSequence, NumberSequenceKeypoint, Vector2};
 
 		let state = FixtureState::new("gui-zoffset-order");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let renderer = state.renderer();
 		let white = state.path().join("white.png");
 		crate::output::write_png(&white, 8, 8, &[255u8; 4].repeat(64), false).unwrap();
 		let white = file_uri(&white);
@@ -3697,18 +3688,9 @@ mod tests {
 		// whether each square shows yellow over the GUI's half-clear blue (else blue over yellow)
 		let over = |scene: &Scene, count: usize| -> Vec<bool> {
 			let camera = request.camera.place(None, request.width, request.height);
-			let mut images = Vec::new();
-			for draw in plan(scene, &camera, &request) {
-				let (columns, rows) = r_interface::image_size(draw.key.canvas(), draw.key.scale(), draw.key.margin());
-				let rgba: Vec<u8> = (0..columns * rows).flat_map(|_| [0u8, 0, 255, 128]).collect();
-				images.push((draw.key, Arc::new(GuiImage::from_rgba(columns, rows, rgba).unwrap()), false));
-			}
+			let images = filled_images(scene, &request, &|_, _, _, _| [0, 0, 255, 128]);
 			assert_eq!(images.len(), 1, "the GUI is planned");
-			let (mut textures, mut warnings, mut skipped) = (HashMap::new(), Vec::new(), HashMap::new());
-			renderer.upload_guis(images, &mut textures, &mut warnings, &mut skipped);
-			assert!(warnings.is_empty(), "{warnings:?}");
-			let (pending, mut stats) = renderer.submit_views(scene, std::slice::from_ref(&request), None, None, Some((textures, skipped)), None, None).unwrap();
-			let image = pending.into_iter().next().unwrap().finish(&mut stats).unwrap();
+			let (image, _) = view_with_images(&renderer, scene, &request, images);
 			let project = camera.view_projection(request.width as f32 / request.height as f32);
 			(0..count)
 				.map(|index| {
@@ -3723,7 +3705,6 @@ mod tests {
 		assert_eq!(over(&scene(3.0, &squares), squares.len()), vec![false, true, false, true], "2.9 / 3.1 studs nearer, ZOffset 2.9 / 3.1, against a GUI of ZOffset 3");
 		let margin = [(-0.09, 0.0), (-0.07, 0.0), (0.0, 0.0), (0.5, 0.0)];
 		assert_eq!(over(&scene(0.0, &margin), margin.len()), vec![false, true, true, true], "0.09 / 0.07 studs behind, on, 0.5 in front of a GUI of ZOffset 0");
-		drop(renderer);
 	}
 
 	/// Text drawn letter by letter: each one's rect of the GUI's image shows its piece of the sheet, a later one over an earlier one,
@@ -3737,9 +3718,7 @@ mod tests {
 		use rbx_dom_weak::types::{Color3, Enum, UDim, UDim2, Vector2};
 
 		let state = FixtureState::new("gui-letters");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let renderer = state.renderer();
 		// a board of 10 by 4 studs whose canvas is 100 by 40 px
 		let scene = |clips: bool| {
 			let mut model = ModelBuilder::new("Letters");
@@ -3792,11 +3771,7 @@ mod tests {
 				images.push((draw.key, Arc::new(image), false));
 			}
 			assert_eq!(images.len(), 1, "the GUI is planned");
-			let (mut textures, mut warnings, mut skipped) = (HashMap::new(), Vec::new(), HashMap::new());
-			renderer.upload_guis(images, &mut textures, &mut warnings, &mut skipped);
-			assert!(warnings.is_empty(), "{warnings:?}");
-			let (pending, mut stats) = renderer.submit_views(&scene, std::slice::from_ref(&request), None, None, Some((textures, skipped)), None, None).unwrap();
-			let image = pending.into_iter().next().unwrap().finish(&mut stats).unwrap();
+			let (image, _) = view_with_images(&renderer, &scene, &request, images);
 			let project = camera.view_projection(request.width as f32 / request.height as f32);
 			places
 				.iter()
@@ -3820,8 +3795,7 @@ mod tests {
 	/// Roblox client (part-sort-back) half-transparent Neon plates 3.01 studs in front of a half-clear
 	/// blue SurfaceGui of ZOffset 3 draw under it and 3.03 in front over it, where particle squares
 	/// already draw over it from 2.93; and a plate 0.09 studs in front of a red particle square draws under
-	/// it, 0.11 in front over it. Before, a plate sorted at its centre: over the GUI from 2.93 and over the
-	/// square from any distance in front.
+	/// it, 0.11 in front over it.
 	#[test]
 	fn a_see_through_part_sorts_a_tenth_of_a_stud_behind_its_centre() {
 		use crate::render::camera::CameraSpec;
@@ -3831,9 +3805,7 @@ mod tests {
 		use rbx_dom_weak::types::{Color3, ColorSequence, ColorSequenceKeypoint, ContentId, Enum, NumberRange, NumberSequence, NumberSequenceKeypoint, Vector2};
 
 		let state = FixtureState::new("part-sort-back");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let renderer = state.renderer();
 		let white = state.path().join("white.png");
 		crate::output::write_png(&white, 8, 8, &[255u8; 4].repeat(64), false).unwrap();
 		let white = file_uri(&white);
@@ -3883,17 +3855,7 @@ mod tests {
 		// each plate's pixel
 		let pixels = |scene: &Scene, count: usize| -> Vec<[u8; 3]> {
 			let camera = request.camera.place(None, request.width, request.height);
-			let mut images = Vec::new();
-			for draw in plan(scene, &camera, &request) {
-				let (columns, rows) = r_interface::image_size(draw.key.canvas(), draw.key.scale(), draw.key.margin());
-				let rgba: Vec<u8> = (0..columns * rows).flat_map(|_| [0u8, 0, 255, 128]).collect();
-				images.push((draw.key, Arc::new(GuiImage::from_rgba(columns, rows, rgba).unwrap()), false));
-			}
-			let (mut textures, mut warnings, mut skipped) = (HashMap::new(), Vec::new(), HashMap::new());
-			renderer.upload_guis(images, &mut textures, &mut warnings, &mut skipped);
-			assert!(warnings.is_empty(), "{warnings:?}");
-			let (pending, mut stats) = renderer.submit_views(scene, std::slice::from_ref(&request), None, None, Some((textures, skipped)), None, None).unwrap();
-			let image = pending.into_iter().next().unwrap().finish(&mut stats).unwrap();
+			let (image, _) = view_with_images(&renderer, scene, &request, filled_images(scene, &request, &|_, _, _, _| [0, 0, 255, 128]));
 			let project = camera.view_projection(request.width as f32 / request.height as f32);
 			(0..count)
 				.map(|index| {
@@ -3917,7 +3879,6 @@ mod tests {
 		assert!(seen.iter().all(|pixel| pixel[0] > 60), "every square shows: {seen:?}");
 		let over: Vec<bool> = seen.iter().map(|pixel| pixel[2] > 60).collect();
 		assert_eq!(over, vec![false, true, false, true], "plates 0.09 / 0.11 / 0 / 0.5 studs before particle squares: {seen:?}");
-		drop(renderer);
 	}
 
 	/// An in-process r-interface's atlas left on the GPU makes GUI textures holding what the CPU makes of its pixels read back:
@@ -3925,9 +3886,8 @@ mod tests {
 	#[test]
 	fn gui_textures_made_on_the_gpu_hold_what_the_cpu_makes() {
 		let state = FixtureState::new("gui-on-gpu");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu.clone(), assets).expect("a renderer");
+		let renderer = state.renderer();
+		let gpu = renderer.gpu.clone();
 		// the atlas as r-interface's frame target holds it: x the value, y the alpha
 		let (width, height) = (256u32, 260u32);
 		let drawn: Vec<u8> = (0..height).flat_map(|y| (0..width).flat_map(move |x| [x as u8, 255 - x as u8, ((x * 37 + y * 11) % 256) as u8, y.min(255) as u8])).collect();
@@ -3995,23 +3955,6 @@ mod tests {
 		assert!(renderer.gui_uploads.premul_atlas.lock().is_none(), "release_idle must drop cached premultiply atlas bind group");
 	}
 
-	/// A texture's texels, rows unpadded (COPY_SRC).
-	fn read_rgba(gpu: &crate::render::gpu::Gpu, texture: &wgpu::Texture) -> Vec<u8> {
-		let (width, height) = (texture.width(), texture.height());
-		let row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-		let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("test read"), size: u64::from(row * height), usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
-		let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("test read") });
-		encoder.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &buffer, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(height) } }, wgpu::Extent3d { width, height, depth_or_array_layers: 1 });
-		let submitted = gpu.submit([encoder.finish()]);
-		let (sender, mapped) = std::sync::mpsc::channel();
-		buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| {
-			let _ = sender.send(result);
-		});
-		gpu.wait_mapped(submitted, &mapped).unwrap().unwrap();
-		let data = buffer.slice(..).get_mapped_range();
-		data.chunks(row as usize).flat_map(|line| line[..width as usize * 4].to_vec()).collect()
-	}
-
 	#[test]
 	fn gui_images_keep_their_levels_through_files_and_pieces() {
 		// odd sides and several pieces
@@ -4075,12 +4018,12 @@ mod tests {
 		}
 	}
 
-	#[test]
-	fn batches_are_made_frame_by_frame() {
-		let gui = |path: &str| Gui {
+	/// A GUI with nothing in it.
+	fn bare_gui(path: &str, kind: GuiKind) -> Gui {
+		Gui {
 			path: path.into(),
 			referent: rbx_dom_weak::types::Ref::none(),
-			kind: GuiKind::Billboard(crate::scene::guis::BillboardGui { anchor: Vec3::ZERO, half_axes: [Vec3::ZERO; 3], size: [0.0; 4], size_offset: [0.0; 2], camera_offset: Vec3::ZERO, extents_offset: Vec3::ZERO, world_offset: Vec3::ZERO }),
+			kind,
 			content: Arc::new(Vec::new()),
 			dom: None,
 			base_content_hash: 0,
@@ -4090,7 +4033,7 @@ mod tests {
 			brightness: 1.0,
 			always_on_top: false,
 			max_distance: 0.0,
-			clips: true,
+			clips: false,
 			z_index_behavior: 1,
 			viewports: Vec::new(),
 			solid: None,
@@ -4098,7 +4041,13 @@ mod tests {
 			text: None,
 			text_stroke: None,
 			under: 0,
-		};
+		}
+	}
+
+	#[test]
+	fn batches_are_made_frame_by_frame() {
+		let billboard = || GuiKind::Billboard(crate::scene::guis::BillboardGui { anchor: Vec3::ZERO, half_axes: [Vec3::ZERO; 3], size: [0.0; 4], size_offset: [0.0; 2], camera_offset: Vec3::ZERO, extents_offset: Vec3::ZERO, world_offset: Vec3::ZERO });
+		let gui = |path: &str| Gui { clips: true, ..bare_gui(path, billboard()) };
 		let guis: Vec<Gui> = (0..9).map(|index| gui(&format!("Gui{index}"))).collect();
 		let content = Arc::new(Vec::new());
 		let snaps: GuiSnaps = Arc::from([]);
@@ -4137,26 +4086,10 @@ mod tests {
 		let frame = Placement { size: [0.9, 0.0, 0.8, 0.0], position: [0.5, 0.0, 0.5, 0.0], anchor: [0.5, 0.5] };
 		let framed = Framed { camera: [0.0, 0.0, 8.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], fov: 40.0, instance: None, over: Some((Arc::new(vec![1]), 99)), over_local_files: Vec::new(), gradient: None };
 		let gui = Gui {
-			path: "Billboard".into(),
-			referent: rbx_dom_weak::types::Ref::none(),
-			kind: GuiKind::Billboard(billboard),
-			content: Arc::new(Vec::new()),
-			dom: None,
 			base_content_hash: 7,
 			content_hash: 7,
-			local_files: Vec::new(),
-			light_influence: 0.0,
-			brightness: 1.0,
-			always_on_top: false,
-			max_distance: 0.0,
-			clips: false,
-			z_index_behavior: 1,
 			viewports: vec![Viewport { placement: vec![frame], tint: [1.0; 4], scene: Arc::new(Scene::default()), kind: ViewportKind::Framed(framed), corner_radius: None, clips: Vec::new(), rotation: 0.0, frame: rbx_dom_weak::types::Ref::none() }],
-			solid: None,
-			scale_invariant: false,
-			text: None,
-			text_stroke: None,
-			under: 0,
+			..bare_gui("Billboard", GuiKind::Billboard(billboard))
 		};
 		let scene = Scene { guis: vec![gui], ..Default::default() };
 		let request = ViewRequest { width: 1280, height: 720, camera: CameraSpec::LookAt { eye: [0.0, 0.0, -20.0], target: [0.0; 3], fov: 40.0 }, ..Default::default() };
@@ -4196,26 +4129,11 @@ mod tests {
 			frame: rbx_dom_weak::types::Ref::none(),
 		};
 		let gui = |inset: bool| Gui {
-			path: "PlayerGui.View".into(),
-			referent: rbx_dom_weak::types::Ref::none(),
-			kind: GuiKind::Screen(ScreenGui { display_order: -5, area: if inset { ScreenArea::BelowTopBar } else { ScreenArea::Whole } }),
-			content: Arc::new(Vec::new()),
-			dom: None,
 			base_content_hash: 7,
 			content_hash: 7,
-			local_files: Vec::new(),
-			light_influence: 0.0,
-			brightness: 1.0,
-			always_on_top: false,
-			max_distance: 0.0,
 			clips: true,
-			z_index_behavior: 1,
 			viewports: vec![framed([1.0, 0.0, 1.0, 0.0], [0.0; 4]), framed([0.5, 0.0, 1.0, 0.0], [0.5, 0.0, 0.0, 0.0])],
-			solid: None,
-			scale_invariant: false,
-			text: None,
-			text_stroke: None,
-			under: 0,
+			..bare_gui("PlayerGui.View", GuiKind::Screen(ScreenGui { display_order: -5, area: if inset { ScreenArea::BelowTopBar } else { ScreenArea::Whole } }))
 		};
 		// (744 GUI pixels tall: 1440 device pixels are 1.93 a GUI pixel, 112 of them the top bar's in play)
 		for (width, height, inset, whole, half) in [(2560, 1440, false, (1323, 744), (661, 744)), (2560, 1440, true, (1323, 686), (661, 686)), (5120, 1440, false, (2048, 576), (1323, 744))] {
@@ -4250,8 +4168,7 @@ mod tests {
 		// ui-draw/viewportframe-basic, Default and TintOrange. A single full-screen frame
 		// takes the solid path, so the renderer needs no external GUI process or seeded atlas.
 		let state = FixtureState::new("screen-viewport-tint");
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(crate::render::test_gpu(), assets).expect("a renderer");
+		let renderer = state.renderer();
 		let (width, height) = (128u32, 96u32);
 		let request = ViewRequest {
 			width,
@@ -4330,7 +4247,7 @@ mod tests {
 	/// A ScreenGui's ViewportFrame over the whole screen, as a portal arm is drawn: its world through its
 	/// own camera, laid over the finished image at its ScreenGui's place among the others by DisplayOrder;
 	/// a mesh at vertex alpha 0 hides what lies behind it in that world and is a hole through the picture
-	/// to what is under the ScreenGui. Before, the frame drew its background alone (nothing here).
+	/// to what is under the ScreenGui.
 	#[test]
 	fn a_screen_guis_viewport_frame_draws_its_world_over_the_screen() {
 		use crate::render::camera::CameraSpec;
@@ -4339,9 +4256,7 @@ mod tests {
 		use rbx_dom_weak::types::{CFrame, Color3, Content, Enum, Matrix3, UDim, UDim2, Variant, Vector3};
 
 		let state = FixtureState::new("screen-viewport");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let renderer = state.renderer();
 		let mask_mesh = state.path().join("mask.mesh");
 		std::fs::write(&mask_mesh, super::super::vertex_colour_tests::quad_mesh([0, 0, 0, 0])).unwrap();
 		let mask_uri = file_uri(&mask_mesh);
@@ -4372,21 +4287,10 @@ mod tests {
 			assert_eq!(scene.guis.len(), 2, "{:?}", scene.warnings);
 			// (a GUI pixel a pixel: the frame's picture the view's size)
 			let request = ViewRequest { width, height, camera: CameraSpec::LookAt { eye: [0.0, 0.0, 10.0], target: [0.0; 3], fov: 40.0 }, background: super::super::Background::Color([0.0, 0.0, 1.0]), bloom: false, gui_scale: Some(1.0), ..Default::default() };
-			let camera = request.camera.place(None, width, height);
 			// r-interface's images of the two ScreenGuis: the frame's without a background, transparent; the cover's
 			// top half opaque white
-			let mut images = Vec::new();
-			for draw in plan(&scene, &camera, &request) {
-				let (columns, rows) = r_interface::image_size(draw.key.canvas(), draw.key.scale(), draw.key.margin());
-				let cover = scene.guis[draw.gui].path.ends_with("Cover");
-				let rgba: Vec<u8> = (0..rows).flat_map(|row| (0..columns).flat_map(move |_| if cover && row < rows / 2 { [255u8; 4] } else { [0u8; 4] })).collect();
-				images.push((draw.key, Arc::new(GuiImage::from_rgba(columns, rows, rgba).unwrap()), false));
-			}
-			let (mut textures, mut warnings, mut skipped) = (HashMap::new(), Vec::new(), HashMap::new());
-			renderer.upload_guis(images, &mut textures, &mut warnings, &mut skipped);
-			assert!(warnings.is_empty(), "{warnings:?}");
-			let (pending, mut stats) = renderer.submit_views(&scene, std::slice::from_ref(&request), None, None, Some((textures, skipped)), None, None).unwrap();
-			let image = pending.into_iter().next().unwrap().finish(&mut stats).unwrap();
+			let images = filled_images(&scene, &request, &|draw, _, row, rows| if scene.guis[draw.gui].path.ends_with("Cover") && row < rows / 2 { [255; 4] } else { [0; 4] });
+			let (image, stats) = view_with_images(&renderer, &scene, &request, images);
 			// (the world itself is empty: the screen is the background's blue)
 			assert!(stats.warnings.iter().all(|warning| warning.starts_with("nothing to frame")), "{:?}", stats.warnings);
 			image.rgba
@@ -4415,13 +4319,11 @@ mod tests {
 			assert!(if cover_over { white(plate) } else { red(plate) }, "{case}: the plate under the cover {plate:?}");
 			assert!(white(at(&image, 1.0, 1.0)), "{case}: the mask's hole over the cover {:?}", at(&image, 1.0, 1.0));
 		}
-		drop(renderer);
 	}
 
 	/// A ScreenGui's ViewportFrame turned by its Rotation turns its picture with it, about the frame's centre, and
 	/// its UIGradient mixes colours in squared values (fixtures/screen-guis.luau "vp-rotation" and "vp-shape" in a
-	/// Roblox client: the turned frame 80.0 -> 99.2 % within 2 of 255, the gradient 15.6 -> 99.6 %). Before, the
-	/// picture stayed upright and the gradient mixed plainly.
+	/// Roblox client: the turned frame 80.0 -> 99.2 % within 2 of 255, the gradient 15.6 -> 99.6 %).
 	#[test]
 	fn a_screen_guis_viewport_frame_turns_its_picture_and_mixes_its_gradient_as_a_client() {
 		use crate::render::camera::CameraSpec;
@@ -4430,9 +4332,7 @@ mod tests {
 		use rbx_dom_weak::types::{CFrame, Color3, ColorSequence, ColorSequenceKeypoint, Enum, Matrix3, UDim, UDim2, Variant, Vector3};
 
 		let state = FixtureState::new("screen-viewport-turn");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let renderer = state.renderer();
 		let (width, height) = (160u32, 160u32);
 		// a frame 80 x 20 GUI pixels at the view's centre, holding a white plate wider than its picture under white
 		// ambient light; turned 90 degrees, or shaded by a red-to-white UIGradient
@@ -4462,17 +4362,8 @@ mod tests {
 			let scene = crate::scene::extract::extract(&model.into_document());
 			assert_eq!(scene.guis.len(), 1, "{:?}", scene.warnings);
 			let request = ViewRequest { width, height, camera: CameraSpec::LookAt { eye: [0.0, 0.0, 10.0], target: [0.0; 3], fov: 40.0 }, background: super::super::Background::Color([0.0, 0.0, 1.0]), bloom: false, gui_scale: Some(1.0), ..Default::default() };
-			let camera = request.camera.place(None, width, height);
 			// r-interface's image of the ScreenGui: nothing of its own (the frame has no background)
-			let mut images = Vec::new();
-			for draw in plan(&scene, &camera, &request) {
-				let (columns, rows) = r_interface::image_size(draw.key.canvas(), draw.key.scale(), draw.key.margin());
-				images.push((draw.key, Arc::new(GuiImage::from_rgba(columns, rows, vec![0u8; (columns * rows * 4) as usize]).unwrap()), false));
-			}
-			let (mut textures, mut warnings, mut skipped) = (HashMap::new(), Vec::new(), HashMap::new());
-			renderer.upload_guis(images, &mut textures, &mut warnings, &mut skipped);
-			let (pending, mut stats) = renderer.submit_views(&scene, std::slice::from_ref(&request), None, None, Some((textures, skipped)), None, None).unwrap();
-			pending.into_iter().next().unwrap().finish(&mut stats).unwrap().rgba
+			view_with_images(&renderer, &scene, &request, filled_images(&scene, &request, &|_, _, _, _| [0; 4])).0.rgba
 		};
 		let at = |image: &[u8], x: u32, y: u32| -> [u8; 3] {
 			let index = ((y * width + x) * 4) as usize;
@@ -4489,7 +4380,6 @@ mod tests {
 		let shaded = draw(0.0, true);
 		let quarter = at(&shaded, 60, 80);
 		assert!(quarter[0] > 230 && (110..=145).contains(&quarter[1]), "a quarter across the gradient: {quarter:?}");
-		drop(renderer);
 	}
 
 	/// A 64 x 64 view filled by a ScreenGui's ViewportFrame (transparent background, over black) whose camera at
@@ -4502,9 +4392,7 @@ mod tests {
 		use rbx_dom_weak::types::{CFrame, Color3, Enum, Matrix3, UDim, UDim2, Variant, Vector3};
 
 		let state = FixtureState::new(name);
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let renderer = state.renderer();
 		let (width, height) = (64u32, 64u32);
 		let mut model = ModelBuilder::new("Scene");
 		let player_gui = model.child(model.model, InstanceBuilder::new("PlayerGui").with_name("PlayerGui"));
@@ -4526,18 +4414,7 @@ mod tests {
 		model.set(frame, "CurrentCamera", Variant::Ref(camera));
 		let scene = crate::scene::extract::extract(&model.into_document());
 		let request = ViewRequest { width, height, camera: CameraSpec::LookAt { eye: [0.0, 0.0, 10.0], target: [0.0; 3], fov: 40.0 }, background: super::super::Background::Color([0.0, 0.0, 0.0]), bloom: false, gui_scale: Some(1.0), ..Default::default() };
-		let place = request.camera.place(None, width, height);
-		let mut images = Vec::new();
-		for draw in plan(&scene, &place, &request) {
-			let (columns, rows) = r_interface::image_size(draw.key.canvas(), draw.key.scale(), draw.key.margin());
-			images.push((draw.key, Arc::new(GuiImage::from_rgba(columns, rows, vec![0u8; (columns * rows * 4) as usize]).unwrap()), false));
-		}
-		let (mut textures, mut warnings, mut skipped) = (HashMap::new(), Vec::new(), HashMap::new());
-		renderer.upload_guis(images, &mut textures, &mut warnings, &mut skipped);
-		let (pending, mut stats) = renderer.submit_views(&scene, std::slice::from_ref(&request), None, None, Some((textures, skipped)), None, None).unwrap();
-		let image = pending.into_iter().next().unwrap().finish(&mut stats).unwrap().rgba;
-		drop(renderer);
-		image
+		view_with_images(&renderer, &scene, &request, filled_images(&scene, &request, &|_, _, _, _| [0; 4])).0.rgba
 	}
 
 	/// A part of `size` at `z`, of `color`, `material` and Transparency `transparency`, facing the frame's camera.
@@ -4634,7 +4511,6 @@ mod tests {
 			};
 			assert!(draw.overlay && draw.screen.is_none() && draw.tag == Some((size, TagPart::NameAndBar)), "at {distance}: {:?}", draw.tag);
 			assert!((1.0 - draw.params[2] - opacity).abs() < 0.01, "at {distance}: opacity {}", 1.0 - draw.params[2]);
-			// the canvas's centre on the point 1.5 studs over the head, on a whole pixel
 			assert_eq!(draw.key.canvas(), tag.canvases[size]);
 		}
 		// fading: the name in a content of its own, its text at 0.6 (in 64ths) and its edge at 0.6 twice over, the bar in two layers
@@ -4969,28 +4845,7 @@ mod tests {
 		use crate::scene::guis::BillboardGui;
 
 		let billboard = BillboardGui { anchor: Vec3::ZERO, half_axes: [Vec3::ZERO; 3], size: [24.0, 0.0, 12.0, 0.0], size_offset: [0.0; 2], camera_offset: Vec3::ZERO, extents_offset: Vec3::ZERO, world_offset: Vec3::ZERO };
-		let gui = Gui {
-			path: "Billboard".into(),
-			referent: rbx_dom_weak::types::Ref::none(),
-			kind: GuiKind::Billboard(billboard),
-			content: Arc::new(Vec::new()),
-			dom: None,
-			base_content_hash: 7,
-			content_hash: 7,
-			local_files: Vec::new(),
-			light_influence: 0.0,
-			brightness: 1.0,
-			always_on_top: false,
-			max_distance: 0.0,
-			clips: false,
-			z_index_behavior: 1,
-			viewports: Vec::new(),
-			solid: None,
-			scale_invariant: false,
-			text: None,
-			text_stroke: None,
-			under: 0,
-		};
+		let gui = Gui { base_content_hash: 7, content_hash: 7, ..bare_gui("Billboard", GuiKind::Billboard(billboard)) };
 		let scene = Scene { guis: vec![gui], ..Default::default() };
 		let request = ViewRequest { width: 1644, height: 1116, camera: CameraSpec::LookAt { eye: [0.0, 0.0, -8.0], target: [0.0; 3], fov: 70.0 }, ..Default::default() };
 		let camera = request.camera.place(None, request.width, request.height);
@@ -5015,26 +4870,9 @@ mod tests {
 		use crate::scene::guis::ScreenGui;
 
 		let screen = |name: &str, display_order: i32, area: ScreenArea| Gui {
-			path: format!("PlayerGui.{name}"),
-			referent: rbx_dom_weak::types::Ref::none(),
-			kind: GuiKind::Screen(ScreenGui { display_order, area }),
-			content: Arc::new(Vec::new()),
-			dom: None,
 			base_content_hash: display_order as u64,
 			content_hash: display_order as u64,
-			local_files: Vec::new(),
-			light_influence: 0.0,
-			brightness: 1.0,
-			always_on_top: false,
-			max_distance: 0.0,
-			clips: false,
-			z_index_behavior: 1,
-			viewports: Vec::new(),
-			solid: None,
-			scale_invariant: false,
-			text: None,
-			text_stroke: None,
-			under: 0,
+			..bare_gui(&format!("PlayerGui.{name}"), GuiKind::Screen(ScreenGui { display_order, area }))
 		};
 		let request = ViewRequest { width: 1572, height: 862, supersample: 2, camera: CameraSpec::LookAt { eye: [2040.0, 2050.0, 2000.0], target: [2048.0; 3], fov: 70.0 }, ..Default::default() };
 		let camera = request.camera.place(None, request.width, request.height);
@@ -5197,38 +5035,7 @@ mod tests {
 	/// skip reason once recovered.
 	#[test]
 	fn draw_time_retries_gui_that_failed_transiently_during_prefetch() {
-		use std::sync::Arc;
-
-		use crate::render::camera::CameraSpec;
-		use crate::render::{Background, Renderer, ViewRequest};
-		use crate::scene::build::{ModelBuilder, PartSpec};
-		use rbx_dom_weak::InstanceBuilder;
-		use rbx_dom_weak::types::Enum;
-
-		let fixture = FixtureState::new("gui-retry");
-		let dir = fixture.path();
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(dir) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
-
-		let mut model = ModelBuilder::new("RetryGui");
-		let part = model.part(&PartSpec { name: "Board".into(), size: Vec3::new(4.0, 4.0, 1.0), ..Default::default() });
-		let gui = model.child(part, InstanceBuilder::new("SurfaceGui").with_name("Sign").with_property("Face", Enum::from_u32(5)));
-		model.child(gui, InstanceBuilder::new("Frame").with_property("BackgroundTransparency", 0.0f32));
-		let scene = crate::scene::extract::extract(&model.into_document());
-		let view = ViewRequest {
-			width: 64,
-			height: 64,
-			msaa: 1,
-			bloom: false,
-			background: Background::Color([0.0, 0.0, 0.0]),
-			camera: CameraSpec::LookAt { eye: [0.0, 0.0, -10.0], target: [0.0; 3], fov: 50.0 },
-			..Default::default()
-		};
-		let camera = view.camera.place(scene.bounds(), view.width, view.height);
-		let draws = plan(&scene, &camera, &view);
-		assert_eq!(draws.len(), 1);
-		let key = draws[0].key;
+		let (_fixture, renderer, scene, view, key) = sign("RetryGui");
 
 		// Populate the renderer's GPU GUI cache as if the transient failure resolved before draw time.
 		let image = Arc::new(GuiImage::from_rgba(4, 4, vec![255u8; 4 * 4 * 4]).unwrap());
@@ -5269,31 +5076,6 @@ mod tests {
 			assert_eq!(stats.gui_report.skipped.len(), 1);
 			assert_eq!(stats.gui_report.skipped[0].reason, cause);
 		}
-
-		// `warn_invalid_r_interface_once` emits one warning per distinct invalid-R_OBJECT_R_INTERFACE cause across many frames.
-		struct NoteSink(parking_lot::Mutex<Vec<String>>);
-		impl crate::Caller for NoteSink {
-			fn hear(&self, text: &str) {
-				self.0.lock().push(text.to_string());
-			}
-			fn gone(&self) -> bool {
-				false
-			}
-			fn setting(&self, _name: &str) -> Option<String> {
-				None
-			}
-		}
-		let sink = std::rc::Rc::new(NoteSink(parking_lot::Mutex::new(Vec::new())));
-		let mut report = crate::scene::guis::GuiReport::default();
-		report.record_skipped("Board.Sign", "R_OBJECT_R_INTERFACE points at /stale/r-interface, which is neither an r-interface program nor an r-interface checkout (expected cli/r-interface.mjs)");
-		let mut warned = std::collections::HashSet::new();
-		crate::for_caller(sink.clone(), || {
-			for _ in 0..10 {
-				warn_invalid_r_interface_once(&mut warned, &report);
-			}
-		});
-		assert_eq!(sink.0.lock().len(), 1, "invalid R_OBJECT_R_INTERFACE must warn once per run per cause, got: {:?}", *sink.0.lock());
-
 	}
 
 	#[test]
@@ -5397,8 +5179,7 @@ mod tests {
 		use rbx_dom_weak::types::{Enum, Vector2};
 
 		let state = FixtureState::new("gui-depth-samples");
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(crate::render::test_gpu(), assets).unwrap();
+		let renderer = state.renderer();
 		// At focal length 64 the clear holder fills the view from 8 studs away. A black
 		// plate 4 studs away covers [32.5, 95.5) on both axes, in front of the red square.
 		let mut model = ModelBuilder::new("Mask");
@@ -5444,7 +5225,6 @@ mod tests {
 			let request = ViewRequest { quality: Some(quality), msaa: cap, ..base.clone() };
 			let samples = super::super::view_samples(&request, renderer.two_samples);
 			assert_eq!(samples, expected_samples);
-			eprintln!("Q{quality}, cap {cap}, window={window}: {samples}x");
 			let (pending, mut stats) = renderer.submit_views(scene, std::slice::from_ref(&request), None, None, Some((textures.clone(), skipped.clone())), None, None).unwrap();
 			let view = pending.into_iter().next().unwrap().finish(&mut stats).unwrap();
 			let red = |x: usize, y: usize| view.rgba[(128 * y + x) * 4];
@@ -5487,8 +5267,7 @@ mod tests {
 	/// What a Roblox client shows of GUIs in the world (fixtures/world-guis.luau; notes/render.md "GUIs"): a SurfaceGui
 	/// facing the sun takes it with GlobalShadows on as without them, a PointLight lights a SurfaceGui beside it, a
 	/// billboard seen against the sun takes 0.41 of it from behind with GlobalShadows on, and a SurfaceGui seen smaller
-	/// than its image shows the coverage of 4x MSAA samples, not filtered texels. Before, the first and third were
-	/// black (GUIs took no sun with GlobalShadows, none from behind), the second unlit and the last filtered.
+	/// than its image shows the coverage of 4x MSAA samples, not filtered texels.
 	#[test]
 	fn guis_in_the_world_are_lit_and_sampled_as_a_client_draws_them() {
 		use crate::render::camera::CameraSpec;
@@ -5497,9 +5276,7 @@ mod tests {
 		use rbx_dom_weak::types::{Color3, Enum, UDim, UDim2, Vector2};
 
 		let state = FixtureState::new("world-gui");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let renderer = state.renderer();
 		let sun = crate::render::environment::sun_direction(14.5, 0.0);
 		// the sun alone (Brightness 2) or nothing at all, no fog
 		let lighting = |scene: &mut Scene, brightness: f32, global_shadows: bool| {
@@ -5510,19 +5287,9 @@ mod tests {
 		};
 		// the view of `scene` with each GUI's image filled by `fill(column, row)`
 		let draw = |scene: &Scene, request: &ViewRequest, fill: &dyn Fn(u32, u32) -> [u8; 4]| -> super::super::ViewImage {
-			let camera = request.camera.place(None, request.width, request.height);
-			let mut images = Vec::new();
-			for draw in plan(scene, &camera, request) {
-				let (columns, rows) = r_interface::image_size(draw.key.canvas(), draw.key.scale(), draw.key.margin());
-				let rgba: Vec<u8> = (0..rows).flat_map(|row| (0..columns).flat_map(move |column| fill(column, row))).collect();
-				images.push((draw.key, Arc::new(GuiImage::from_rgba(columns, rows, rgba).unwrap()), false));
-			}
+			let images = filled_images(scene, request, &|_, column, row, _| fill(column, row));
 			assert!(!images.is_empty(), "the GUI is planned");
-			let (mut textures, mut warnings, mut skipped) = (HashMap::new(), Vec::new(), HashMap::new());
-			renderer.upload_guis(images, &mut textures, &mut warnings, &mut skipped);
-			assert!(warnings.is_empty(), "{warnings:?}");
-			let (pending, mut stats) = renderer.submit_views(scene, std::slice::from_ref(request), None, None, Some((textures, skipped)), None, None).unwrap();
-			pending.into_iter().next().unwrap().finish(&mut stats).unwrap()
+			view_with_images(&renderer, scene, request, images).0
 		};
 		// the mean red level of the 3 x 3 pixels round where `at` lands in the view
 		let level = |image: &super::super::ViewImage, request: &ViewRequest, at: Vec3| -> f32 {
@@ -5709,8 +5476,6 @@ mod tests {
 			let dark: Vec<f32> = [0.03f32, 0.1, 0.2, 0.3].iter().map(|u| level(&image, &request, centre + Vec3::new((0.5 - u) * 6.0, 0.0, -0.25))).filter(|level| *level < 150.0).collect();
 			assert!(dark.is_empty(), "{distance} studs off at 75 degrees: the face shows through the GUI's near side ({dark:?})");
 		}
-
-		drop(renderer);
 	}
 
 	/// GPU `gui_composite.wgsl` must produce byte-exact RGBA matching CPU `composite_overlays`
@@ -5719,9 +5484,7 @@ mod tests {
 	#[test]
 	fn gpu_gui_composite_matches_cpu_composite_byte_for_byte() {
 		let state = FixtureState::new("gui-composite");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let renderer = state.renderer();
 		let device = &renderer.gpu.device;
 		let queue = &renderer.gpu.queue;
 		let (width, height) = (64u32, 64u32);
@@ -5789,68 +5552,17 @@ mod tests {
 			view_formats: &[],
 		});
 		let base_view = base_tex.create_view(&Default::default());
-		let overlay_view = overlay_tex.create_view(&Default::default());
 		let out_view = out_tex.create_view(&Default::default());
-		let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-			label: Some("test gui composite"),
-			layout: &renderer.guis.composite_layout,
-			entries: &[
-				wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&base_view) },
-				wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&overlay_view) },
-			],
-		});
-		let bytes_per_row = width * 4;
-		let readback = device.create_buffer(&wgpu::BufferDescriptor {
-			label: Some("test readback"),
-			size: (bytes_per_row * height) as u64,
-			usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-			mapped_at_creation: false,
-		});
 		let mut encoder = device.create_command_encoder(&Default::default());
-		{
-			let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-				label: Some("test gui composite pass"),
-				color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-					view: &out_view,
-					depth_slice: None,
-					resolve_target: None,
-					ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-				})],
-				..Default::default()
-			});
-			pass.set_pipeline(renderer.guis.composite());
-			pass.set_bind_group(0, &group, &[]);
-			pass.draw(0..3, 0..1);
-		}
-		encoder.copy_texture_to_buffer(
-			wgpu::TexelCopyTextureInfo { texture: &out_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-			wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bytes_per_row), rows_per_image: Some(height) } },
-			wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-		);
-		let submission = queue.submit([encoder.finish()]);
-		let slice = readback.slice(..);
-		let (tx, rx) = std::sync::mpsc::channel();
-		slice.map_async(wgpu::MapMode::Read, move |res| {
-			let _ = tx.send(res);
-		});
-		let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(submission), timeout: None });
-		rx.recv().unwrap().unwrap();
-		let gpu_rgba = slice.get_mapped_range().to_vec();
-		readback.unmap();
+		renderer.composite_overlay_layer(&mut encoder, &base_view, &overlay_tex, &out_view, &super::super::profile::Profile::new(&renderer.gpu));
+		queue.submit([encoder.finish()]);
+		let gpu_rgba = read_rgba(&renderer.gpu, &out_tex);
 
 		let mut cpu_rgba = base;
 		composite_overlays(&mut cpu_rgba, &overlay);
-		let mut max_diff = 0u8;
-		let mut diffs = 0usize;
-		for (a, b) in gpu_rgba.iter().zip(cpu_rgba.iter()) {
-			let d = a.abs_diff(*b);
-			if d > 0 {
-				diffs += 1;
-				max_diff = max_diff.max(d);
-			}
-		}
-		assert_eq!(diffs, 0, "GPU gui_composite differed from CPU composite_overlays on {diffs} channels (max_diff={max_diff})");
-		drop(renderer);
+		assert_eq!(gpu_rgba.len(), cpu_rgba.len());
+		let first = gpu_rgba.chunks_exact(4).zip(cpu_rgba.chunks_exact(4)).position(|(gpu, cpu)| gpu != cpu);
+		assert!(first.is_none(), "texel {} differs: {:?} on the GPU, {:?} on the CPU", first.unwrap_or(0), &gpu_rgba[first.unwrap_or(0) * 4..][..4], &cpu_rgba[first.unwrap_or(0) * 4..][..4]);
 	}
 
 	/// Hold a real cache insertion across window draws. The normal resolver joins
@@ -5864,9 +5576,7 @@ mod tests {
 		use std::sync::mpsc;
 
 		let fixture = FixtureState::new("window-guis");
-		let dir = fixture.path();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(dir) });
-		let renderer = Renderer::new(crate::render::test_gpu(), assets).unwrap();
+		let renderer = fixture.renderer();
 		let mut model = ModelBuilder::new("Displays");
 		let part = model.part(&PartSpec { size: Vec3::new(4.0, 4.0, 1.0), transparency: 1.0, ..Default::default() });
 		let gui = model.child(part, InstanceBuilder::new("SurfaceGui").with_property("Face", Enum::from_u32(5)).with_property("AlwaysOnTop", true));
@@ -5935,27 +5645,10 @@ mod tests {
 	/// image and overlay of one moment, its world the current one.
 	#[test]
 	fn window_keeps_a_viewport_display_between_atlases() {
-		use crate::render::camera::CameraSpec;
-		use crate::scene::build::{ModelBuilder, PartSpec};
 		use crate::scene::guis::{Framed, Placement, Viewport, ViewportKind};
-		use rbx_dom_weak::{InstanceBuilder, types::Enum};
 		use std::sync::mpsc;
 
-		let fixture = FixtureState::new("viewport-display");
-		let dir = fixture.path();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(dir) });
-		let renderer = Renderer::new(crate::render::test_gpu(), assets).unwrap();
-		let mut model = ModelBuilder::new("Displays");
-		let part = model.part(&PartSpec { size: Vec3::new(4.0, 4.0, 1.0), ..Default::default() });
-		model.child(part, InstanceBuilder::new("SurfaceGui").with_property("Face", Enum::from_u32(5)));
-		let mut scene = crate::scene::extract::extract(&model.into_document());
-		let view = ViewRequest {
-			width: 64,
-			height: 64,
-			camera: CameraSpec::LookAt { eye: [0.0, 0.0, -10.0], target: [0.0; 3], fov: 50.0 },
-			..Default::default()
-		};
-		let camera = view.camera.place(None, 64, 64);
+		let (_fixture, renderer, mut scene, view, camera) = display("viewport-display");
 		let image = || Arc::new(GuiImage::from_rgba(1, 1, vec![255; 4]).unwrap());
 		// (each frame itself, the same from draw to draw)
 		let ids = [rbx_dom_weak::types::Ref::new(), rbx_dom_weak::types::Ref::new()];
@@ -6005,26 +5698,9 @@ mod tests {
 	/// stays up in a window, and is not asked for again, until its GUI changes.
 	#[test]
 	fn window_holds_an_image_the_cache_does_not_keep() {
-		use crate::render::camera::CameraSpec;
-		use crate::scene::build::{ModelBuilder, PartSpec};
-		use rbx_dom_weak::{InstanceBuilder, types::Enum};
 		use std::sync::mpsc;
 
-		let fixture = FixtureState::new("unkept-gui");
-		let dir = fixture.path();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(dir) });
-		let renderer = Renderer::new(crate::render::test_gpu(), assets).unwrap();
-		let mut model = ModelBuilder::new("Displays");
-		let part = model.part(&PartSpec { size: Vec3::new(4.0, 4.0, 1.0), ..Default::default() });
-		model.child(part, InstanceBuilder::new("SurfaceGui").with_property("Face", Enum::from_u32(5)));
-		let mut scene = crate::scene::extract::extract(&model.into_document());
-		let view = ViewRequest {
-			width: 64,
-			height: 64,
-			camera: CameraSpec::LookAt { eye: [0.0, 0.0, -10.0], target: [0.0; 3], fov: 50.0 },
-			..Default::default()
-		};
-		let camera = view.camera.place(None, 64, 64);
+		let (_fixture, renderer, mut scene, view, camera) = display("unkept-gui");
 		let loads = super::super::streaming::Loads::default();
 		let mut window = WindowGuis::default();
 		let now = Instant::now();
@@ -6057,26 +5733,9 @@ mod tests {
 	/// fails stays through the age limit but never beyond it.
 	#[test]
 	fn window_publishes_intermediate_animation_frames() {
-		use crate::render::camera::CameraSpec;
-		use crate::scene::build::{ModelBuilder, PartSpec};
-		use rbx_dom_weak::{InstanceBuilder, types::Enum};
 		use std::sync::mpsc;
 
-		let fixture = FixtureState::new("gui-animation");
-		let dir = fixture.path();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(dir) });
-		let renderer = Renderer::new(crate::render::test_gpu(), assets).unwrap();
-		let mut model = ModelBuilder::new("Displays");
-		let part = model.part(&PartSpec { size: Vec3::new(4.0, 4.0, 1.0), ..Default::default() });
-		model.child(part, InstanceBuilder::new("SurfaceGui").with_property("Face", Enum::from_u32(5)));
-		let mut scene = crate::scene::extract::extract(&model.into_document());
-		let view = ViewRequest {
-			width: 64,
-			height: 64,
-			camera: CameraSpec::LookAt { eye: [0.0, 0.0, -10.0], target: [0.0; 3], fov: 50.0 },
-			..Default::default()
-		};
-		let camera = view.camera.place(None, 64, 64);
+		let (_fixture, renderer, mut scene, view, camera) = display("gui-animation");
 		let loads = super::super::streaming::Loads::default();
 		let mut window = WindowGuis::default();
 		let mut now = Instant::now();
@@ -6125,41 +5784,14 @@ mod tests {
 	/// `kick_world_guis` + `render_kept_with_guis` must produce byte-exact RGBA matching `render_kept`.
 	#[test]
 	fn kick_world_guis_matches_render_kept_byte_for_byte() {
-		use std::sync::Arc;
+		use crate::render::ClipKept;
 
-		use crate::render::camera::CameraSpec;
-		use crate::render::{Background, ClipKept, Renderer, ViewRequest};
-		use crate::scene::build::{ModelBuilder, PartSpec};
-		use rbx_dom_weak::InstanceBuilder;
-		use rbx_dom_weak::types::Enum;
-
-		let fixture = FixtureState::new("kick-world-guis");
-		let dir = fixture.path();
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(dir) });
-		let renderer = Arc::new(Renderer::new(gpu, assets).expect("a renderer"));
-
-		let mut model = ModelBuilder::new("KickGui");
-		let part = model.part(&PartSpec { name: "Board".into(), size: Vec3::new(4.0, 4.0, 1.0), ..Default::default() });
-		let gui = model.child(part, InstanceBuilder::new("SurfaceGui").with_name("Sign").with_property("Face", Enum::from_u32(5)));
-		model.child(gui, InstanceBuilder::new("Frame").with_property("BackgroundTransparency", 0.0f32));
-		let scene = crate::scene::extract::extract(&model.into_document());
+		let (_fixture, renderer, scene, view, key) = sign("KickGui");
+		let renderer = Arc::new(renderer);
 		assert!(scene.guis[0].dom.is_some(), "SurfaceGui keeps its pruned GuiDom");
-		let view = ViewRequest {
-			width: 64,
-			height: 64,
-			msaa: 1,
-			bloom: false,
-			background: Background::Color([0.0, 0.0, 0.0]),
-			camera: CameraSpec::LookAt { eye: [0.0, 0.0, -10.0], target: [0.0; 3], fov: 50.0 },
-			..Default::default()
-		};
-		let camera = view.camera.place(scene.bounds(), view.width, view.height);
-		let draws = plan(&scene, &camera, &view);
-		assert_eq!(draws.len(), 1);
 		let image = Arc::new(GuiImage::from_rgba(4, 4, [200u8, 120, 60, 255].repeat(16)).unwrap());
 		let (mut textures, mut warn, mut skipped) = (GuiTextures::new(), Vec::new(), HashMap::new());
-		renderer.upload_guis(vec![(draws[0].key, image, true)], &mut textures, &mut warn, &mut skipped);
+		renderer.upload_guis(vec![(key, image, true)], &mut textures, &mut warn, &mut skipped);
 		assert!(warn.is_empty(), "{warn:?}");
 
 		let kept_a = ClipKept::new();
@@ -6171,28 +5803,22 @@ mod tests {
 		assert_eq!(stats_a.guis, 1);
 		assert_eq!(stats_b.guis, 1);
 		assert_eq!(imgs_a[0].rgba, imgs_b[0].rgba, "kick_world_guis must match render_kept byte-for-byte");
-
-		drop(renderer);
 	}
 
 	/// A kept image (ViewRequest::texture: r-interface play's window draws the world so) shows its AlwaysOnTop SurfaceGui as the
-	/// same view read back does, pixel for pixel. Before, a kept image left the AlwaysOnTop layer out: a board of
-	/// AlwaysOnTop SurfaceGuis drew in a screenshot and never in r-interface play's window.
+	/// same view read back does, pixel for pixel.
 	#[test]
 	fn a_kept_image_shows_its_always_on_top_guis_as_a_read_back_one() {
 		use std::sync::Arc;
 
 		use crate::render::camera::CameraSpec;
-		use crate::render::{Background, ClipKept, Renderer, ViewRequest};
+		use crate::render::{Background, ClipKept, ViewRequest};
 		use crate::scene::build::{ModelBuilder, PartSpec};
 		use rbx_dom_weak::InstanceBuilder;
 		use rbx_dom_weak::types::Enum;
 
 		let fixture = FixtureState::new("kept-overlay");
-		let dir = fixture.path();
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(dir) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let renderer = fixture.renderer();
 		let mut model = ModelBuilder::new("Board");
 		let part = model.part(&PartSpec { name: "Hex".into(), size: Vec3::new(4.0, 4.0, 1.0), transparency: 1.0, ..Default::default() });
 		let gui = model.child(part, InstanceBuilder::new("SurfaceGui").with_name("Hex").with_property("Face", Enum::from_u32(5)).with_property("AlwaysOnTop", true));
@@ -6223,15 +5849,6 @@ mod tests {
 		assert!(read[0].rgba.chunks_exact(4).any(|pixel| pixel[..3] != [0, 0, 0]), "the GUI is in the read-back image (the part is see-through, the sky black)");
 		assert_eq!(shown, read[0].rgba, "the kept image shows what the read-back one does");
 		renderer.give_back(texture);
-		drop(renderer);
-	}
-
-	#[test]
-	fn direct_in_memory_batches_stay_on_caller_thread() {
-		assert!(draw_batches_on_caller(true, true));
-		assert!(!draw_batches_on_caller(true, false));
-		assert!(!draw_batches_on_caller(false, true));
-		assert!(!draw_batches_on_caller(false, false));
 	}
 
 	/// Where a frame of [`laid_out_frames`] has its background drawn (x, y, width, height in GUI pixels), the UIScale over it,
@@ -6392,14 +6009,12 @@ mod tests {
 
 	/// A framed ViewportFrame's world is drawn where the GUI's image says r-interface laid the frame out (gui_files::Frames),
 	/// which is where its background is in that image: a UIListLayout's or UIGridLayout's slot, inside a UIPadding, at a
-	/// UIScale's size, at a UIAspectRatioConstraint's, in an AutomaticSize holder. Before, each world went where the frame's
-	/// own Size, Position and AnchorPoint put it: a list's two worlds in its first slot, a scaled frame's at full size. The
+	/// UIScale's size, at a UIAspectRatioConstraint's, in an AutomaticSize holder. The
 	/// images here are the test's own, with the backgrounds where the layout objects' documented rules put them.
 	#[test]
 	fn a_framed_world_is_drawn_where_its_guis_image_laid_its_frame_out() {
 		let state = FixtureState::new("laid-frames");
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(crate::render::test_gpu(), assets).expect("a renderer");
+		let renderer = state.renderer();
 		let request = laid_out_view();
 		let camera = request.camera.place(None, request.width, request.height);
 		for case in LAID_OUT_CASES {
@@ -6422,15 +6037,10 @@ mod tests {
 					images.push((key, Arc::new(image), false));
 				}
 			}
-			let (mut textures, mut warnings, mut skipped) = (HashMap::new(), Vec::new(), HashMap::new());
-			renderer.upload_guis(images, &mut textures, &mut warnings, &mut skipped);
-			assert!(warnings.is_empty(), "{case}: {warnings:?}");
-			let (pending, mut stats) = renderer.submit_views(&scene, std::slice::from_ref(&request), None, None, Some((textures, skipped)), None, None).unwrap();
-			let image = pending.into_iter().next().unwrap().finish(&mut stats).unwrap();
+			let (image, stats) = view_with_images(&renderer, &scene, &request, images);
 			assert!(stats.warnings.iter().all(|warning| warning.starts_with("nothing to frame")), "{case}: {:?}", stats.warnings);
 			assert_worlds_on_backdrops(&image.rgba, &expected, case);
 		}
-		drop(renderer);
 	}
 
 	/// The same scenes drawn through the r-interface R_OBJECT_R_INTERFACE names: each world's rect is the rect r-interface drew
@@ -6448,8 +6058,7 @@ mod tests {
 			return;
 		};
 		let state = FixtureState::new("laid-frames-r-interface");
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(crate::render::test_gpu(), assets).expect("a renderer");
+		let renderer = state.renderer();
 		let request = laid_out_view();
 		let camera = request.camera.place(None, request.width, request.height);
 		let grey = |p: &[u8]| (p[0] as i32 - p[1] as i32).abs() < 10 && (p[1] as i32 - p[2] as i32).abs() < 10 && (100..160).contains(&p[0]);
@@ -6492,6 +6101,5 @@ mod tests {
 			}
 			assert_worlds_on_backdrops(rgba, &expected, case);
 		}
-		drop(renderer);
 	}
 }

@@ -45,5 +45,6 @@ fn captures_are_keyed_on_their_quality() {
 	assert_eq!(path(Some(None)), path(Some(None)));
 	assert_ne!(path(Some(None)), path(None), "not keyed on the quality");
 	assert_ne!(path(Some(None)), path(at(4)));
+	assert_ne!(path(Some(None)), path(at(21)), "not keyed on the level of detail");
 	assert_ne!(path(at(21)), path(at(4)));
 }

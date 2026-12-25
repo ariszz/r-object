@@ -62,19 +62,6 @@ pub fn has_tag(instance: &rbx_dom_weak::Instance, tag: &str) -> bool {
 	}
 }
 
-fn attribute(instance: &rbx_dom_weak::Instance, name: &str) -> Option<f32> {
-	match instance.properties.get(&rbx_dom_weak::ustr("Attributes")) {
-		Some(Variant::Attributes(attributes)) => match attributes.get(name)? {
-			Variant::Float64(value) => Some(*value as f32),
-			Variant::Float32(value) => Some(*value),
-			Variant::Int32(value) => Some(*value as f32),
-			Variant::Int64(value) => Some(*value as f32),
-			_ => None,
-		},
-		_ => None,
-	}
-}
-
 /// The `CameraFollow` part holding `referent` (an emitter, beam or attachment at or under it): its
 /// nearest BasePart, when tagged.
 pub fn of(document: &Document, referent: Ref) -> Option<Follow> {
@@ -88,9 +75,9 @@ pub fn of(document: &Document, referent: Ref) -> Option<Follow> {
 			let origin = props::cframe(current, "CFrame").map(|cframe| Vec3::from(cframe.translation))?;
 			return Some(Follow {
 				origin,
-				ahead: attribute(current, "CameraFollowAhead").unwrap_or(0.0),
-				height: attribute(current, "CameraFollowHeight"),
-				radius: attribute(current, "CameraFollowRadius"),
+				ahead: props::attribute_number(current, "CameraFollowAhead").unwrap_or(0.0),
+				height: props::attribute_number(current, "CameraFollowHeight"),
+				radius: props::attribute_number(current, "CameraFollowRadius"),
 				levels,
 			});
 		}

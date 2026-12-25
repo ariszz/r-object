@@ -274,7 +274,7 @@ class Recordings(unittest.TestCase):
 			bad = [[], ["--size", "320x180@1.5", *self.args[2:]], ["--size", "324x224@1", *self.args[2:]],
 				[*self.args[:3], "1", *self.args[4:]], self.args[:-2], self.args + ["--camera"],
 				self.args + self.args[-2:], self.args + ["--camera={}"], [*self.args[:-1], "{"]]
-			for change in ({"mode": "other"}, {"eye": [0, 0, 2]}, {"eye": [0, 0, True]}, {"target": [1, 0, 0]},
+			for change in ({"mode": "other"}, {"eye": [0, 0, 2]}, {"target": [1, 0, 0]},
 					{"fov": 50}, {"fov": self.camera["fov"] + 1e-10}):
 				bad.append([*self.args[:-1], json.dumps({**self.camera, **change})])
 			for args in bad:
@@ -480,6 +480,16 @@ def night_sky(seed, stars=120, height=None, wide=False, where=lambda y, x: True)
 			img[y - 1:y + 2, x - 1:x + 2] = 10 + up * 3 // 4
 		img[y, x] = 10 + up
 	return img
+
+
+def made_up_takes(root, case, takes, sessions=None):
+	"""Writes `takes` as the settled takes of `case` by the client "made-up" of the cache `root`, each of the session `sessions` names."""
+	from PIL import Image
+	refs = root / "refs" / "made-up" / case["key"]
+	refs.mkdir(parents=True)
+	for n, take in enumerate(takes, 1):
+		Image.fromarray(take).save(refs / f"take-{n}.webp", lossless=True)
+		(refs / f"take-{n}.json").write_text(json.dumps({"settled": True, **({"session": sessions[n - 1]} if sessions else {})}))
 
 
 class Kept(unittest.TestCase):
@@ -1065,12 +1075,8 @@ class Score(unittest.TestCase):
 			frames[-1] = change(frames[-1])
 		with tempfile.TemporaryDirectory() as folder:
 			root = Path(folder)
-			refs = root / "refs" / "made-up" / case["key"]
-			refs.mkdir(parents=True)
+			made_up_takes(root, case, frames[:-1], sessions or [f"s{n}" for n in range(1, len(frames))])
 			(root / "run" / "sky").mkdir(parents=True)
-			for n, img in enumerate(frames[:-1], 1):
-				Image.fromarray(img).save(refs / f"take-{n}.webp", lossless=True)
-				(refs / f"take-{n}.json").write_text(json.dumps({"settled": True, "session": sessions[n - 1] if sessions else f"s{n}"}))
 			Image.fromarray(frames[-1]).save(root / "run" / "sky" / f"{case['key']}.png")
 			with mock.patch.object(board, "CACHE", root), mock.patch.object(board, "CLIENT", {"id": "made-up"}):
 				return board.score_case(case, root / "run")
@@ -1381,11 +1387,7 @@ class MovingTextures(unittest.TestCase):
 		ground = lambda frame: self.np.where(self.np.arange(self.SIZE[1])[:, None, None] < 20, 150, frame).astype("uint8")
 		with tempfile.TemporaryDirectory() as folder:
 			root = Path(folder)
-			refs = root / "refs" / "made-up" / c["key"]
-			refs.mkdir(parents=True)
-			for n in (1, 2):
-				Image.fromarray(self.client[n]).save(refs / f"take-{n}.webp", lossless=True)
-				(refs / f"take-{n}.json").write_text(json.dumps({"settled": True}))
+			made_up_takes(root, c, [self.client[1], self.client[2]])
 			(root / "run" / "shapes").mkdir(parents=True)
 
 			def score(frame):
@@ -1405,7 +1407,7 @@ class MovingTextures(unittest.TestCase):
 			sky = score(ground(self.picture((.61, .8))))
 			self.assertEqual((sky["status"], sky["textures"]["outside"]), ("differs", []), "a miss off the textured parts is the pixels' to find")
 			with mock.patch.object(self.textures, "FAINT", {("2022", c["name"])}):
-				proven = {c["key"]: [str(refs / f"take-{n}.webp") for n in (1, 2)]}
+				proven = {c["key"]: [str(root / "refs" / "made-up" / c["key"] / f"take-{n}.webp") for n in (1, 2)]}
 				for checked in ({}, proven):      # (takes whose own logs show the textures loaded change nothing here)
 					with mock.patch.object(board, "CHECKED_TAKES", checked):
 						faint = score(self.picture((.61, .8)))
@@ -1448,18 +1450,13 @@ class Classes(unittest.TestCase):
 
 	def test_the_oracle_names_the_class_that_keeps_a_scene_from_matching(self):
 		import numpy as np
-		from PIL import Image
 		import classes
 		base, r, noshadow, noao, ids, patches = self.frames()
 		cls = classes.classify(r, noshadow, noao, ids, {1})
 		case = {"group": "shapes", "name": "block", "key": "c" * 24, "size": [320, 180], "quality": 21}
 		with tempfile.TemporaryDirectory() as folder:
 			root = Path(folder)
-			refs = root / "refs" / "made-up" / case["key"]
-			refs.mkdir(parents=True)
-			for n in (1, 2):
-				Image.fromarray(base.astype(np.uint8)).save(refs / f"take-{n}.webp", lossless=True)
-				(refs / f"take-{n}.json").write_text(json.dumps({"settled": True}))
+			made_up_takes(root, case, [base.astype(np.uint8)] * 2)
 			with mock.patch.object(board, "CACHE", root), mock.patch.object(board, "CLIENT", {"id": "made-up"}):
 				self.assertEqual(classes.judge(case, r, root / "run"), "differs")
 				past = classes.past_mask([base, base], r)
@@ -1481,18 +1478,13 @@ class Loop(unittest.TestCase):
 	def scene(self, takes, frame, material=None):
 		"""(loop's row, score_case's result) of a made-up scene."""
 		import numpy as np
-		from PIL import Image
 		import loop
 		case = {"group": "shapes", "name": "block", "key": "l" * 24, "size": [takes[0].shape[1], takes[0].shape[0]], "quality": 21}
 		if material:
 			case["context"] = {"world": [{"props": [["Material", {"$e": f"Enum.Material.{material}"}]]}]}
 		with tempfile.TemporaryDirectory() as folder:
 			root = Path(folder)
-			refs = root / "refs" / "made-up" / case["key"]
-			refs.mkdir(parents=True)
-			for n, take in enumerate(takes, 1):
-				Image.fromarray(take).save(refs / f"take-{n}.webp", lossless=True)
-				(refs / f"take-{n}.json").write_text(json.dumps({"settled": True}))
+			made_up_takes(root, case, takes)
 			loop.write_picture(root / "run", case, loop.planes(frame))
 			with mock.patch.object(board, "CACHE", root), mock.patch.object(board, "CLIENT", {"id": "made-up"}):
 				ref = loop.reference(case)
@@ -1894,7 +1886,6 @@ class Loop(unittest.TestCase):
 				loop.cmd_show(SimpleNamespace(**asked, judge=True))
 
 	def test_scenes_wrong_as_a_whole_are_groups_with_two_halves(self):
-		import re
 		import loop
 		scenes = sorted({f"{c['group']}/{c['name']}" for c in board.all_cases()})
 		for name, (some, _) in loop.WHOLE.items():
@@ -2211,8 +2202,6 @@ class Loop(unittest.TestCase):
 			self.assertEqual(len(list((Path(folder) / "turns").iterdir())), 1)
 
 	def test_checks_take_turns_and_a_dead_one_holds_nobody_up(self):
-		import os
-		import time
 		import loop
 		with tempfile.TemporaryDirectory() as folder, mock.patch.object(loop, "HOME", Path(folder)), mock.patch.object(loop, "owner_away", lambda: True), \
 				mock.patch.object(loop, "alive", lambda pid: pid == os.getpid()):

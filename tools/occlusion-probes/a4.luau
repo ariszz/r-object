@@ -7,8 +7,7 @@ local ok, err = pcall(function()
 	local function hides(label, wallSpec, cubes)
 		OCC.reset()
 		OCC.grid(cubes or 400, 0.5, -200, 100)
-		local base = (function() for _ = 1, 30 do RS.RenderStepped:Wait() end return Stats.SceneDrawcallCount, Stats.SceneTriangleCount end)()
-		local _, baseTris = Stats.SceneDrawcallCount, Stats.SceneTriangleCount
+		local baseTris = (function() for _ = 1, 30 do RS.RenderStepped:Wait() end return Stats.SceneTriangleCount end)()
 		OCC.parts({ wallSpec })
 		for _ = 1, 30 do RS.RenderStepped:Wait() end
 		table.insert(out, string.format("%-52s tris without the wall %6d, with it %6d", label, baseTris, Stats.SceneTriangleCount))

@@ -19,9 +19,7 @@ struct Post {
 impl Post {
 	fn new() -> Self {
 		let state = FixtureState::new("post");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		Self { renderer: Renderer::new(gpu, assets).expect("a renderer"), state }
+		Self { renderer: state.renderer(), state }
 	}
 
 	/// `scene` from `camera` at the fixture's 1644 x 1116, the red channel of every pixel (0-255).

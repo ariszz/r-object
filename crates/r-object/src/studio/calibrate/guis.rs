@@ -5,24 +5,11 @@ use glam::{Affine3A, Quat, Vec3};
 use rbx_dom_weak::InstanceBuilder;
 use rbx_dom_weak::types::{Color3, Enum, Font, Ref, UDim, UDim2, Vector2, Vector3};
 
-use super::{Experiment, Probe, Run, sun_only};
+use super::{Experiment, Probe, Run, flat_ambient, sun_only};
 use crate::render::camera::CameraSpec;
 use crate::render::environment::sun_direction;
 use crate::scene::Environment;
 use crate::scene::build::{ModelBuilder, PartSpec, facing};
-
-/// Flat ambient light alone (Ambient 0.7, no sun or sky light).
-fn flat() -> Environment {
-	Environment {
-		brightness: 0.0,
-		ambient: Vec3::splat(0.7),
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		..Environment::default()
-	}
-}
 
 fn udim2(x_scale: f32, x_offset: i32, y_scale: f32, y_offset: i32) -> UDim2 {
 	UDim2::new(UDim::new(x_scale, x_offset), UDim::new(y_scale, y_offset))
@@ -245,7 +232,7 @@ pub fn gui_surface_basics() -> Experiment {
 		let faces: &[u32] = if index == 0 { &[0, 1, 2, 3, 4, 5] } else { &[5, 1] };
 		for &face in faces {
 			let half = [size.x, size.y, size.z, size.x, size.y, size.z][face as usize] * 0.5;
-			runs.push(Run { label: format!("{label}-face{face}"), environment: flat(), camera: head_on(cframe, face, half, 24.0, 30.0) });
+			runs.push(Run { label: format!("{label}-face{face}"), environment: flat_ambient(), camera: head_on(cframe, face, half, 24.0, 30.0) });
 		}
 	}
 	// a 32 x 24 canvas on an 8 x 6 face, magnified (51 px per canvas pixel): texel filtering
@@ -256,7 +243,7 @@ pub fn gui_surface_basics() -> Experiment {
 	for index in 0..8 {
 		frame(&mut model, gui, &format!("Dot{index}"), udim2(0.0, 10 + 2 * index, 0.0, 9 + (index % 2)), udim2(0.0, 1, 0.0, 1), [255, 255, 255], 0.0);
 	}
-	runs.push(Run { label: "magnified".into(), environment: flat(), camera: head_on(magnified, 5, 0.5, 7.0, 60.0) });
+	runs.push(Run { label: "magnified".into(), environment: flat_ambient(), camera: head_on(magnified, 5, 0.5, 7.0, 60.0) });
 	// swatches facing the sun: (LightInfluence, Brightness) per block, stacked
 	let environment = sun_only(1.0);
 	let sun = sun_direction(environment.clock_time, environment.geographic_latitude);
@@ -276,7 +263,7 @@ pub fn gui_surface_basics() -> Experiment {
 	let side = sun.cross(Vec3::Y).normalize();
 	let eye = board + (sun * 20f32.to_radians().cos() + side * 20f32.to_radians().sin()) * 60.0;
 	let camera = CameraSpec::LookAt { eye: eye.into(), target: board.into(), fov: 20.0 };
-	runs.push(Run { label: "light-flat".into(), environment: flat(), camera: camera.clone() });
+	runs.push(Run { label: "light-flat".into(), environment: flat_ambient(), camera: camera.clone() });
 	runs.push(Run { label: "light-sun".into(), environment: environment.clone(), camera: camera.clone() });
 	runs.push(Run { label: "light-default".into(), environment: Environment::default(), camera: camera.clone() });
 	runs.push(Run { label: "light-dark".into(), environment: Environment { ambient: Vec3::ZERO, ..sun_only(0.0) }, camera });
@@ -287,7 +274,7 @@ pub fn gui_surface_basics() -> Experiment {
 	for (index, text_size) in [14.0f32, 24.0, 48.0].iter().enumerate() {
 		label(&mut model, gui, &format!("Size {text_size} Hello, world"), udim2(0.0, 10, 0.0, 10 + index as i32 * 60), udim2(1.0, -20, 0.0, 56), [255, 255, 255], *text_size);
 	}
-	runs.push(Run { label: "text".into(), environment: flat(), camera: head_on(text, 5, 0.5, 16.0, 40.0) });
+	runs.push(Run { label: "text".into(), environment: flat_ambient(), camera: head_on(text, 5, 0.5, 16.0, 40.0) });
 	// AlwaysOnTop: two patterned blocks behind a wall, the left one on top
 	let hidden = Vec3::new(200.0, 0.0, 0.0);
 	for (index, on_top) in [true, false].iter().enumerate() {
@@ -297,7 +284,7 @@ pub fn gui_surface_basics() -> Experiment {
 		pattern(&mut model, gui);
 	}
 	model.part(&PartSpec { name: "wall".into(), cframe: Affine3A::from_translation(hidden + Vec3::new(0.0, -1.5, -3.0)), size: Vec3::new(20.0, 3.0, 1.0), color: [200, 120, 60], ..Default::default() });
-	runs.push(Run { label: "alwaysontop".into(), environment: flat(), camera: CameraSpec::LookAt { eye: (hidden + Vec3::new(0.0, 0.0, -40.0)).into(), target: hidden.into(), fov: 30.0 } });
+	runs.push(Run { label: "alwaysontop".into(), environment: flat_ambient(), camera: CameraSpec::LookAt { eye: (hidden + Vec3::new(0.0, 0.0, -40.0)).into(), target: hidden.into(), fov: 30.0 } });
 	// a ball and a cylinder (along X): where does the canvas go?
 	let shapes = Vec3::new(240.0, 0.0, 0.0);
 	for (index, (name, shape, size)) in [("ball", 0u32, Vec3::splat(6.0)), ("cylinder", 2, Vec3::new(8.0, 6.0, 6.0))].iter().enumerate() {
@@ -306,8 +293,8 @@ pub fn gui_surface_basics() -> Experiment {
 		let gui = surface_gui(&mut model, part, "Shape", &Surface::default());
 		pattern(&mut model, gui);
 	}
-	runs.push(Run { label: "shapes".into(), environment: flat(), camera: CameraSpec::LookAt { eye: (shapes + Vec3::new(0.0, 0.0, -40.0)).into(), target: shapes.into(), fov: 30.0 } });
-	runs.push(Run { label: "shapes-oblique".into(), environment: flat(), camera: CameraSpec::LookAt { eye: (shapes + Vec3::new(25.0, 12.0, -30.0)).into(), target: shapes.into(), fov: 30.0 } });
+	runs.push(Run { label: "shapes".into(), environment: flat_ambient(), camera: CameraSpec::LookAt { eye: (shapes + Vec3::new(0.0, 0.0, -40.0)).into(), target: shapes.into(), fov: 30.0 } });
+	runs.push(Run { label: "shapes-oblique".into(), environment: flat_ambient(), camera: CameraSpec::LookAt { eye: (shapes + Vec3::new(25.0, 12.0, -30.0)).into(), target: shapes.into(), fov: 30.0 } });
 	Experiment { name: "gui-surface-basics".into(), model, probes, runs }
 }
 
@@ -411,11 +398,10 @@ pub fn gui_brightness() -> Experiment {
 	Experiment { name: "gui-brightness".into(), model, probes, runs }
 }
 
-/// Brightness through partial transparency (an effect's rift: Studio's faint glow under
-/// a Brightness-15 SurfaceGui stays red where r-object's turns peach): frames of BackgroundTransparency 0,
-/// 0.3, 0.6 and 0.9 in an effect's orange-red and in white, at Brightness 1, 5 and 15, on black, gray and
-/// white panels under flat light, at ExposureCompensation -3 (under the bloom and the tone curve's
-/// knee) and 0. Probes on every frame and on each panel between its frames.
+/// Brightness through partial transparency: frames of BackgroundTransparency 0, 0.3, 0.6 and 0.9 in an
+/// effect's orange-red and in white, at Brightness 1, 5 and 15, on black, gray and white panels under
+/// flat light, at ExposureCompensation -3 (under the bloom and the tone curve's knee) and 0. Probes on
+/// every frame and on each panel between its frames.
 pub fn gui_brightness_alpha() -> Experiment {
 	let mut model = ModelBuilder::new("GuiBrightnessAlpha");
 	let mut probes = Vec::new();
@@ -444,7 +430,7 @@ pub fn gui_brightness_alpha() -> Experiment {
 		}
 	}
 	let camera = CameraSpec::LookAt { eye: [0.0, 10.0, -80.0], target: [0.0, 10.0, 0.0], fov: 25.0 };
-	let runs = [-3.0f32, 0.0].iter().map(|exposure| Run { label: format!("ev{exposure}"), environment: Environment { exposure_compensation: *exposure, ..flat() }, camera: camera.clone() }).collect();
+	let runs = [-3.0f32, 0.0].iter().map(|exposure| Run { label: format!("ev{exposure}"), environment: Environment { exposure_compensation: *exposure, ..flat_ambient() }, camera: camera.clone() }).collect();
 	Experiment { name: "gui-brightness-alpha".into(), model, probes, runs }
 }
 
@@ -501,7 +487,7 @@ pub fn gui_billboard_limits() -> Experiment {
 		let gui = billboard_gui(&mut model, part, "Billboard", billboard);
 		pattern(&mut model, gui);
 		for distance in [12.0f32, 40.0] {
-			runs.push(Run { label: format!("{label}-{distance}"), environment: flat(), camera: CameraSpec::LookAt { eye: (center + Vec3::new(0.0, 0.0, -distance)).into(), target: center.into(), fov: 40.0 } });
+			runs.push(Run { label: format!("{label}-{distance}"), environment: flat_ambient(), camera: CameraSpec::LookAt { eye: (center + Vec3::new(0.0, 0.0, -distance)).into(), target: center.into(), fov: 40.0 } });
 		}
 	}
 	Experiment { name: "gui-billboard-limits".into(), model, probes: Vec::new(), runs }
@@ -534,7 +520,7 @@ pub fn gui_highlight() -> Experiment {
 	let right = slab(&mut model, "front", 12.0);
 	let gui = billboard_gui(&mut model, right, "Front", &Billboard { size: (4.0, 0, 2.0, 0), studs_offset: Vec3::new(0.0, 0.0, 2.0), ..Default::default() });
 	pattern(&mut model, gui);
-	let runs = vec![Run { label: "head".into(), environment: flat(), camera: CameraSpec::LookAt { eye: [0.0, 0.0, -30.0], target: [0.0; 3], fov: 50.0 } }];
+	let runs = vec![Run { label: "head".into(), environment: flat_ambient(), camera: CameraSpec::LookAt { eye: [0.0, 0.0, -30.0], target: [0.0; 3], fov: 50.0 } }];
 	Experiment { name: "gui-highlight".into(), model, probes: Vec::new(), runs }
 }
 
@@ -563,11 +549,11 @@ pub fn gui_billboard_basics() -> Experiment {
 		let gui = billboard_gui(&mut model, part, "Billboard", billboard);
 		pattern(&mut model, gui);
 		for distance in [12.0f32, 30.0] {
-			runs.push(Run { label: format!("{label}-{distance}"), environment: flat(), camera: CameraSpec::LookAt { eye: (center + Vec3::new(0.0, 0.0, -distance)).into(), target: center.into(), fov: 40.0 } });
+			runs.push(Run { label: format!("{label}-{distance}"), environment: flat_ambient(), camera: CameraSpec::LookAt { eye: (center + Vec3::new(0.0, 0.0, -distance)).into(), target: center.into(), fov: 40.0 } });
 		}
 		if index == 0 {
-			runs.push(Run { label: format!("{label}-turned"), environment: flat(), camera: CameraSpec::LookAt { eye: (center + Vec3::new(14.0, 8.0, -18.0)).into(), target: center.into(), fov: 40.0 } });
-			runs.push(Run { label: format!("{label}-offaxis"), environment: flat(), camera: CameraSpec::LookAt { eye: (center + Vec3::new(8.0, 3.0, -20.0)).into(), target: (center + Vec3::new(8.0, 3.0, 0.0)).into(), fov: 40.0 } });
+			runs.push(Run { label: format!("{label}-turned"), environment: flat_ambient(), camera: CameraSpec::LookAt { eye: (center + Vec3::new(14.0, 8.0, -18.0)).into(), target: center.into(), fov: 40.0 } });
+			runs.push(Run { label: format!("{label}-offaxis"), environment: flat_ambient(), camera: CameraSpec::LookAt { eye: (center + Vec3::new(8.0, 3.0, -20.0)).into(), target: (center + Vec3::new(8.0, 3.0, 0.0)).into(), fov: 40.0 } });
 		}
 	}
 	// a wall crossing two billboards' planes diagonally, AlwaysOnTop on the right one
@@ -580,7 +566,7 @@ pub fn gui_billboard_basics() -> Experiment {
 		let wall = Affine3A::from_rotation_translation(Quat::from_rotation_y(50f32.to_radians()), center + Vec3::new(0.0, -1.0, 0.0));
 		model.part(&PartSpec { name: format!("wall{index}"), cframe: wall, size: Vec3::new(10.0, 1.5, 0.5), color: [200, 120, 60], ..Default::default() });
 	}
-	runs.push(Run { label: "crossing".into(), environment: flat(), camera: CameraSpec::LookAt { eye: (crossing + Vec3::new(0.0, 0.0, -36.0)).into(), target: crossing.into(), fov: 40.0 } });
+	runs.push(Run { label: "crossing".into(), environment: flat_ambient(), camera: CameraSpec::LookAt { eye: (crossing + Vec3::new(0.0, 0.0, -36.0)).into(), target: crossing.into(), fov: 40.0 } });
 	// lighting: swatches under the sun, the default lighting and flat light
 	let lit = Vec3::new(480.0, 0.0, 0.0);
 	let mut probes = Vec::new();
@@ -597,7 +583,7 @@ pub fn gui_billboard_basics() -> Experiment {
 		}
 	}
 	let camera = CameraSpec::LookAt { eye: (lit + Vec3::new(0.0, 0.0, -40.0)).into(), target: lit.into(), fov: 30.0 };
-	runs.push(Run { label: "light-flat".into(), environment: flat(), camera: camera.clone() });
+	runs.push(Run { label: "light-flat".into(), environment: flat_ambient(), camera: camera.clone() });
 	runs.push(Run { label: "light-sun".into(), environment: sun_only(1.0), camera: camera.clone() });
 	runs.push(Run { label: "light-default".into(), environment: Environment::default(), camera });
 	Experiment { name: "gui-billboard-basics".into(), model, probes, runs }

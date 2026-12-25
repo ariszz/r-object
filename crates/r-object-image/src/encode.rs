@@ -896,16 +896,8 @@ mod tests {
 		}
 		// Full mip-chain bit-for-bit comparison (including non-multiple-of-4 mip levels down to 1x1)
 		for (width, height) in [(16, 8), (12, 12), (20, 12), (4, 4)] {
-			let mut seed = (width * 0x9e37_79b9) ^ (height * 0x85eb_ca6b);
-			let pixels: Vec<u8> = (0..width * height * 4)
-				.map(|_| {
-					seed ^= seed << 13;
-					seed ^= seed >> 17;
-					seed ^= seed << 5;
-					(seed >> 24) as u8
-				})
-				.collect();
-			let mut img = Image::from_rgba8(width, height, pixels);
+			let seed = (width * 0x9e37_79b9) ^ (height * 0x85eb_ca6b);
+			let mut img = Image::from_rgba8(width, height, noise((width * height * 4) as usize, seed));
 			crate::generate_mips(&mut img);
 			let bc4 = encode_bc4(&img).unwrap();
 			let bc5 = encode_bc5(&img).unwrap();
@@ -915,42 +907,6 @@ mod tests {
 				assert_eq!(bc5.levels[level], encode_level_ref(rgba, w, h, &[0, 1]), "bc5 {width}x{height} level {level}");
 			}
 		}
-	}
-
-	#[test]
-	#[ignore]
-	fn encode_bc4_bench() {
-		let mode = std::env::var("R_OBJECT_BC4_BENCH_MODE").unwrap_or_else(|_| "fast".into());
-		let iters: usize = std::env::var("R_OBJECT_BC4_BENCH_ITERS").ok().and_then(|v| v.parse().ok()).unwrap_or(15);
-		let mut seed = 0x1234_5678u32;
-		let pixels: Vec<u8> = (0..1024 * 1024 * 4)
-			.map(|_| {
-				seed ^= seed << 13;
-				seed ^= seed >> 17;
-				seed ^= seed << 5;
-				(seed >> 24) as u8
-			})
-			.collect();
-		let mut img = Image::from_rgba8(1024, 1024, pixels);
-		crate::generate_mips(&mut img);
-		let run = || -> usize {
-			if mode == "ref" {
-				let levels: Vec<Vec<u8>> = img.levels.iter().enumerate().map(|(l, d)| encode_level_ref(d, (img.width >> l).max(1), (img.height >> l).max(1), &[0])).collect();
-				let out = Image { format: PixelFormat::Bc4, levels, has_alpha: false, srgb: Some(false), dxt5nm: false, ..img.clone() };
-				out.levels.iter().map(Vec::len).sum()
-			} else {
-				encode_bc4(&img).unwrap().levels.iter().map(Vec::len).sum()
-			}
-		};
-		let check = run();
-		let mut times = Vec::with_capacity(iters);
-		for _ in 0..iters {
-			let t0 = std::time::Instant::now();
-			assert_eq!(run(), check);
-			times.push(t0.elapsed().as_secs_f64() * 1000.0);
-		}
-		times.sort_by(f64::total_cmp);
-		println!("BC4_MS={:.4} BEST_MS={:.4} BYTES={check}", times[times.len() / 2], times[0]);
 	}
 
 	fn noise(count: usize, mut seed: u32) -> Vec<u8> {

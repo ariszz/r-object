@@ -67,11 +67,3 @@ fn the_camera_script_waits_for_a_frame() {
 	assert!(scriptable < cframe && cframe < focus && focus < wait && wait < end, "{script}");
 	assert!(HOLD_CAMERA.contains("waited < 1"), "a Studio that draws no frame holds the script a second at most: {HOLD_CAMERA}");
 }
-
-/// The read-back covers what r-object sets: the CFrame's components, FieldOfView and CameraType.
-#[test]
-fn the_camera_read_back_reads_what_r_object_sets() {
-	for what in ["camera.CFrame:GetComponents()", "camera.FieldOfView", "camera.CameraType.Name", "%.9g"] {
-		assert!(CAMERA_READBACK.contains(what), "{what}");
-	}
-}

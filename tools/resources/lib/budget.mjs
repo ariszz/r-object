@@ -24,16 +24,6 @@ export function readBaseline(file) {
 	return JSON.parse(fs.readFileSync(file, "utf8"));
 }
 
-// The figures `run` (a measure.mjs result) holds for workload `id`, in the shape a baseline holds them
-export function figures(result) {
-	const out = {};
-	for (const metric of METRICS) {
-		const value = result.metrics[metric.key];
-		if (value != null && !Number.isNaN(value)) out[metric.key] = value;
-	}
-	return out;
-}
-
 // One row per metric: { key, baseline, value, budget, verdict } with verdict one of
 // "over" (fails), "ok", "better" (under the baseline by more than its tolerance), "report" (never gated), "new" (no
 // baseline), "missing" (this platform cannot measure it)

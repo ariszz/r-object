@@ -227,8 +227,6 @@ pub struct PostPipelines {
 	maker: Maker,
 	layout: wgpu::BindGroupLayout,
 	pipeline_layout: wgpu::PipelineLayout,
-	common: &'static str,
-	fullscreen: &'static str,
 	/// The effects' module (post.wgsl) and SunRaysEffect's (sun_rays.wgsl), each read the first time a
 	/// pass of its is made
 	modules: [std::sync::OnceLock<wgpu::ShaderModule>; 2],
@@ -240,7 +238,7 @@ pub struct PostPipelines {
 impl PostPipelines {
 	/// The layout the effects' passes bind by and their sampler: no pipeline yet
 	/// ([`PostPipelines::pipeline`]).
-	pub fn new(maker: Maker, common: &'static str, fullscreen: &'static str) -> Self {
+	pub fn new(maker: Maker) -> Self {
 		let device = &maker.device;
 		let float = wgpu::TextureSampleType::Float { filterable: true };
 		let texture = |binding: u32, sample_type: wgpu::TextureSampleType| wgpu::BindGroupLayoutEntry {
@@ -272,7 +270,7 @@ impl PostPipelines {
 			min_filter: wgpu::FilterMode::Linear,
 			..Default::default()
 		});
-		Self { layout, pipeline_layout, common, fullscreen, modules: Default::default(), pipelines: Default::default(), sampler, maker }
+		Self { layout, pipeline_layout, modules: Default::default(), pipelines: Default::default(), sampler, maker }
 	}
 
 	/// Pre-compiles the blur pipelines commonly needed on the first live frame.
@@ -288,9 +286,9 @@ impl PostPipelines {
 			let rays = matches!(pass, Pass::SunRaysSky | Pass::SunRaysOpen | Pass::SunRays);
 			let module = self.modules[rays as usize].get_or_init(|| {
 				let (label, source) = if rays {
-					("sun rays", format!("{}\n{}", super::pipelines::shader_source("fullscreen.wgsl", self.fullscreen), super::pipelines::shader_source("sun_rays.wgsl", include_str!("../../shaders/sun_rays.wgsl"))))
+					("sun rays", format!("{}\n{}", super::pipelines::shader_source("fullscreen.wgsl", super::pipelines::FULLSCREEN), super::pipelines::shader_source("sun_rays.wgsl", include_str!("../../shaders/sun_rays.wgsl"))))
 				} else {
-					("post", format!("{}\n{}\n{}", super::pipelines::shader_source("common.wgsl", self.common), super::pipelines::shader_source("fullscreen.wgsl", self.fullscreen), super::pipelines::shader_source("post.wgsl", include_str!("../../shaders/post.wgsl"))))
+					("post", format!("{}\n{}\n{}", super::pipelines::shader_source("common.wgsl", super::pipelines::COMMON), super::pipelines::shader_source("fullscreen.wgsl", super::pipelines::FULLSCREEN), super::pipelines::shader_source("post.wgsl", include_str!("../../shaders/post.wgsl"))))
 				};
 				device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source.into()) })
 			});
@@ -832,9 +830,7 @@ mod tests {
 		let draw = |effects: Vec<PostEffect>| {
 			let mut scene = crate::scene::extract::extract(&document);
 			scene.environment.effects = effects;
-			let sky = renderer.prepare_environment(&scene);
-			let (mut views, mut stats) = renderer.submit_frame(&scene, std::slice::from_ref(&request), sky, None, Default::default(), None, None).unwrap();
-			views.pop().unwrap().finish(&mut stats).unwrap().rgba
+			renderer.render(&scene, std::slice::from_ref(&request)).unwrap().0.pop().unwrap().rgba
 		};
 		// the pixels of the middle row on the beam's edges, between dark and the beam's own light
 		let spill = |rgba: &[u8]| {
@@ -847,7 +843,6 @@ mod tests {
 		let near = spill(&draw(field(0.0, 300.0, 10.0, 1.0)));
 		assert!(default >= sharp + 12, "the default field blurs the beam's edges: {default} ramp pixels against {sharp}");
 		assert!(near.abs_diff(sharp) <= 1, "a near-only field leaves it sharp before the far backdrop: {near} ramp pixels against {sharp}");
-		drop(renderer);
 	}
 
 	/// On a machine with Roblox installed, check the same Studio measurements under the stand-in sky too.
@@ -888,9 +883,7 @@ mod tests {
 			}
 			let mut scene = crate::scene::extract::extract(&model.into_document());
 			scene.environment.effects = vec![PostEffect::DepthOfField { far_intensity: 0.0, focus_distance: 40.0, in_focus_radius: 5.0, near_intensity }];
-			let sky = renderer.prepare_environment(&scene);
-			let (mut views, mut stats) = renderer.submit_frame(&scene, std::slice::from_ref(&request), sky, None, Default::default(), None, None).unwrap();
-			let rgba = views.pop().unwrap().finish(&mut stats).unwrap().rgba;
+			let rgba = renderer.render(&scene, std::slice::from_ref(&request)).unwrap().0.pop().unwrap().rgba;
 			let light = |row: usize| (rgba[(row * width + width / 2) * 4 + 1] as f32).powi(2);
 			let share = |row: usize| (light(row) - light(500)) / (light(630) - light(500));
 			([1, 2, 3, 4].map(|out| share(565 - out)), [1, 2].map(|within| share(565 + within)), share(565 - 11))
@@ -929,9 +922,7 @@ mod tests {
 			let mut scene = crate::scene::extract::extract(&model.into_document());
 			scene.environment.effects = vec![PostEffect::DepthOfField { far_intensity, focus_distance, in_focus_radius, near_intensity }];
 			let request = ViewRequest { width: size as u32, height: size as u32, camera: camera.clone(), background: crate::render::Background::Color([0.0; 3]), bloom: false, ..Default::default() };
-			let sky = renderer.prepare_environment(&scene);
-			let (mut views, mut stats) = renderer.submit_frame(&scene, std::slice::from_ref(&request), sky, None, Default::default(), None, None).unwrap();
-			let rgba = views.pop().unwrap().finish(&mut stats).unwrap().rgba;
+			let rgba = renderer.render(&scene, std::slice::from_ref(&request)).unwrap().0.pop().unwrap().rgba;
 			[4.0f32 / 3.0, 4.0, 20.0 / 3.0].map(|across| {
 				let light = |row: usize| (rgba[(row * size + size / 2 + (across * size as f32 / 20.0) as usize) * 4 + 1] as f32).powi(2);
 				let [above, below] = [size / 2 - 31, size / 2 + 31].map(light);
@@ -982,9 +973,7 @@ mod tests {
 			let mut scene = crate::scene::extract::extract(&model.into_document());
 			scene.environment.effects = vec![PostEffect::DepthOfField { far_intensity: 0.0, focus_distance: 40.0, in_focus_radius: 5.0, near_intensity }];
 			let request = ViewRequest { width: width as u32, height: height as u32, camera: CameraSpec::LookAt { eye: [0.0; 3], target: [0.0, 0.0, 10.0], fov: 50.0 }, ..Default::default() };
-			let sky = renderer.prepare_environment(&scene);
-			let (mut views, mut stats) = renderer.submit_frame(&scene, std::slice::from_ref(&request), sky, None, Default::default(), None, None).unwrap();
-			let rgba = views.pop().unwrap().finish(&mut stats).unwrap().rgba;
+			let rgba = renderer.render(&scene, std::slice::from_ref(&request)).unwrap().0.pop().unwrap().rgba;
 			let light = |x: usize| (rgba[(height / 2 * width + x) * 4 + 1] as f32).powi(2);
 			let drawn: Vec<f32> = (0..shares.len()).map(|place| (light(first + place * step) - light(63)) / (light(1) - light(63))).collect();
 			assert!(drawn.iter().zip(shares).all(|(drawn, studio)| (drawn - studio).abs() < 0.08), "NearIntensity {near_intensity}, {height} px tall: {drawn:.2?}, Studio {shares:?}");

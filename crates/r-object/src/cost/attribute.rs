@@ -334,12 +334,12 @@ impl Owners {
 		Self { parts, by_path, lights, effects, features, sky }
 	}
 
-	fn of_item(&self, scene: &Scene, analysis: &Analysis, index: usize) -> Ref {
+	/// The instance of an analysis item (a part's, or an effect's by its place among same-named ones).
+	pub fn item(&self, analysis: &Analysis, index: usize) -> Ref {
 		let item = &analysis.items[index];
 		if let Some(part) = item.part
 			&& matches!(item.kind, Kind::Part | Kind::Decal | Kind::Texture)
 		{
-			let _ = scene;
 			return self.parts.get(part).copied().unwrap_or_else(Ref::none);
 		}
 		if let Some(referent) = self.effects.get(&index) {
@@ -347,16 +347,6 @@ impl Owners {
 		}
 		// a legacy effect's path names its instance before the `#`
 		self.by_path.get(item.path.split('#').next().unwrap_or(&item.path)).copied().unwrap_or_else(Ref::none)
-	}
-
-	/// The instance of an analysis item (a part's, or an effect's by its place among same-named ones).
-	pub fn item(&self, scene: &Scene, analysis: &Analysis, index: usize) -> Ref {
-		self.of_item(scene, analysis, index)
-	}
-
-	/// The instance the scene names by `path` (the first of a repeated path).
-	pub fn by_path(&self, path: &str) -> Option<Ref> {
-		self.by_path.get(path).copied()
 	}
 
 	pub fn part(&self, index: usize) -> Ref {
@@ -374,8 +364,6 @@ pub struct ViewWork {
 	pub name: String,
 	pub by_instance: HashMap<Ref, Work>,
 	pub total: Work,
-	/// Whether pixels were counted (a layers render of the view).
-	pub pixels: bool,
 }
 
 /// What a quality draws of the sun's shadows, given the place's Lighting.
@@ -395,11 +383,11 @@ pub fn view(scene: &Scene, analysis: &Analysis, owners: &Owners, ids: &InstanceI
 		}
 		let share = batch.draws as f64 / batch.items.len() as f64;
 		for &index in &batch.items {
-			work.entry(owners.of_item(scene, analysis, index)).or_default().draws += share;
+			work.entry(owners.item(analysis, index)).or_default().draws += share;
 		}
 	}
 	for &(index, _, triangles) in &view.drawn {
-		let entry = work.entry(owners.of_item(scene, analysis, index as usize)).or_default();
+		let entry = work.entry(owners.item(analysis, index as usize)).or_default();
 		entry.triangles += triangles as f64;
 		let item = &analysis.items[index as usize];
 		if item.pass == Pass::Transparent {
@@ -411,7 +399,7 @@ pub fn view(scene: &Scene, analysis: &Analysis, owners: &Owners, ids: &InstanceI
 		}
 	}
 	for &index in &view.hidden {
-		work.entry(owners.of_item(scene, analysis, index as usize)).or_default().hidden += 1.0;
+		work.entry(owners.item(analysis, index as usize)).or_default().hidden += 1.0;
 	}
 	work.entry(Ref::none()).or_default().frames = 1.0;
 	// the shared passes: the particle pass, the sky's faces and the clouds' draws
@@ -463,7 +451,7 @@ pub fn view(scene: &Scene, analysis: &Analysis, owners: &Owners, ids: &InstanceI
 		let mut sorted: Vec<(&usize, &u64)> = pixels.effect_blended.iter().collect();
 		sorted.sort();
 		for (&item, &count) in sorted {
-			let owner = owners.of_item(scene, analysis, item);
+			let owner = owners.item(analysis, item);
 			work.entry(owner).or_default().blended += count as f64 * scale;
 			*units.entry(owner).or_default() += pixels.effect_units.get(&item).copied().unwrap_or(0.0);
 		}
@@ -490,17 +478,14 @@ pub fn view(scene: &Scene, analysis: &Analysis, owners: &Owners, ids: &InstanceI
 	let mut keys: Vec<Ref> = work.keys().chain(units.keys()).copied().collect();
 	keys.sort_by_key(key_of);
 	keys.dedup();
+	// summed in a fixed order (by id), so the same run gives the same digits
 	for key in keys {
 		let priced = work.get(&key).copied().unwrap_or_default().priced(units.get(&key).copied().unwrap_or(0.0), &profile);
-		by_instance.insert(key, priced);
+		if by_instance.insert(key, priced).is_none() {
+			total.add(&priced);
+		}
 	}
-	// summed in a fixed order (by id), so the same run gives the same digits
-	let mut ordered: Vec<(&Ref, &Work)> = by_instance.iter().collect();
-	ordered.sort_by_key(|(referent, _)| key_of(referent));
-	for (_, entry) in ordered {
-		total.add(entry);
-	}
-	ViewWork { name: view.name.clone(), by_instance, total, pixels: pixels.is_some() }
+	ViewWork { name: view.name.clone(), by_instance, total }
 }
 
 /// One instance's line in the tree.
@@ -652,7 +637,7 @@ mod tests {
 		cal_by.insert(alpha, make_work(0.03021, 0.10, Some(0.01)));
 		cal_by.insert(beta, make_work(0.03024, 0.80, Some(0.01)));
 		cal_by.insert(gamma, make_work(0.03022, 0.80, Some(0.01)));
-		let cal_view = ViewWork { name: "v1".into(), total: make_work(0.0907, 1.70, Some(0.03)), by_instance: cal_by, pixels: true };
+		let cal_view = ViewWork { name: "v1".into(), total: make_work(0.0907, 1.70, Some(0.03)), by_instance: cal_by };
 		let cal_tree = tree(&ids, &[cal_view]);
 		let cal_ids: Vec<&str> = cal_tree.iter().map(|n| n.id.as_str()).collect();
 		assert_eq!(cal_ids, vec!["Map", "Map.Alpha", "Map.Beta", "Map.Gamma"]);
@@ -663,7 +648,7 @@ mod tests {
 		desk_by.insert(alpha, make_work(0.03021, 0.10, None));
 		desk_by.insert(beta, make_work(0.03024, 0.80, None));
 		desk_by.insert(gamma, make_work(0.03022, 0.80, None));
-		let desk_view = ViewWork { name: "v1".into(), total: make_work(0.0907, 1.70, None), by_instance: desk_by, pixels: true };
+		let desk_view = ViewWork { name: "v1".into(), total: make_work(0.0907, 1.70, None), by_instance: desk_by };
 		let desk_tree = tree(&ids, &[desk_view]);
 		let desk_ids: Vec<&str> = desk_tree.iter().map(|n| n.id.as_str()).collect();
 		assert_eq!(desk_ids, vec!["Map", "Map.Beta", "Map.Gamma", "Map.Alpha"]);
@@ -689,7 +674,7 @@ mod tests {
 		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(&state) });
 		let analysis = Analysis::new(&scene, &document, &assets, &super::super::CostOptions::default());
 		let owners = Owners::new(&document, &scene, &analysis, false);
-		let emitters: Vec<(String, Ref)> = analysis.items.iter().enumerate().filter(|(_, item)| item.kind == Kind::Emitter).map(|(index, item)| (item.path.clone(), owners.item(&scene, &analysis, index))).collect();
+		let emitters: Vec<(String, Ref)> = analysis.items.iter().enumerate().filter(|(_, item)| item.kind == Kind::Emitter).map(|(index, item)| (item.path.clone(), owners.item(&analysis, index))).collect();
 		let torch_emitters: Vec<Ref> = emitters.iter().filter(|(path, _)| path.contains("Torch")).map(|(_, referent)| *referent).collect();
 		assert!(!torch_emitters.is_empty(), "the Rate 50 emitter draws");
 		assert!(torch_emitters.iter().all(|referent| *referent == dust && *referent != silent));

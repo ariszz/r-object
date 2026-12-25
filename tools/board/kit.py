@@ -28,19 +28,11 @@ def v3(x, y, z):
 	return {"$v3": [x, y, z]}
 
 
-def v2(x, y):
-	return {"$v2": [x, y]}
-
-
 def cf(x, y, z, rx=None, ry=None, rz=None):
 	"""A position, and a rotation in degrees about X, then Y, then Z."""
 	if rx is None and ry is None and rz is None:
 		return {"$cf": [x, y, z]}
 	return {"$cf": [x, y, z, rx or 0, ry or 0, rz or 0]}
-
-
-def look(eye, target):
-	return {"$look": [list(eye), list(target)]}
 
 
 def ns(*points):
@@ -61,16 +53,8 @@ def nr(lo, hi=None):
 	return {"$nr": [lo, lo if hi is None else hi]}
 
 
-def udim(s, o):
-	return {"$udim": [s, o]}
-
-
 def udim2(sx, ox, sy, oy):
 	return {"$udim2": [sx, ox, sy, oy]}
-
-
-def faces(*names):
-	return {"$faces": list(names)}
 
 
 def ref(id_):
@@ -102,10 +86,6 @@ def part(class_="Part", children=None, id_=None, **props):
 	return inst(class_, merged, children, id_=id_)
 
 
-def kids(*specs):
-	return list(specs)
-
-
 def floor(**props):
 	"""The board's floor: 64 x 1 x 64, its top at y = 0."""
 	base = {"Name": "Floor", "Size": v3(64, 1, 64), "CFrame": cf(0, -0.5, 0)}
@@ -124,10 +104,12 @@ def camera(eye, target, fov=50):
 
 # The cameras most cases share: a three-quarter view of the origin from 12 studs, and a few around it
 CAM = camera((7, 6, 9), (0, 1.5, 0), 50)
-CAM_FRONT = camera((0, 2, 10), (0, 2, 0), 50)
 CAM_TOP = camera((0.01, 14, 0), (0, 0, 0), 50)
 CAM_LOW = camera((9, 0.6, 3), (0, 1, 0), 50)
-CAM_FAR = camera((40, 25, 50), (0, 1, 0), 30)
+
+# A rig's BodyColors (scenes/character.luau, scenes/avatar.luau)
+SKIN = [["HeadColor3", c3(0.96, 0.8, 0.6)], ["TorsoColor3", c3(0.05, 0.4, 0.75)], ["LeftArmColor3", c3(0.96, 0.8, 0.6)],
+	["RightArmColor3", c3(0.96, 0.8, 0.6)], ["LeftLegColor3", c3(0.2, 0.25, 0.3)], ["RightLegColor3", c3(0.2, 0.25, 0.3)]]
 
 
 # A night sky's stars twinkle, so where they show the client never stops changing: a scene at night takes one frame
@@ -191,12 +173,11 @@ def shows_gui(scene, context):
 	return False
 
 
-def case(name, world=None, light=None, cam=CAM, services=None, actions=None, size=(640, 360), quality=21, settle=None, frames=None, scene="world", note=None,
-		tolerance=None, time=None, gui=None, place_file=None, **context):
+def case(name, world=None, light=None, cam=CAM, services=None, actions=None, size=(640, 360), quality=21, settle=None, frames=None, scene="world",
+		time=None, gui=None, place_file=None, **context):
 	"""One board case. `world` is a list of instance specs, `light` Lighting pairs (lighting()), `cam` a camera().
 	`frames`: how many frames 30 apart the client takes after `settle` frames (the last is kept, and must agree with
-	the one before): 3, or 1 at night or for what never stops moving; `settle` by default puts the last at KEPT_AT. A
-	`tolerance` looser than the client's own noise needs {"reason": "..."} and is counted apart on the page. `time`: the
+	the one before): 3, or 1 at night or for what never stops moving; `settle` by default puts the last at KEPT_AT. `time`: the
 	moment r-object's side is drawn (render --time, seconds after the build; 0 when not given). The client's moment is its
 	capture's, so a case with motion stops it in its builder (a task that freezes it after so many frames) and has r-object
 	drawn past that moment. `gui`: whether the case shows GUI (shows_gui decides when not given). `place_file`: a place in
@@ -221,16 +202,19 @@ def case(name, world=None, light=None, cam=CAM, services=None, actions=None, siz
 		assert world is None and scene == "world", f"{name}: a place file is the whole scene"
 		out["scene"] = "place"
 		out["place_file"] = place_file
-	if note:
-		out["note"] = note
 	if time is not None:
 		out["time"] = float(time)
 	if shows_gui(scene, ctx) if gui is None else gui:
 		out["gui"] = True
-	if tolerance:
-		assert tolerance.get("reason"), f"{name}: a tolerance needs a reason"
-		out["tolerance"] = tolerance
 	return out
+
+
+def kept_after_light_grid(c, grid_kept):
+	"""The frame a case kept after a Technology change keeps: the light grid's settle, or a textured case's later frame
+	when its scene shows network textures (kit.case), whichever is later."""
+	kept = max(grid_kept, {"variant": KEPT_AT_VARIANT, "textured": KEPT_AT_TEXTURED}.get(textured(c["context"]), 0))
+	c["settle"] = kept - 30 * (c["frames"] - 1)
+	return c
 
 
 def rng(group, seed):

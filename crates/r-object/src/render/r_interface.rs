@@ -32,13 +32,10 @@ use rbx_dom_weak::types::{Attributes, ContentType, Enum, UDim, UDim2, Variant};
 use rbx_dom_weak::{InstanceBuilder, WeakDom};
 
 use super::gui_fit::Fit;
+// (paths without Windows' verbatim prefix: r-interface.mjs runs only when Node's resolved argument equals its own
+// path)
+use crate::output::plain_path as plain;
 use crate::scene::chrome::Timing;
-
-/// A path without Windows' verbatim prefix ([`crate::output::plain_path`]): r-interface.mjs runs only when
-/// Node's resolved argument equals its own path.
-fn plain(path: &Path) -> PathBuf {
-	crate::output::plain_path(path)
-}
 
 /// A path as r-interface names itself by it (its cli/paths.mjs `ROOT`, the path Node loaded r-interface.mjs from: absolute,
 /// `..` taken out, then symbolic links resolved). r-interface's service has its ports from that name and answers
@@ -259,39 +256,9 @@ pub fn locate_from(folder: Option<&Path>) -> std::result::Result<Option<Installa
 	locate_with_diagnosed(std::env::var_os("R_OBJECT_R_INTERFACE"), std::env::var_os("R_INTERFACE_HOME"), crate::output::checkout_dir(), std::env::var_os("PATH"), folder)
 }
 
-/// [`locate_from`] this process's working directory.
-pub fn locate_diagnosed() -> std::result::Result<Option<Installation>, String> {
-	locate_from(None)
-}
-
 /// The r-interface to use, if there is one (`None` when absent or when `R_OBJECT_R_INTERFACE` is invalid).
 pub fn locate() -> Option<Installation> {
-	locate_diagnosed().ok().flatten()
-}
-
-/// One world GUI handed directly from `r-object` to an in-process `r-interface` without cloning its [`WeakDom`] into an
-/// intermediate atlas DOM ([`InProcess::render_guis_into`]).
-pub struct DirectGui<'a> {
-	pub dom: &'a WeakDom,
-	pub root: rbx_dom_weak::types::Ref,
-	pub canvas: [f32; 2],
-	pub margin: [u32; 2],
-	pub cell: [u32; 2],
-	pub z_index_behavior: u32,
-	pub world: Option<&'static str>,
-}
-
-/// How an in-process `r-interface` draws an atlas handed over directly as a [`WeakDom`] ([`InProcess::render_dom_texture`],
-/// [`InProcess::render_dom_into`], [`InProcess::render_guis_into`]): its logical viewport in GUI pixels, device scale,
-/// optional glyph scale, empty project root, and offline mode.
-#[derive(Clone, Copy, Debug)]
-pub struct AtlasSpec<'a> {
-	pub width: f64,
-	pub height: f64,
-	pub scale: f32,
-	pub glyph_scale: Option<f32>,
-	pub roots: &'a Path,
-	pub offline: bool,
+	locate_from(None).ok().flatten()
 }
 
 /// r-interface drawing in this process: a program that is r-interface itself and draws with r-object (r-interface's `play`) has r-object's GUIs drawn by its
@@ -320,60 +287,12 @@ pub trait InProcess: Send + Sync {
 	fn render_model_texture(&self, _model: &[u8], _args: &[String], _offline: bool) -> Option<Result<(serde_json::Value, wgpu::Texture)>> {
 		None
 	}
-	/// [`InProcess::render_model_texture`] of an atlas already built as a [`WeakDom`] whose top-level `ScreenGui`s are
-	/// `roots`: no `.rbxm` encoding or decoding. Returns `None` when not supported (falls back to
-	/// [`InProcess::render_model_texture`]).
-	fn render_dom_texture(&self, _dom: &WeakDom, _roots: &[rbx_dom_weak::types::Ref], _spec: &AtlasSpec<'_>) -> Option<Result<(serde_json::Value, wgpu::Texture)>> {
-		None
-	}
-	/// [`InProcess::render_dom_texture`], borrowing the renderer's own frame target texture inside `consume` while it is
-	/// held, so `r-object` can read its cells straight into its GUI textures on the same queue without copying the atlas
-	/// texture first. Returns `None` when not supported (falls back to [`InProcess::render_dom_texture`] or
-	/// [`InProcess::render_model_texture`]).
-	fn render_dom_into(&self, _dom: &WeakDom, _roots: &[rbx_dom_weak::types::Ref], _spec: &AtlasSpec<'_>, _consume: &mut dyn FnMut(&wgpu::Texture) -> Result<()>) -> Option<Result<serde_json::Value>> {
-		None
-	}
-	/// [`InProcess::render_dom_into`] taking each GUI's pruned [`WeakDom`] directly (zero `WeakDom` cloning) and
-	/// sharing `r-interface`'s open [`wgpu::CommandEncoder`] with `consume` (single queue submission, oversized frame target
-	/// allowed). Returns `None` when not supported (falls back to [`InProcess::render_dom_into`]).
-	fn render_guis_into(
-		&self,
-		_guis: &[DirectGui<'_>],
-		_spec: &AtlasSpec<'_>,
-		_pixel_size: (u32, u32),
-		_consume: &mut dyn FnMut(&mut wgpu::CommandEncoder, &wgpu::Texture) -> Result<()>,
-	) -> Option<Result<serde_json::Value>> {
-		None
-	}
-}
-
-/// Whether an in-process r-interface receives world-GUI atlases directly as a [`WeakDom`] and borrows its frame target
-/// ([`InProcess::render_dom_into`] / [`InProcess::render_dom_texture`]): unless `R_OBJECT_WORLD_GUI_DIRECT=0`, which falls
-/// back to encoding `.rbxm` bytes and calling [`InProcess::render_model_texture`].
-pub(crate) fn world_gui_direct() -> bool {
-	static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-	*ON.get_or_init(|| std::env::var("R_OBJECT_WORLD_GUI_DIRECT").map_or(true, |value| value != "0"))
-}
-
-/// Whether an in-process r-interface is given its atlases through files (`R_OBJECT_WORLD_GUI_DISK=1`: the model written into a work
-/// directory and named on its command line, as before [`InProcess::render_model_texture`]) rather than in memory.
-pub(crate) fn world_guis_through_disk() -> bool {
-	static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-	*ON.get_or_init(|| std::env::var("R_OBJECT_WORLD_GUI_DISK").is_ok_and(|value| value == "1"))
 }
 
 /// Whether an in-process r-interface draws this process's GUIs in memory and leaves them on the GPU
-/// ([`InProcess::render_model_texture`]): none of them is then read from or kept in the disk cache. Not under
-/// `R_OBJECT_WORLD_GUI_DISK=1` or `R_OBJECT_LIVE_GUI_GPU=0`.
+/// ([`InProcess::render_model_texture`]): none of them is then read from or kept in the disk cache.
 pub(crate) fn drawn_in_memory() -> bool {
-	in_process().is_some() && gui_textures_on_gpu() && !world_guis_through_disk()
-}
-
-/// Whether an in-process r-interface's GUIs stay on the GPU ([`InProcess::render_texture`]): unless `R_OBJECT_LIVE_GUI_GPU=0`, which
-/// has their pixels read back as r-interface's render service answers them.
-fn gui_textures_on_gpu() -> bool {
-	static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-	*ON.get_or_init(|| std::env::var("R_OBJECT_LIVE_GUI_GPU").map_or(true, |value| value != "0"))
+	in_process().is_some()
 }
 
 static IN_PROCESS: std::sync::OnceLock<Arc<dyn InProcess>> = std::sync::OnceLock::new();
@@ -493,7 +412,7 @@ fn program_version(r_interface: &Installation) -> Option<String> {
 }
 
 /// The render service has no console: without this every program it starts gets a new one (400-500 ms a call).
-fn no_window(command: &mut Command) {
+pub(crate) fn no_window(command: &mut Command) {
 	#[cfg(windows)]
 	{
 		use std::os::windows::process::CommandExt;
@@ -621,7 +540,6 @@ pub struct AtlasCell {
 #[derive(Default)]
 pub struct Report {
 	pub warnings: Vec<String>,
-	pub milliseconds: f64,
 	/// How far each request's content draws past its canvas (left, top, right, bottom in GUI pixels), in their order: none of
 	/// one that clips, nor from an r-interface that does not say.
 	pub(super) reaches: Vec<Option<[f32; 4]>>,
@@ -810,15 +728,6 @@ impl Drop for Slot {
 	}
 }
 
-/// One rendered GUI from [`render_with`]: either already converted into a GPU texture `T` directly from an
-/// in-process `r-interface`'s borrowed frame target (zero atlas texture copy), or a regular [`Image`].
-pub(super) enum Rendered<T> {
-	Direct { texture: T, stable: bool },
-	Image(Image),
-}
-
-type DirectConsumer<'a, T> = &'a mut dyn FnMut(Option<&mut wgpu::CommandEncoder>, &wgpu::Texture, usize, &[(u32, u32)], &[(u32, u32)]) -> Result<Vec<T>>;
-
 /// Draws `requests` at `scale` device pixels per GUI pixel in one r-interface render (or, when they do not
 /// fit one atlas, in several one after another); one image per request. With a `glyph_scale`, r-interface lays
 /// the GUIs out and rasterises their text at that scale and draws the text magnified to `scale`, frames
@@ -826,63 +735,24 @@ type DirectConsumer<'a, T> = &'a mut dyn FnMut(Option<&mut wgpu::CommandEncoder>
 /// as without it, and the report says so ([`OLD_R_INTERFACE_GLYPHS`]). `base` holds the work directories
 /// (`<base>/work`).
 pub fn render(r_interface: &Installation, requests: &[Request], scale: f32, glyph_scale: Option<f32>, base: &Path, offline: bool) -> Result<(Vec<Image>, Report)> {
-	let mut none: Option<DirectConsumer<'_, ()>> = None;
-	let (rendered, report) = render_with_offset(r_interface, requests, 0, scale, glyph_scale, base, offline, &mut none)?;
-	let images = rendered
-		.into_iter()
-		.map(|item| match item {
-			Rendered::Image(image) => image,
-			Rendered::Direct { .. } => unreachable!("direct GPU consumer was not provided"),
-		})
-		.collect();
-	Ok((images, report))
-}
-
-/// [`render`], letting `consume` read each atlas's cells straight from an in-process `r-interface`'s borrowed frame target
-/// when [`InProcess::render_guis_into`] or [`InProcess::render_dom_into`] is supported.
-pub(super) fn render_with<T>(
-	r_interface: &Installation,
-	requests: &[Request],
-	scale: f32,
-	glyph_scale: Option<f32>,
-	base: &Path,
-	offline: bool,
-	mut consume: impl FnMut(Option<&mut wgpu::CommandEncoder>, &wgpu::Texture, usize, &[(u32, u32)], &[(u32, u32)]) -> Result<Vec<T>>,
-) -> Result<(Vec<Rendered<T>>, Report)> {
-	let mut consumer: Option<DirectConsumer<'_, T>> = Some(&mut consume);
-	render_with_offset(r_interface, requests, 0, scale, glyph_scale, base, offline, &mut consumer)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn render_with_offset<T>(
-	r_interface: &Installation,
-	requests: &[Request],
-	offset: usize,
-	scale: f32,
-	glyph_scale: Option<f32>,
-	base: &Path,
-	offline: bool,
-	consume: &mut Option<DirectConsumer<'_, T>>,
-) -> Result<(Vec<Rendered<T>>, Report)> {
 	let sizes: Vec<(u32, u32)> = requests.iter().map(|request| cell_size(request.canvas, scale, request.margins)).collect();
 	let (cells, width, height) = pack(&sizes, alignment(scale, glyph_scale));
 	if height > ATLAS_HEIGHT && requests.len() > 1 {
 		let (first, second) = requests.split_at(requests.len() / 2);
-		let (mut images, mut report) = render_with_offset(r_interface, first, offset, scale, glyph_scale, base, offline, consume)?;
-		let (more, more_report) = render_with_offset(r_interface, second, offset + first.len(), scale, glyph_scale, base, offline, consume)?;
+		let (mut images, mut report) = render(r_interface, first, scale, glyph_scale, base, offline)?;
+		let (more, more_report) = render(r_interface, second, scale, glyph_scale, base, offline)?;
 		images.extend(more);
 		for warning in more_report.warnings {
 			if !report.warnings.contains(&warning) {
 				report.warnings.push(warning);
 			}
 		}
-		report.milliseconds += more_report.milliseconds;
 		report.reaches.extend(more_report.reaches);
 		report.frames.extend(more_report.frames);
 		return Ok((images, report));
 	}
 	let slot = Slot::take();
-	render_atlas_with(r_interface, requests, offset, &sizes, &cells, (width, height), (scale, glyph_scale), &slot.directory(base), offline, consume)
+	render_atlas(r_interface, requests, &sizes, &cells, (width, height), (scale, glyph_scale), &slot.directory(base), offline)
 }
 
 /// What a render's report says when the r-interface it found has no `--glyph-scale` (r-interface v0.14.0 and older):
@@ -1123,17 +993,17 @@ pub fn inset_content(content: &[u8], layout: [f32; 4], canvas: [f32; 2]) -> Resu
 	Ok(model)
 }
 
-/// The atlas DOM: a ScreenGui per request at its cell, holding the GUI's children. When `use_dom` is true and a
+/// The atlas DOM: a ScreenGui per request at its cell, holding the GUI's children. When a
 /// request carries its pruned [`crate::scene::guis::GuiDom`], its children are cloned straight from memory without
 /// decoding `request.content`.
-fn atlas_dom(requests: &[Request], cells: &[(u32, u32)], (width, height): (u32, u32), scale: f32, staged: &HashMap<PathBuf, String>, use_dom: bool) -> Result<(WeakDom, Vec<rbx_dom_weak::types::Ref>)> {
+fn atlas_dom(requests: &[Request], cells: &[(u32, u32)], (width, height): (u32, u32), scale: f32, staged: &HashMap<PathBuf, String>) -> Result<(WeakDom, Vec<rbx_dom_weak::types::Ref>)> {
 	let (logical_width, logical_height) = (width as f64 / scale as f64, height as f64 / scale as f64);
 	let mut atlas = WeakDom::new(InstanceBuilder::new("DataModel"));
 	let root = atlas.root_ref();
 	let mut roots = Vec::with_capacity(requests.len());
 	for (index, request) in requests.iter().enumerate() {
 		let decoded;
-		let (content, gui): (&WeakDom, rbx_dom_weak::types::Ref) = match request.dom.as_ref().filter(|_| use_dom || request.content.is_empty()) {
+		let (content, gui): (&WeakDom, rbx_dom_weak::types::Ref) = match request.dom.as_ref() {
 			Some(held) => (held.dom.as_ref(), held.root),
 			None => {
 				decoded = rbx_binary::from_reader(request.content.as_slice()).map_err(|error| anyhow!("GUI content: {error}"))?;
@@ -1203,7 +1073,7 @@ fn atlas_dom(requests: &[Request], cells: &[(u32, u32)], (width, height): (u32, 
 /// there: its sizes and places are fractions of the atlas, and its vertices are scaled into the
 /// atlas's viewport), so a GUI's image depends on what shared its atlas.
 fn atlas_model(requests: &[Request], cells: &[(u32, u32)], (width, height): (u32, u32), scale: f32, staged: &HashMap<PathBuf, String>) -> Result<Vec<u8>> {
-	let (atlas, roots) = atlas_dom(requests, cells, (width, height), scale, staged, world_gui_direct())?;
+	let (atlas, roots) = atlas_dom(requests, cells, (width, height), scale, staged)?;
 	let mut model = Vec::new();
 	rbx_binary::to_writer(&mut model, &atlas, &roots).map_err(|error| anyhow!("writing the GUI atlas: {error}"))?;
 	Ok(model)
@@ -1222,28 +1092,18 @@ fn empty_project() -> Result<PathBuf> {
 	Ok(empty)
 }
 
-enum InMemory<T> {
-	Direct { summary: serde_json::Value, textures: Vec<T>, built: Duration },
-	Atlas { summary: serde_json::Value, texture: Arc<wgpu::Texture>, built: Duration },
-}
-
-/// [`render_atlas_with`]'s atlas handed to an in-process r-interface in memory: prefers [`InProcess::render_dom_into`] (zero
-/// `.rbxm` encode/decode and zero atlas texture copy), then [`InProcess::render_dom_texture`], then
-/// [`InProcess::render_model_texture`] (and falls straight to `render_model_texture` when `R_OBJECT_WORLD_GUI_DIRECT=0`).
+/// [`render_atlas`]'s atlas handed to an in-process r-interface in memory ([`InProcess::render_model_texture`]): its summary, its
+/// texture and how long its model took to build.
 /// None when there is no such r-interface, when a request reads local files (they are staged into the work directory) or when
 /// the r-interface cannot (the file path then).
-#[allow(clippy::too_many_arguments)]
-fn render_atlas_in_memory_with<T>(
+fn render_atlas_in_memory(
 	requests: &[Request],
-	offset: usize,
-	sizes: &[(u32, u32)],
 	cells: &[(u32, u32)],
 	(width, height): (u32, u32),
 	(scale, glyph_scale): (f32, Option<f32>),
 	offline: bool,
-	consume: &mut Option<DirectConsumer<'_, T>>,
-) -> Option<Result<InMemory<T>>> {
-	if world_guis_through_disk() || !gui_textures_on_gpu() || requests.iter().any(|request| !request.local_snaps.is_empty()) {
+) -> Option<Result<(serde_json::Value, Arc<wgpu::Texture>, Duration)>> {
+	if requests.iter().any(|request| !request.local_snaps.is_empty()) {
 		return None;
 	}
 	let drawer = in_process()?;
@@ -1253,95 +1113,10 @@ fn render_atlas_in_memory_with<T>(
 		Ok(empty) => empty,
 		Err(error) => return Some(Err(error)),
 	};
-	let direct = world_gui_direct();
-	if direct {
-		let spec = AtlasSpec { width: logical_width, height: logical_height, scale, glyph_scale, roots: &empty, offline };
-		if let Some(consume) = consume.as_deref_mut()
-			// (a GUI that does not clip goes through an atlas of its own making: its cell's margins may differ side by side)
-			&& requests.iter().all(|request| request.dom.is_some() && request.margins == [0; 4])
-		{
-			let guis: Vec<DirectGui<'_>> = requests
-				.iter()
-				.zip(cells)
-				.map(|(request, &(x, y))| {
-					let held = request.dom.as_ref().expect("checked above");
-					DirectGui {
-						dom: held.dom.as_ref(),
-						root: held.root,
-						canvas: request.canvas,
-						margin: [0, 0],
-						cell: [x, y],
-						z_index_behavior: request.z_index_behavior,
-						world: request.world,
-					}
-				})
-				.collect();
-			let built = started.elapsed();
-			let mut direct_textures: Option<Vec<T>> = None;
-			let mut cb = |encoder: &mut wgpu::CommandEncoder, atlas_tex: &wgpu::Texture| -> Result<()> {
-				if atlas_tex.width() < width || atlas_tex.height() < height {
-					bail!("r-interface drew the GUI atlas at {}x{}, expected at least {width}x{height}", atlas_tex.width(), atlas_tex.height());
-				}
-				let made = consume(Some(encoder), atlas_tex, offset, sizes, cells)?;
-				anyhow::ensure!(made.len() == requests.len(), "direct GPU consumer returned {} textures for {} requests", made.len(), requests.len());
-				direct_textures = Some(made);
-				Ok(())
-			};
-			if let Some(drawn) = drawer.render_guis_into(&guis, &spec, (width, height), &mut cb) {
-				return Some(drawn.and_then(|result| {
-					let size = (result["width"].as_u64(), result["height"].as_u64());
-					let summary = direct::drawn_summary(&result, started.elapsed().as_secs_f64())
-						.filter(|_| size == (Some(u64::from(width)), Some(u64::from(height))))
-						.with_context(|| format!("{} drew no transparent image of the expected size", drawer.name()))?;
-					let textures = direct_textures.with_context(|| format!("{} returned without handing over its frame target", drawer.name()))?;
-					Ok(InMemory::Direct { summary, textures, built })
-				}));
-			}
-		}
-	}
-	let (dom, roots) = match atlas_dom(requests, cells, (width, height), scale, &HashMap::new(), direct) {
-		Ok(built) => built,
+	let model = match atlas_model(requests, cells, (width, height), scale, &HashMap::new()) {
+		Ok(model) => model,
 		Err(error) => return Some(Err(error)),
 	};
-	if direct {
-		let built = started.elapsed();
-		let spec = AtlasSpec { width: logical_width, height: logical_height, scale, glyph_scale, roots: &empty, offline };
-		if let Some(consume) = consume.as_deref_mut() {
-			let mut direct_textures: Option<Vec<T>> = None;
-			let mut cb = |atlas_tex: &wgpu::Texture| -> Result<()> {
-				if atlas_tex.width() < width || atlas_tex.height() < height {
-					bail!("r-interface drew the GUI atlas at {}x{}, expected at least {width}x{height}", atlas_tex.width(), atlas_tex.height());
-				}
-				let made = consume(None, atlas_tex, offset, sizes, cells)?;
-				anyhow::ensure!(made.len() == requests.len(), "direct GPU consumer returned {} textures for {} requests", made.len(), requests.len());
-				direct_textures = Some(made);
-				Ok(())
-			};
-			if let Some(drawn) = drawer.render_dom_into(&dom, &roots, &spec, &mut cb) {
-				return Some(drawn.and_then(|result| {
-					let size = (result["width"].as_u64(), result["height"].as_u64());
-					let summary = direct::drawn_summary(&result, started.elapsed().as_secs_f64())
-						.filter(|_| size == (Some(u64::from(width)), Some(u64::from(height))))
-						.with_context(|| format!("{} drew no transparent image of the expected size", drawer.name()))?;
-					let textures = direct_textures.with_context(|| format!("{} returned without handing over its frame target", drawer.name()))?;
-					Ok(InMemory::Direct { summary, textures, built })
-				}));
-			}
-		}
-		if let Some(drawn) = drawer.render_dom_texture(&dom, &roots, &spec) {
-			return Some(drawn.and_then(|(result, texture)| {
-				let size = (result["width"].as_u64(), result["height"].as_u64());
-				let summary = direct::drawn_summary(&result, started.elapsed().as_secs_f64())
-					.filter(|_| size == (Some(u64::from(texture.width())), Some(u64::from(texture.height()))))
-					.with_context(|| format!("{} drew no transparent image of the expected size", drawer.name()))?;
-				Ok(InMemory::Atlas { summary, texture: Arc::new(texture), built })
-			}));
-		}
-	}
-	let mut model = Vec::new();
-	if let Err(error) = rbx_binary::to_writer(&mut model, &dom, &roots).map_err(|error| anyhow!("writing the GUI atlas: {error}")) {
-		return Some(Err(error));
-	}
 	// (the arguments the file's call has, but --repo and --model: the same view, time and background)
 	let atlas = Atlas { model: Path::new(""), viewport: format!("{logical_width}x{logical_height}"), scale: format!("{scale}"), glyph_scale: glyph_scale.map(|glyph_scale| format!("{glyph_scale}")), empty: &empty, out: Path::new(""), offline, play: None };
 	let mut args = vec!["--roots".to_string(), empty.to_string_lossy().into_owned()];
@@ -1353,12 +1128,12 @@ fn render_atlas_in_memory_with<T>(
 		let summary = direct::drawn_summary(&result, started.elapsed().as_secs_f64())
 			.filter(|_| size == (Some(u64::from(texture.width())), Some(u64::from(texture.height()))))
 			.with_context(|| format!("{} drew no transparent image of the expected size", drawer.name()))?;
-		Ok(InMemory::Atlas { summary, texture: Arc::new(texture), built })
+		Ok((summary, Arc::new(texture), built))
 	}))
 }
 
 /// An atlas an in-process r-interface left on the GPU cut into its GUIs' images: each its cell of the atlas ([`AtlasCell`]).
-fn atlas_cells(texture: Arc<wgpu::Texture>, sizes: &[(u32, u32)], cells: &[(u32, u32)], stable: &[bool], (width, height): (u32, u32), mut report: Report, started: Instant) -> Result<(Vec<Image>, Report)> {
+fn atlas_cells(texture: Arc<wgpu::Texture>, sizes: &[(u32, u32)], cells: &[(u32, u32)], stable: &[bool], (width, height): (u32, u32), report: Report) -> Result<(Vec<Image>, Report)> {
 	if (texture.width(), texture.height()) != (width, height) {
 		bail!("r-interface drew the GUI atlas at {}x{}, expected {width}x{height}", texture.width(), texture.height());
 	}
@@ -1368,63 +1143,47 @@ fn atlas_cells(texture: Arc<wgpu::Texture>, sizes: &[(u32, u32)], cells: &[(u32,
 		.zip(stable)
 		.map(|((&(w, h), &(cell_x, cell_y)), &stable)| Image { width: w, height: h, rgba: Vec::new(), texture: Some(AtlasCell { atlas: texture.clone(), at: [cell_x, cell_y] }), stable, frames: None, letters: None })
 		.collect();
-	report.milliseconds = started.elapsed().as_secs_f64() * 1000.0;
 	Ok((images, report))
 }
 
 #[allow(clippy::too_many_arguments)]
-fn render_atlas_with<T>(
+fn render_atlas(
 	r_interface: &Installation,
 	requests: &[Request],
-	offset: usize,
 	sizes: &[(u32, u32)],
 	cells: &[(u32, u32)],
 	(width, height): (u32, u32),
 	(scale, glyph_scale): (f32, Option<f32>),
 	work: &Path,
 	offline: bool,
-	consume: &mut Option<DirectConsumer<'_, T>>,
-) -> Result<(Vec<Rendered<T>>, Report)> {
+) -> Result<(Vec<Image>, Report)> {
 	let started = Instant::now();
 	let profile = std::env::var_os("R_OBJECT_PROFILE").is_some();
 	// (an in-process r-interface takes the atlas in memory: nothing is written)
-	if let Some(drawn) = render_atlas_in_memory_with(requests, offset, sizes, cells, (width, height), (scale, glyph_scale), offline, consume) {
-		let drawn = drawn?;
-		let (summary, built, how) = match &drawn {
-			InMemory::Direct { summary, built, .. } => (summary, *built, "in process, direct, on the GPU"),
-			InMemory::Atlas { summary, built, .. } => (summary, *built, "in process, in memory, on the GPU"),
-		};
+	if let Some(drawn) = render_atlas_in_memory(requests, cells, (width, height), (scale, glyph_scale), offline) {
+		let (summary, texture, built) = drawn?;
 		if profile {
 			// (the lines the call through a file prints, the model's build and the call apart)
 			eprintln!("profile: r-interface atlas {width}x{height} of {} GUIs built in {:.1} ms (in memory)", requests.len(), built.as_secs_f64() * 1000.0);
-			let line = format!("profile: r-interface call {:.1} ms ({how}) seconds {} phases {} steps {}", started.elapsed().saturating_sub(built).as_secs_f64() * 1000.0, summary["seconds"], summary["phases"], summary["pngSteps"]);
+			let line = format!("profile: r-interface call {:.1} ms (in process, in memory, on the GPU) seconds {} phases {} steps {}", started.elapsed().saturating_sub(built).as_secs_f64() * 1000.0, summary["seconds"], summary["phases"], summary["pngSteps"]);
 			eprintln!("{line}");
 		}
 		let mut report = Report::default();
 		if glyph_scale.is_some() && summary.get("glyphScale").is_none_or(|v| v.as_f64().is_none()) {
 			report.warnings.push(format!("r-interface at {} {OLD_R_INTERFACE_GLYPHS}", r_interface.display()));
 		}
-		if requests.iter().any(|request| request.world.is_some()) && !drew_world_guis(summary, || None) {
+		if requests.iter().any(|request| request.world.is_some()) && !drew_world_guis(&summary, || None) {
 			report.warnings.push(format!("r-interface at {} {OLD_R_INTERFACE_WORLD}", r_interface.display()));
 		}
-		report_problems(summary, &mut report, "");
-		report.reaches = reaches(summary, requests.len(), || None);
+		report_problems(&summary, &mut report, "");
+		report.reaches = reaches(&summary, requests.len(), || None);
 		let said;
-		(report.frames, said) = laid_frames(summary, requests, cells, scale, || None);
+		(report.frames, said) = laid_frames(&summary, requests, cells, scale, || None);
 		if !said && requests.iter().any(|request| request.frames > 0) {
 			report.warnings.push(format!("r-interface at {} {OLD_R_INTERFACE_VIEWPORTS}", r_interface.display()));
 		}
-		let stable = keepable(summary);
-		return match drawn {
-			InMemory::Direct { textures, .. } => {
-				report.milliseconds = started.elapsed().as_secs_f64() * 1000.0;
-				Ok((textures.into_iter().map(|texture| Rendered::Direct { texture, stable }).collect(), report))
-			}
-			InMemory::Atlas { texture, .. } => {
-				let (images, report) = atlas_cells(texture, sizes, cells, &vec![stable; requests.len()], (width, height), report, started)?;
-				Ok((images.into_iter().map(Rendered::Image).collect(), report))
-			}
-		};
+		let stable = keepable(&summary);
+		return atlas_cells(texture, sizes, cells, &vec![stable; requests.len()], (width, height), report);
 	}
 	let (logical_width, logical_height) = (width as f64 / scale as f64, height as f64 / scale as f64);
 	std::fs::create_dir_all(work).with_context(|| format!("creating {}", work.display()))?;
@@ -1450,8 +1209,7 @@ fn render_atlas_with<T>(
 	let call = Instant::now();
 	let atlas = Atlas { model: &model_path, viewport: format!("{logical_width}x{logical_height}"), scale: format!("{scale}"), glyph_scale: glyph_scale.map(|glyph_scale| format!("{glyph_scale}")), empty: &empty, out: &out, offline, play: None };
 	// (an in-process r-interface leaves what it drew on the GPU)
-	let on_gpu = if gui_textures_on_gpu() { direct::render_on_gpu(r_interface, &atlas) } else { None };
-	let (summary, pixels, texture, how) = match on_gpu {
+	let (summary, pixels, texture, how) = match direct::render_on_gpu(r_interface, &atlas) {
 		Some(drawn) => {
 			let (summary, texture) = drawn?;
 			(summary, None, Some(texture), "in process, on the GPU")
@@ -1490,8 +1248,7 @@ fn render_atlas_with<T>(
 	// (nothing of it kept when a font was missing)
 	let stable: Vec<bool> = stable.into_iter().map(|stable| stable && keepable(&summary)).collect();
 	if let Some(texture) = texture {
-		let (images, report) = atlas_cells(texture, sizes, cells, &stable, (width, height), report, started)?;
-		return Ok((images.into_iter().map(Rendered::Image).collect(), report));
+		return atlas_cells(texture, sizes, cells, &stable, (width, height), report);
 	}
 	// the service's pixels as they came (r-interface 261164e on), else its render.png
 	let (atlas_width, atlas_height, pixels) = match pixels {
@@ -1521,11 +1278,10 @@ fn render_atlas_with<T>(
 		let letters = page.as_ref().filter(|_| requests[index].letters).and_then(|page| page.sheet(index, [cell_x, cell_y], [w, h], &rgba));
 		images.push(Image { width: w, height: h, rgba, texture: None, stable: stable[index], frames: None, letters });
 	}
-	report.milliseconds = started.elapsed().as_secs_f64() * 1000.0;
 	if profile {
-		eprintln!("profile: r-interface atlas done in {:.1} ms, {:.1} after its call", report.milliseconds, call.elapsed().as_secs_f64() * 1000.0);
+		eprintln!("profile: r-interface atlas done in {:.1} ms, {:.1} after its call", started.elapsed().as_secs_f64() * 1000.0, call.elapsed().as_secs_f64() * 1000.0);
 	}
-	Ok((images.into_iter().map(Rendered::Image).collect(), report))
+	Ok((images, report))
 }
 
 /// Roblox's own GUI over a recording of play, for r-interface to draw ([`render_chrome`]): the fixture that puts the
@@ -1678,7 +1434,6 @@ fn report_problems(summary: &serde_json::Value, report: &mut Report, of: &str) {
 /// background: the image of the view (`canvas` at `scale`, straight alpha). `base` holds the work directories
 /// (`<base>/work`).
 pub fn render_chrome(r_interface: &Installation, chrome: &Chrome, base: &Path, offline: bool) -> Result<(Image, Report)> {
-	let started = Instant::now();
 	let mut report = Report::default();
 	let slot = Slot::take();
 	let work = plain(&slot.directory(base));
@@ -1716,7 +1471,6 @@ pub fn render_chrome(r_interface: &Installation, chrome: &Chrome, base: &Path, o
 	if (drawn_width, drawn_height) != (width, height) {
 		bail!("r-interface drew Roblox's own GUI at {drawn_width}x{drawn_height}, expected {width}x{height}");
 	}
-	report.milliseconds = started.elapsed().as_secs_f64() * 1000.0;
 	Ok((Image { width, height, rgba, texture: None, stable: keepable(&summary), frames: None, letters: None }, report))
 }
 
@@ -1741,7 +1495,6 @@ pub(crate) fn draws_runs(canvas: [f32; 2], scale: f32) -> bool {
 /// Roblox's own GUI in several states, drawn by one `r-interface sequence` of a run that goes through them: the wanted frames'
 /// images, each as [`render_chrome`] of its state draws it (r-interface's frames are its renders of their moments).
 pub(crate) fn render_chrome_run(r_interface: &Installation, chrome: &ChromeRun, base: &Path, offline: bool) -> Result<(Vec<Image>, Report)> {
-	let started = Instant::now();
 	let mut report = Report::default();
 	let slot = Slot::take();
 	let work = plain(&slot.directory(base));
@@ -1793,15 +1546,7 @@ pub(crate) fn render_chrome_run(r_interface: &Installation, chrome: &ChromeRun, 
 	if profile {
 		eprintln!("profile: r-interface chrome run's {} frames decoded in {:.1} ms", chrome.wanted.len(), decode.elapsed().as_secs_f64() * 1000.0);
 	}
-	report.milliseconds = started.elapsed().as_secs_f64() * 1000.0;
 	Ok((images.into_iter().collect::<Result<Vec<_>>>()?, report))
-}
-
-/// Keeps the r-interface services this process drew GUIs with from going idle while it runs (the render
-/// service calls this every few minutes): r-interface's service exits after 15 minutes without a request,
-/// and the GUIs of a render after that waited 4-5 s for a new one.
-pub fn keep_alive() {
-	direct::keep_alive();
 }
 
 /// One atlas for r-interface: the model, its logical viewport, scale and glyph scale, the empty project and the
@@ -2232,15 +1977,6 @@ mod direct {
 		}
 	}
 
-	/// Asks the services found so far how they are, which keeps them from going idle (r-interface's exits
-	/// after 15 minutes without a request, and a new one takes 4-5 s to start).
-	pub(super) fn keep_alive() {
-		let found: Vec<(PathBuf, Found)> = FOUND.lock().as_ref().map(|known| known.iter().map(|(r_interface, found)| (r_interface.clone(), found.clone())).collect()).unwrap_or_default();
-		for (r_interface, mut service) in found {
-			let _ = ask(&r_interface, service.port, &mut service.nonce, "GET", "/health", b"", Duration::from_millis(1500));
-		}
-	}
-
 	fn forget(r_interface: &Path) {
 		if let Some(known) = FOUND.lock().as_mut() {
 			known.remove(r_interface);
@@ -2323,7 +2059,6 @@ mod direct {
 		}
 		let drawn = &result["summary"];
 		let summary = serde_json::json!({
-			"status": drawn["status"],
 			"missingImages": drawn["missingImages"].as_array().cloned().unwrap_or_default(),
 			"missingFonts": drawn["missingFonts"].as_array().cloned().unwrap_or_default(),
 			"scriptErrors": drawn["scriptErrors"],
@@ -2332,7 +2067,6 @@ mod direct {
 			"worldGuis": drawn["worldGuis"],
 			"worldReach": drawn["worldReach"],
 			"viewports": drawn["viewports"],
-			"roblox": drawn["roblox"],
 			"seconds": (seconds * 1000.0).round() / 1000.0,
 			"phases": result["phases"],
 			"pngSteps": result["pngSteps"],
@@ -2416,7 +2150,6 @@ mod direct {
 		let diagnostics = &result["diagnostics"];
 		let script_errors = diagnostics["output"].as_array().into_iter().flatten().filter(|entry| entry["kind"] == "error").count();
 		serde_json::json!({
-			"status": result["status"],
 			"size": result["size"],
 			"repeats": result["repeats"],
 			"missingImages": missing,
@@ -2462,7 +2195,6 @@ mod direct {
 		let diagnostics = &scene["diagnostics"];
 		let script_errors = diagnostics["output"].as_array().into_iter().flatten().filter(|entry| entry["kind"] == "error").count();
 		Ok(serde_json::json!({
-			"status": scene["status"],
 			"missingImages": missing_images,
 			"missingFonts": diagnostics["missingFontAssets"].as_array().cloned().unwrap_or_default(),
 			"scriptErrors": script_errors,
@@ -2517,7 +2249,7 @@ mod tests {
 		let request = |margins: [u32; 4], world| Request { content: Arc::new(content.clone()), dom: None, canvas: [40.0, 20.0], margins, z_index_behavior: 1, local_snaps: Arc::from(Vec::new()), world, frames: 0, letters: false };
 		let requests = [request([8, 4, 100, 0], Some("BillboardGui")), request([0; 4], Some("BillboardGui")), request([8, 8, 8, 8], None)];
 		assert_eq!(cell_size([40.0, 20.0], 2.0, requests[0].margins), (80 + 108, 40 + 4));
-		let (atlas, roots) = atlas_dom(&requests, &[(2, 2), (2, 60), (2, 110)], (256, 256), 2.0, &HashMap::new(), false).unwrap();
+		let (atlas, roots) = atlas_dom(&requests, &[(2, 2), (2, 60), (2, 110)], (256, 256), 2.0, &HashMap::new()).unwrap();
 		let child = |parent: rbx_dom_weak::types::Ref| atlas.get_by_ref(parent).and_then(|instance| atlas.get_by_ref(instance.children()[0])).unwrap();
 		// a UDim2 of `instance` in device pixels of a parent of the given size
 		let pixels = |instance: &rbx_dom_weak::Instance, name: &str, parent: [f32; 2]| match &instance.properties[&rbx_dom_weak::ustr(name)] {
@@ -2815,8 +2547,8 @@ console.log(JSON.stringify({ status: "ok", missingImages: [], missingFonts, scri
 		let requests_from_bytes = [request("BillboardGui", Some("BillboardGui"), false), request("SurfaceGui", Some("SurfaceGui"), false), request("ScreenGui", None, false)];
 		let requests_from_dom = [request("BillboardGui", Some("BillboardGui"), true), request("SurfaceGui", Some("SurfaceGui"), true), request("ScreenGui", None, true)];
 		let cells = [(0, 0), (0, 30), (0, 60)];
-		let (dom_from_bytes, roots_from_bytes) = atlas_dom(&requests_from_bytes, &cells, (64, 96), 1.0, &HashMap::new(), false).unwrap();
-		let (dom_from_mem, roots_from_mem) = atlas_dom(&requests_from_dom, &cells, (64, 96), 1.0, &HashMap::new(), true).unwrap();
+		let (dom_from_bytes, roots_from_bytes) = atlas_dom(&requests_from_bytes, &cells, (64, 96), 1.0, &HashMap::new()).unwrap();
+		let (dom_from_mem, roots_from_mem) = atlas_dom(&requests_from_dom, &cells, (64, 96), 1.0, &HashMap::new()).unwrap();
 		assert_eq!(roots_from_bytes.len(), 3);
 		assert_eq!(roots_from_mem.len(), 3);
 		let mut encoded_bytes = Vec::new();

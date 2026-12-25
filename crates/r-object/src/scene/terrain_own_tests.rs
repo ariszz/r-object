@@ -1,19 +1,7 @@
 //! How r-object itself keeps and draws a Terrain, where the docs state nothing: these are not cases of the parity page.
 
 use super::*;
-
-fn base64(bytes: &[u8]) -> String {
-	const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-	let mut out = String::new();
-	for group in bytes.chunks(3) {
-		let bits = group.iter().enumerate().fold(0u32, |bits, (index, &byte)| bits | u32::from(byte) << (16 - 8 * index));
-		for index in 0..=group.len() {
-			out.push(ALPHABET[(bits >> (18 - 6 * index) & 63) as usize] as char);
-		}
-		out.extend(std::iter::repeat_n('=', 3 - group.len()));
-	}
-	out
-}
+use crate::studio::mcp::base64_encode as base64;
 
 /// Triangles are counter-clockwise seen from outside, the renderer's front (r-object-mesh), and their normals point out: a
 /// block's faces away from its middle, a pool's water up into the air.
@@ -143,7 +131,7 @@ fn a_playback_action_changes_a_material_color() {
 	let undo = resolved.apply_state(&mut document).expect("its state");
 	let points = solid(&extract(&document));
 	undo.restore(&mut document);
-	assert!(!points.is_empty() && points.iter().all(|(_, color)| near(*color, [200, 20, 20])), "{:?}", &points[..points.len().min(3)]);
+	assert!(!points.is_empty() && points.iter().all(|(_, color)| color[..3] == [200, 20, 20]), "{:?}", &points[..points.len().min(3)]);
 	let refused = playback("AAAA").resolve(&document).and_then(|resolved| resolved.apply_state(&mut document).map(|_| ())).expect_err("no colours");
 	assert!(format!("{refused:#}").contains("\"AAAA\" is not a MaterialColors (its bytes as base64)"), "{refused:#}");
 }
@@ -168,7 +156,7 @@ fn default_slots_show_their_materials() {
 		let tiles = Vec3::from(part.cframe.translation) / BUILT_IN_TILE;
 		assert!(tiles.round().abs_diff_eq(tiles, 1e-4), "a chunk off the tiles: {tiles} tiles");
 	}
-	assert!(solid(&scene).iter().all(|(p, color)| near(*color, if p.x < 20.0 { [102, 108, 111] } else { [190, 90, 60] })));
+	assert!(solid(&scene).iter().all(|(p, color)| color[..3] == if p.x < 20.0 { [102, 108, 111] } else { [190, 90, 60] }));
 }
 
 /// Each variant brings its own face details. An earlier variant cannot supply a missing face,
@@ -294,6 +282,14 @@ fn a_recordings_terrain_is_drawn_under_a_playback() {
 	let scene = extract(&document);
 	assert!(!solid(&scene).is_empty(), "the run's terrain is drawn: {:?}", scene.warnings);
 	assert_eq!(scene.terrain.as_ref().unwrap().look.wind, Vec3::new(30.0, 0.0, 0.0));
+}
+
+/// A colour within the procedural variation (0.94 to 1.06) of `expected`
+fn near(color: [u8; 4], expected: [u8; 3]) -> bool {
+	(0..3).all(|channel| {
+		let (got, want) = (f32::from(color[channel]), f32::from(expected[channel]));
+		got >= (want * 0.94).floor() - 1.0 && got <= (want * 1.06).ceil() + 1.0
+	})
 }
 
 /// Without the 2022 materials a default slot, one a place set again and a custom slot take the tint that gives the 2022 map the

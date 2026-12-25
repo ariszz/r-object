@@ -1,11 +1,9 @@
-"""The sky specular's and the metalness's fade with the view depth (notes/render.md "Specular fade") and
-the tone curve's toe (notes/render.md "Colour pipeline and tone curve"). Replay the experiments first
-(`r-object studio calibrate ibl-panels`, `ibl-fade`, `tone-toe`; captures are cached).
+"""The sky specular's and the metalness's fade with the view depth (notes/render.md "Specular fade"). Replay
+the experiments first (`r-object studio calibrate ibl-panels`, `ibl-fade`; captures are cached).
 
     python tools/analysis/specular_fade.py panels    ibl-panels: Studio's radiance per strip and distance, relative to 6 studs, and Studio / r-object
     python tools/analysis/specular_fade.py spheres   ibl-fade: Studio / r-object per sphere and distance (green), sky specular alone
     python tools/analysis/specular_fade.py score     log ratio rms over the bright cases (both), for fits with R_OBJECT_TUNE_SPECULAR_FADE
-    python tools/analysis/specular_fade.py toe       tone-toe: the toe B and input scale k against Studio's gray tiles
 
 Displays are turned back into radiance through r-object's tone curve (shaders/resolve.wgsl).
 """
@@ -17,19 +15,11 @@ import sys
 
 import numpy as np
 from PIL import Image
-from scipy.optimize import least_squares
+
+from tone import radiance
 
 ROOT = os.path.join("out", "calibrate")
-from tone import A, B as TOE, C, D, E, SCALE
-
-
-def curve(x, b=TOE, k=SCALE):
-	x = np.maximum(np.asarray(x, dtype=np.float64) * k, 0)
-	return np.minimum(x * (A * x + b + E * x * x) / (x * (C * x + D) + 1), 1)
-
-
-_xs = np.concatenate([np.linspace(0, 1, 200001), np.linspace(1, 6, 100001)[1:]])
-LUT = np.interp((np.arange(256) / 255.0) ** 2, curve(_xs), _xs)
+LUT = radiance(np.arange(256))
 
 
 def load(experiment, label, who):
@@ -114,29 +104,6 @@ def main():
 		print(f"rms {math.sqrt(np.mean(np.square(total))):.4f}")
 		for group, values in errors.items():
 			print(f"   {group:20s} mean {np.mean(values):+.3f}  sd {np.std(values):.3f}  ({len(values)})")
-	elif command == "toe":
-		points = []
-		for run in json.load(open(os.path.join(ROOT, "tone-toe", "samples.json"))):
-			if not run["label"].startswith("nofog"):
-				continue
-			ev = run["environment"]["exposureCompensation"]
-			ambient = run["environment"]["ambient"][0]
-			for sample in run["samples"]:
-				# flat ambient: 1.98 Ambient² times the albedo (notes/render.md "Ambient")
-				x = 1.98 * ambient * ambient * (sample["inputs"]["gray"] / 255) ** 2 * 2**ev
-				points.append((x, np.mean(sample["studio"])))
-		x, studio = np.array(points).T
-		keep = studio > 0.5
-		show = lambda b, k: 255 * np.sqrt(curve(x, b, k))
-		for name, start, free_k in [("sun-board's toe", (0.022270, 1.0), None), ("toe alone", (0.022270, 1.0), False), ("toe and scale", (0.022270, 1.0), True)]:
-			if free_k is None:
-				b, k = start
-			elif free_k:
-				b, k = least_squares(lambda p: (show(p[0], p[1]) - studio)[keep], list(start)).x
-			else:
-				b, k = least_squares(lambda p: (show(p[0], 1.0) - studio)[keep], [start[0]]).x[0], 1.0
-			error = (show(b, k) - studio)[keep]
-			print(f"{name:16s} B {b:.5f} k {k:.4f}: rms {math.sqrt(np.mean(error**2)):.3f} mean {error.mean():+.3f} of 255")
 	else:
 		print(__doc__)
 

@@ -1,4 +1,3 @@
-local AssetService = game:GetService("AssetService")
 P.look(Vector3.new(0, 5, 60), Vector3.new(0, 5, 0))
 P.base()
 local M = Enum.Material:GetEnumItems()

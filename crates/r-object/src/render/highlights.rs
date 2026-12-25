@@ -41,7 +41,7 @@ impl PreparedHighlights {
 		if draws.is_empty() {
 			return None;
 		}
-		let ids = pipelines.bind_group(device, &ids);
+		let (ids, _) = pipelines.bind_group(device, &ids);
 		Some(Self { styles: highlights.to_vec(), ids, draws })
 	}
 }
@@ -60,7 +60,7 @@ pub fn encode_mask(
 	height: u32,
 	profile: &super::profile::Profile,
 ) -> Readback {
-	let (mask, mask_view, depth_view, readback) = ids::targets(device, "highlight mask", MASK_FORMAT, width, height);
+	let (mask, mask_view, (_, depth_view), readback) = ids::targets(device, "highlight mask", MASK_FORMAT, width, height, wgpu::TextureUsages::empty());
 	draw_mask(encoder, pipelines, prepared, frame_group, draws, (&mask_view, &depth_view), (width, height), profile);
 	ids::copy_out(encoder, &mask, &readback, width, height);
 	readback
@@ -126,7 +126,7 @@ const REGION: usize = 261;
 
 /// Lays a view's Highlights over its finished image on the GPU, as [`composite`] does after a readback, pixel for pixel
 /// (`shaders/highlight_composite.wgsl`): a view kept on the GPU (ViewRequest::texture, r-interface play's window) is never
-/// read back, so it drew no Highlight before.
+/// read back.
 pub struct GpuComposite {
 	layout: wgpu::BindGroupLayout,
 	pipeline: wgpu::RenderPipeline,
@@ -153,15 +153,13 @@ impl GpuComposite {
 				},
 			],
 		});
-		let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-			label: Some("highlight composite"),
-			source: wgpu::ShaderSource::Wgsl(super::pipelines::shader_source("highlight_composite.wgsl", include_str!("../../shaders/highlight_composite.wgsl"))),
-		});
+		let source = format!("{}\n{}", super::pipelines::shader_source("fullscreen.wgsl", super::pipelines::FULLSCREEN), super::pipelines::shader_source("highlight_composite.wgsl", include_str!("../../shaders/highlight_composite.wgsl")));
+		let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("highlight composite"), source: wgpu::ShaderSource::Wgsl(source.into()) });
 		let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("highlight composite"), bind_group_layouts: &[&layout], push_constant_ranges: &[] });
 		let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
 			label: Some("highlight composite"),
 			layout: Some(&pipeline_layout),
-			vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },
+			vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_fullscreen"), buffers: &[], compilation_options: Default::default() },
 			primitive: wgpu::PrimitiveState::default(),
 			depth_stencil: None,
 			multisample: wgpu::MultisampleState::default(),
@@ -333,7 +331,7 @@ pub fn composite(rgba: &mut [u8], width: u32, height: u32, mask: &[u8], styles: 
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::render::fixture_state::FixtureState;
+	use crate::render::fixture_state::{FixtureState, read_rgba};
 
 	#[test]
 	fn fill_inside_and_a_two_pixel_outline_across_the_edge() {
@@ -413,13 +411,11 @@ mod tests {
 		use glam::{Affine3A, Vec3};
 
 		use crate::render::camera::CameraSpec;
-		use crate::render::{Background, Renderer, ViewRequest};
+		use crate::render::{Background, ViewRequest};
 		use crate::scene::build::{ModelBuilder, PartSpec};
 
 		let state = FixtureState::new("highlight-offset");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let renderer = state.renderer();
 		let size = 64u32;
 		let (eye, fov) = (20.0f32, 30.0f32);
 		// a pixel's size at the block's front face (z = 0.5)
@@ -453,38 +449,24 @@ mod tests {
 
 	/// A kept image (ViewRequest::texture: r-interface play's window draws the world so) shows its Highlights as the same view
 	/// read back does, pixel for pixel: their fill, their outline band over the part and the pixel past its edge, over an
-	/// opaque background and over a clear one whose edge pixels are see-through. Before, a kept image left them out.
+	/// opaque background and over a clear one whose edge pixels are see-through.
 	#[test]
 	fn a_kept_image_shows_its_highlights_as_a_read_back_one() {
 		use glam::Vec3;
 
 		use crate::render::camera::CameraSpec;
-		use crate::render::{Background, ClipKept, Renderer, ViewRequest};
+		use crate::render::{Background, ClipKept, ViewRequest};
 		use crate::scene::build::{ModelBuilder, PartSpec};
 
 		let state = FixtureState::new("kept-highlight");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let renderer = state.renderer();
 		let mut model = ModelBuilder::new("KeptHighlight");
 		model.part(&PartSpec { name: "Box".into(), size: Vec3::new(4.0, 3.0, 2.0), color: [40, 90, 200], ..Default::default() });
 		let mut scene = crate::scene::extract::extract(&model.into_document());
 		let plain = scene.clone();
 		scene.highlights = vec![Highlight { parts: vec![0], fill_color: Vec3::new(0.1, 0.9, 0.3), fill_transparency: 0.55, outline_color: Vec3::new(1.0, 0.95, 0.2), outline_transparency: 0.3, depth_mode: 0 }];
 		let read = |rgba: &[u8], texture: &wgpu::Texture| {
-			let (width, height) = (texture.width(), texture.height());
-			let row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-			let gpu = &renderer.gpu;
-			let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("test read"), size: u64::from(row * height), usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
-			let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("test read") });
-			encoder.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &buffer, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(height) } }, wgpu::Extent3d { width, height, depth_or_array_layers: 1 });
-			let submitted = gpu.submit([encoder.finish()]);
-			let (sender, mapped) = std::sync::mpsc::channel();
-			buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| {
-				let _ = sender.send(result);
-			});
-			gpu.wait_mapped(submitted, &mapped).unwrap().unwrap();
-			let shown: Vec<u8> = buffer.slice(..).get_mapped_range().chunks(row as usize).flat_map(|line| line[..width as usize * 4].to_vec()).collect();
+			let shown = read_rgba(&renderer.gpu, texture);
 			assert_eq!(shown.len(), rgba.len());
 			shown.iter().zip(rgba).filter(|(a, b)| a != b).count()
 		};
@@ -512,7 +494,6 @@ mod tests {
 			assert_eq!(read(&read_back[0].rgba, &texture), 0, "{background:?}: the kept image shows what the read-back one does");
 			renderer.give_back(texture);
 		}
-		drop(renderer);
 	}
 
 	/// Measured on Roblox client 0.748: a camera inside a single-sided Part sees neither that part's
@@ -525,13 +506,11 @@ mod tests {
 		use glam::{Affine3A, Vec3};
 
 		use crate::render::camera::CameraSpec;
-		use crate::render::{Background, Renderer, ViewRequest};
+		use crate::render::{Background, ViewRequest};
 		use crate::scene::build::{ModelBuilder, PartSpec};
 
 		let state = FixtureState::new("inside-highlight");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let renderer = state.renderer();
 
 		let mut model = ModelBuilder::new("InsideHighlight");
 		model.part(&PartSpec { name: "Enclosure".into(), size: Vec3::splat(4.0), color: [0, 0, 255], ..Default::default() });
@@ -609,13 +588,11 @@ mod tests {
 		use rbx_dom_weak::types::{ContentId, Enum, Vector3};
 
 		use crate::render::camera::CameraSpec;
-		use crate::render::{Background, Renderer, ViewRequest};
+		use crate::render::{Background, ViewRequest};
 		use crate::scene::build::{ModelBuilder, PartSpec};
 
 		let state = FixtureState::new("neg-scale-special");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let renderer = state.renderer();
 
 		let outside_view = ViewRequest {
 			width: 64,
@@ -705,21 +682,18 @@ mod tests {
 	/// A part of a Humanoid's model takes a Highlight at any Transparency under 1 and none at 1, Glass too; a part
 	/// alone none past scene::OPAQUE_TRANSPARENCY, an invisible Glass one at 1 (fixtures/character-transparency.luau
 	/// "hl" in a Roblox 0.747 client: a character's cards filled from 0.015 to 0.999, the HumanoidRootPart itself
-	/// too; its Glass card at 1 not, where a Glass part alone is). r-object filled a character's parts only up to 0.0125,
-	/// and its invisible Glass.
+	/// too; its Glass card at 1 not, where a Glass part alone is).
 	#[test]
 	fn a_characters_parts_take_a_highlight_under_transparency_1() {
 		use glam::{Affine3A, Vec3};
 
 		use crate::render::camera::CameraSpec;
-		use crate::render::{Background, Renderer, ViewRequest};
+		use crate::render::{Background, ViewRequest};
 		use crate::scene::build::{ModelBuilder, PartSpec};
 		use rbx_dom_weak::InstanceBuilder;
 
 		let state = FixtureState::new("character-highlight");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let renderer = state.renderer();
 		// a card 3 studs across before a green wall, alone or in a character, under a Highlight filled blue: whether the
 		// card's middle is the fill
 		let filled = |name: &str, held: bool, transparency: f32, glass: bool| {

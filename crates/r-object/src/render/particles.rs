@@ -116,8 +116,7 @@ const FLAT_SOFT_DEPTH: f32 = 1e-3;
 /// Huge particles fade by their Size alone (vfx-particle-cover, -cover2: a white square covering the
 /// view, 6, 60 or 600 studs off, shows 0.99 / 0.94 / 0.83 / 0.65 / 0.50 / 0.30 / 0.11 / 0.01 of itself
 /// at Size 1,000 / 3,000 / 10,000 / 20,000 / 30,000 / 45,000 / 60,000 / 70,000 and none beyond;
-/// 1 - (Size / 67,441)^0.883 within 0.010 rms. One effect's Flares1 grows to 124,113 studs:
-/// r-object drew it over the whole view, Studio nothing).
+/// 1 - (Size / 67,441)^0.883 within 0.010 rms).
 fn huge_fade(size: f32) -> f32 {
 	(1.0 - (size.max(0.0) / 67_441.0).powf(0.883)).clamp(0.0, 1.0)
 }
@@ -533,8 +532,7 @@ fn spawn(emitter: &ParticleEmitter, launch: &Launch, size: Vec3, rng: &mut Rng) 
 /// 90 degrees) and the second a longitude, where independent angles crowd it towards the poles
 /// across both axes (particle-spread-sphere: 300 particles per spread seen from above and the front;
 /// Studio's (90, 90) to (360, 360) clouds are even, anisotropy -0.16 to 0 and 13.8-16.8 % of their
-/// light within half their radius from the front, r-object's +0.29 to +0.44 and 29-46 %, now -0.08 to
-/// +0.06 and 13-16 %; a single angle still fans evenly in its plane).
+/// light within half their radius from the front; a single angle still fans evenly in its plane).
 fn spread(direction: Vec3, angles: glam::Vec2, rng: &mut Rng) -> Vec3 {
 	let first = if direction.x.abs() > 0.9 { Vec3::Z } else { Vec3::X };
 	let second = direction.cross(first).normalize_or(direction.any_orthonormal_vector());
@@ -549,38 +547,6 @@ fn spread(direction: Vec3, angles: glam::Vec2, rng: &mut Rng) -> Vec3 {
 
 /// Studio's particle step under Drag (seconds): a frame at 60 a second.
 const DRAG_STEP: f32 = 1.0 / 60.0;
-
-/// Position and velocity after `age` seconds from `start` with velocity `velocity`, under world
-/// acceleration and Drag (the speed halves every 1 / Drag seconds). Studio moves a particle a frame at
-/// its speed before the drag takes that frame's share, so it goes k·dt / (1 - e^(-k·dt)) as far as
-/// the smooth decay would (particle-drag: 300 particles at 20 studs a second in every direction,
-/// frozen 0.4 s after the emit, lie on a shell 0.98, 1.045 and 1.10 times r-object's at Drag 3, 10 and 20,
-/// where these factors are 1.017, 1.059 and 1.120, and 0.96 at Drag 0: the rest is a frame less of
-/// motion in that experiment's protocol; 1.39 and 1.80 times at Drag 60 and 115.2, now 1.005 and
-/// 0.992). The pull towards the terminal velocity keeps the smooth law (particle-drag-accel: particles
-/// at rest pulled up at 40 studs a second² rise 2.467 / 0.953 / 0.361 studs in 0.4 s at Drag 3 / 20 /
-/// 60, the smooth law's 2.470 / 0.947 / 0.362; stepped as their speed, 2.421 / 1.033 / 0.489). A
-/// legacy effect's systems (`stepped` false) keep the smooth decay their Drag was fitted with.
-///
-/// With WindAffectsDrag the Drag pulls the velocity towards Workspace.GlobalWind (`wind`) instead of
-/// to rest: the velocity relative to the wind decays as the speed does, stepped alike (in a Roblox
-/// client, GlobalWind 20 studs a second along X: particles at rest drift 2.86 / 5.16 / 8.55 / 13.62
-/// studs in 0.969 s at Drag 0.5 / 1 / 2 / 5 and 10.88 / 17.96 / 25.98 / 33.70 in 1.985 s, this law's
-/// 2.87 / 5.19 / 8.61 / 13.67 and 10.91 / 18.01 / 26.03 / 33.77, the smooth law's 2.92 / 5.28 / 8.73 /
-/// 13.83; none at Drag 0 or without WindAffectsDrag; one leaving upwards at 5 studs a second and one
-/// pulled up at 4 studs a second² rise as without wind and drift as one at rest).
-#[cfg(test)]
-fn motion(start: Vec3, velocity: Vec3, acceleration: Vec3, drag: f32, wind: Vec3, age: f32, stepped: bool) -> (Vec3, Vec3) {
-	let k = drag * std::f32::consts::LN_2;
-	if k.abs() < 1e-5 {
-		return (start + velocity * age + acceleration * (0.5 * age * age), velocity + acceleration * age);
-	}
-	let terminal = acceleration / k;
-	let decay = (-k * age).exp();
-	let steps = if stepped { k * DRAG_STEP / (1.0 - (-k * DRAG_STEP).exp()) } else { 1.0 };
-	let position = start + wind * age + terminal * (age - (1.0 - decay) / k) + (velocity - wind) * ((1.0 - decay) / k * steps);
-	(position, wind + terminal + (velocity - wind - terminal) * decay)
-}
 
 /// Both ends belong to the leg that leaves them. In particular, the last reverse step
 /// blends frame 1 into frame 0 before the next forward leg starts.
@@ -790,8 +756,7 @@ pub(super) fn particle_layers(emitter: &ParticleEmitter, layers: &crate::scene::
 /// (particle-faint-stack: white additive squares of opacity 0.99 / 1.01 / 1.5 / 1.99 / 2.01 / 3.5
 /// 255ths, 40 at one place, show 0 / 24 / 24 / 24 / 73 / 125 over black, nothing below one 255th
 /// however many are stacked, where summing them r-object showed 24 / 25 / 47 / 72 / 74 / 149; over a lit gray
-/// wall alike). A stack of faint particles drew a glow where Studio draws nothing: a
-/// cutscene's flare, 40 quads of Transparency 0.97 to 1, its lobes 1.5 times Studio's light.
+/// wall alike).
 /// Legacy effects' systems (a `mount`) keep their fitted opacities.
 fn whole_255ths(emitter: &ParticleEmitter, opacity: f32) -> f32 {
 	if emitter.mount.is_some() {
@@ -854,6 +819,25 @@ impl EmitterSim {
 		Self { k, has_drag, steps, terminal_world, size_lut, squash_lut, transparency_lut, color_lut }
 	}
 
+	/// Position and velocity after `age` seconds from `start` with velocity `velocity`, under world
+	/// acceleration and Drag (the speed halves every 1 / Drag seconds). Studio moves a particle a frame at
+	/// its speed before the drag takes that frame's share, so it goes k·dt / (1 - e^(-k·dt)) as far as
+	/// the smooth decay would (particle-drag: 300 particles at 20 studs a second in every direction,
+	/// frozen 0.4 s after the emit, lie on a shell 0.98, 1.045 and 1.10 times r-object's at Drag 3, 10 and 20,
+	/// where these factors are 1.017, 1.059 and 1.120, and 0.96 at Drag 0: the rest is a frame less of
+	/// motion in that experiment's protocol; 1.39 and 1.80 times at Drag 60 and 115.2, now 1.005 and
+	/// 0.992). The pull towards the terminal velocity keeps the smooth law (particle-drag-accel: particles
+	/// at rest pulled up at 40 studs a second² rise 2.467 / 0.953 / 0.361 studs in 0.4 s at Drag 3 / 20 /
+	/// 60, the smooth law's 2.470 / 0.947 / 0.362; stepped as their speed, 2.421 / 1.033 / 0.489). A
+	/// legacy effect's systems (a `mount`) keep the smooth decay their Drag was fitted with.
+	///
+	/// With WindAffectsDrag the Drag pulls the velocity towards Workspace.GlobalWind (`wind`) instead of
+	/// to rest: the velocity relative to the wind decays as the speed does, stepped alike (in a Roblox
+	/// client, GlobalWind 20 studs a second along X: particles at rest drift 2.86 / 5.16 / 8.55 / 13.62
+	/// studs in 0.969 s at Drag 0.5 / 1 / 2 / 5 and 10.88 / 17.96 / 25.98 / 33.70 in 1.985 s, this law's
+	/// 2.87 / 5.19 / 8.61 / 13.67 and 10.91 / 18.01 / 26.03 / 33.77, the smooth law's 2.92 / 5.28 / 8.73 /
+	/// 13.83; none at Drag 0 or without WindAffectsDrag; one leaving upwards at 5 studs a second and one
+	/// pulled up at 4 studs a second² rise as without wind and drift as one at rest).
 	#[inline]
 	fn motion(&self, start: Vec3, velocity: Vec3, acceleration: Vec3, wind: Vec3, age: f32, locked_to_part: bool) -> (Vec3, Vec3) {
 		if !self.has_drag {
@@ -1040,31 +1024,6 @@ impl CachedBirth {
 		let mut rng = Rng::new(emitter.seed, birth.stream);
 		let with = emitter.born_with(birth.at);
 		let lifetime = rng.range(with.lifetime).min(LONGEST_LIFE);
-		if lifetime <= 0.0 {
-			return Self {
-				stream: birth.stream,
-				index: birth.index,
-				cframe: birth.cframe,
-				inherited: inherited(emitter, birth),
-				size: birth.size,
-				lifetime,
-				start: Vec3::ZERO,
-				init_vel: Vec3::ZERO,
-				acceleration: Vec3::ZERO,
-				terminal: Vec3::ZERO,
-				rot_base: 0.0,
-				rot_speed: 0.0,
-				size_share: 0.0,
-				size_add: 0.0,
-				transparency_share: 0.0,
-				squash_share: 0.0,
-				fb_count: 1,
-				fb_framerate: 0.0,
-				fb_start: 0.0,
-				fb_phase: 0.0,
-				inv_cframe: glam::Affine3A::IDENTITY,
-			};
-		}
 		let speed = rng.range(with.speed);
 		let (local, direction) = spawn(emitter, &with.launch, birth.size, &mut rng);
 		let direction = spread(direction, with.launch.spread_angle, &mut rng);
@@ -1370,28 +1329,9 @@ impl LiveParticleSimCache {
 	}
 
 	#[cfg(test)]
-	pub(super) fn simulate_filtered(
-		&mut self,
-		emitters: &[ParticleEmitter],
-		should_simulate: impl Fn(usize, &ParticleEmitter) -> bool + Sync,
-	) -> Vec<Vec<Particle>> {
+	fn simulate(&mut self, emitters: &[ParticleEmitter]) -> Vec<Vec<Particle>> {
 		self.align(emitters);
-		if emitters.len() >= 16 {
-			use rayon::prelude::*;
-			self.slots
-				.par_iter_mut()
-				.zip(emitters.par_iter())
-				.enumerate()
-				.map(|(idx, (slot, emitter))| if should_simulate(idx, emitter) { slot.simulate_live(emitter) } else { Vec::new() })
-				.collect()
-		} else {
-			self.slots
-				.iter_mut()
-				.zip(emitters.iter())
-				.enumerate()
-				.map(|(idx, (slot, emitter))| if should_simulate(idx, emitter) { slot.simulate_live(emitter) } else { Vec::new() })
-				.collect()
-		}
+		self.slots.iter_mut().zip(emitters).map(|(slot, emitter)| slot.simulate_live(emitter)).collect()
 	}
 
 	/// Fused parallel simulation + camera-independent trig/fade/summary precomputation across all
@@ -1818,7 +1758,8 @@ impl ParticlePipelines {
 /// Precomputed camera-independent per-emitter summaries so `encode` never scans all particles.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct EmitterSummary {
-	/// Exact `particles_box` (`position +/- size.max(0)`) for effect occlusion testing.
+	/// The box a Roblox client's occlusion culling tests the emitter by, where it stands before its ZOffset (as `r-object cost` boxes it):
+	/// each particle a square of twice its size round its place (`position +/- size.max(0)`).
 	pub occlusion_box: Option<(Vec3, Vec3)>,
 	/// Tight AABB of particle center positions alone (before `follow_offset`).
 	pub pos_bounds: Option<(Vec3, Vec3)>,
@@ -1854,11 +1795,6 @@ pub struct PreparedParticles {
 }
 
 impl PreparedParticles {
-	/// One emitter's particles.
-	pub(super) fn of(&self, emitter: usize) -> &[Particle] {
-		self.particles.get(emitter).map_or(&[], Vec::as_slice)
-	}
-
 	/// Precomputed summary for one emitter.
 	pub(super) fn summary(&self, emitter: usize) -> Option<&EmitterSummary> {
 		self.summaries.get(emitter)
@@ -2069,11 +2005,10 @@ pub(super) fn precompute_emitter(emitter: &ParticleEmitter, list: &[Particle]) -
 }
 
 impl super::Renderer {
-	/// Simulates every emitter and loads its texture; one without a texture draws no particles, as
+	/// Each emitter's texture bind group and what of it loaded. One without a texture draws no particles, as
 	/// Studio's (particle-orient-texture: TextureContent none or an empty URI, or the old Texture empty,
 	/// in every Orientation, where r-object drew solid quads), nor one whose texture cannot be loaded
 	/// (an attack run: an emitter whose flipbook the account may not download).
-	/// Each emitter's texture bind group and what of it loaded.
 	/// `preloaded`: the colour textures loaded ahead (the particles' own, their details); `warps`: the warps, loaded as data.
 	pub(super) fn particle_groups_with(&self, scene: &Scene, preloaded: &HashMap<String, Arc<super::resources::GpuTexture>>, warps: &HashMap<String, Arc<super::resources::GpuTexture>>, missing: &mut Vec<String>) -> Vec<ParticleGroup> {
 		type Texture = Arc<super::resources::GpuTexture>;
@@ -2156,7 +2091,7 @@ impl super::Renderer {
 	}
 
 	/// The particles of every emitter (made ahead, a clip's frames on its producer's threads: `ahead`;
-	/// else here) with their bind groups (`particle_groups`): none for an emitter whose texture did not
+	/// else here) with their bind groups (`particle_groups_with`): none for an emitter whose texture did not
 	/// load.
 	pub(super) fn prepare_particles(&self, scene: &Scene, groups: &[ParticleGroup], ahead: Option<Vec<Vec<Particle>>>, live_serial: bool) -> PreparedParticles {
 		let particles: Vec<Vec<Particle>> = match ahead {
@@ -2189,61 +2124,8 @@ impl super::Renderer {
 
 	/// The particles' quads seen from `camera` (a view of `aspect` width / height), the emitters making `rate`
 	/// of what their Rate emits (the view's graphics quality). Particles that would cover more than
-	/// [`MAX_OVERDRAW`] viewports are thinned evenly, noted in `missing`.
-	#[allow(clippy::too_many_arguments)]
-	pub(super) fn particle_geometry(&self, scene: &Scene, prepared: &PreparedParticles, camera: &Camera, aspect: f32, rate: f32, missing: &mut Vec<String>, lease: &super::reuse::Lease) -> ViewParticles {
-		// emitters on parts following the camera stand under this one (`followed`)
-		let moved: Vec<Option<(ParticleEmitter, Vec<Particle>)>> = scene.particles.iter().zip(&prepared.particles).map(|(emitter, particles)| followed(emitter, particles, camera)).collect();
-		let emitters = || scene.particles.iter().zip(&prepared.particles).zip(&moved).map(|((emitter, particles), moved)| match moved {
-			Some((emitter, particles)) => (emitter, particles.as_slice()),
-			None => (emitter, particles.as_slice()),
-		});
-		let covered: f32 = emitters().map(|(emitter, particles)| coverage(emitter, particles, camera, aspect, rate)).sum();
-		let keep = if covered > MAX_OVERDRAW { MAX_OVERDRAW / covered } else { 1.0 };
-		if keep < 1.0 {
-			missing.push(format!("particles: they would cover the view {covered:.0} times over; drawing {:.1} % of each emitter's", keep * 100.0));
-		}
-		let mut vertices = Vec::new();
-		let mut layer_vertices = Vec::new();
-		let mut draws = Vec::new();
-		// the frame's own projection (render_view's frame uniform): quads off the view are left out
-		let view_proj = camera.view_projection(aspect);
-		for (index, (emitter, particles)) in emitters().enumerate() {
-			let start = vertices.len() as u32;
-			let layer_start = layer_vertices.len() as u32;
-			quads_at(emitter, particles, camera, rate, keep, Some(&view_proj), true, &mut vertices, emitter.layers.is_some().then_some((&mut layer_vertices, prepared.groups[index].layers)));
-			if vertices.len() as u32 > start {
-				let cross_fades = vertices[start as usize..].iter().any(|vertex| vertex.params[3] != 0.0);
-				let screen = clip_box(vertices[start as usize..].iter().map(|vertex| Vec3::from(vertex.position)), &view_proj);
-				let light_emission = emitter.light_emission;
-				draws.push(ParticleDraw {
-					emitter: index,
-					vertices: start..vertices.len() as u32,
-					indexed: false,
-					base_vertex: 0,
-					index_count: 0,
-					cross_fades,
-					layers: emitter.layers.is_some().then_some(layer_start),
-					center: Vec3::from(emitter.cframe.translation),
-					reach: from_box(prepared.summaries[index].reach, camera.eye - Vec3::from(emitter.cframe.translation)),
-					adds: light_emission > 0.0,
-					over: light_emission < 1.0,
-					screen,
-					indirect_slot: None,
-					cap_slot: None,
-				});
-			}
-		}
-		let buffer = (!vertices.is_empty()).then(|| lease.buffer("particles", wgpu::BufferUsages::VERTEX, bytemuck::cast_slice(&vertices)));
-		let layer_buffer = (!layer_vertices.is_empty()).then(|| lease.buffer("particle layers", wgpu::BufferUsages::VERTEX, bytemuck::cast_slice(&layer_vertices)));
-		// each corner read up to PARTICLE_READ studs towards the camera
-		let lit = super::voxel_field::bounds(vertices.iter().filter(|vertex| vertex.params[1] > 0.0).map(|vertex| Vec3::from(vertex.position)), super::voxel_field::PARTICLE_READ);
-		ViewParticles { buffer, layer_buffer, draws, lit }
-	}
-
-	/// Fast bit-exact CPU particle quad builder: O(emitters) conservative overdraw fast-path,
-	/// O(emitters) 4-side-plane frustum cull, precomputed IEEE-754 trig/fade/stretch/velocity from
-	/// `prepare_particles`, and single-pass `off_view` + `clip_box` + `lit` (0 ULP diff vs `particle_geometry`).
+	/// [`MAX_OVERDRAW`] viewports are thinned evenly, noted in `missing`. Emitters whose box is off the view are left out
+	/// whole; each particle's trigonometry, fade, stretch and velocity come from `prepare_particles`.
 	#[allow(clippy::too_many_arguments)]
 	pub(super) fn particle_geometry_fast(
 		&self,
@@ -2733,12 +2615,8 @@ fn offset_clipped(view: &Mat4, z_offset: f32, corners: &[Vec3; 4]) -> bool {
 /// mist, beside and behind a first-person camera as much as before it, counted 160-345 views where
 /// the view showed a fraction of that), less what the far Rate thins.
 /// The emitter makes `rate` of what its Rate emits (a graphics quality level's share,
-/// crate::quality::Quality::particle_rate).
-pub(crate) fn coverage(emitter: &ParticleEmitter, particles: &[Particle], camera: &Camera, aspect: f32, rate: f32) -> f32 {
-	coverage_at(emitter, particles, camera, aspect, rate, Vec3::ZERO)
-}
-
-// Apply camera following in place during the full scan, without copying an entire burst.
+/// crate::quality::Quality::particle_rate). Its particles stand `follow_off` from where they are, following the camera
+/// (moved here rather than in a copy of an entire burst).
 fn coverage_at(emitter: &ParticleEmitter, particles: &[Particle], camera: &Camera, aspect: f32, rate: f32, follow_off: Vec3) -> f32 {
 	let view = offset_billboard(emitter).then(|| camera.view_projection(aspect));
 	let m = camera.world.matrix3;
@@ -2781,7 +2659,7 @@ fn coverage_at(emitter: &ParticleEmitter, particles: &[Particle], camera: &Camer
 }
 
 /// How many viewports' worth of pixels `triangles` shade from `view`, overlaps counted each time: each
-/// one clipped to the view and measured as it lands on screen. [`coverage`] takes a particle for a
+/// one clipped to the view and measured as it lands on screen. [`coverage_at`] takes a particle for a
 /// square facing the camera, which is cheap and enough to bound a render; a ring lying flat or a quad
 /// seen edge-on shades a fraction of that (one effect's peak: 101 viewports by the square, 24 by
 /// the engine's pixel-shader count), so what the GPU really does is priced here.
@@ -2857,10 +2735,9 @@ fn thinned(share: f32, draw: f32) -> f32 {
 	((top - draw) / margin).clamp(0.0, 1.0)
 }
 
-/// Appends an emitter's particles as quads (triangle lists) seen from `camera`, in draw order; `keep`
-/// below 1 draws that share of them (`thinned`).
-/// The particles' quads seen from `camera`, as two triangles each, in their order; with `view` (the
-/// frame's view-projection) leaving out those no pixel of the view can show ([`off_view`]).
+/// Appends the particles' quads seen from `camera`, as two triangles each, in their order; `keep` below 1 draws that
+/// share of them (`thinned`); with `view` (the frame's view-projection) leaving out those no pixel of the view can show
+/// ([`off_view`]).
 pub fn quads(emitter: &ParticleEmitter, particles: &[Particle], camera: &Camera, keep: f32, view: Option<&Mat4>, out: &mut Vec<ParticleVertex>) {
 	// Cost and inspection callers retain their original unshifted triangles.
 	quads_at(emitter, particles, camera, 1.0, keep, view, false, out, None);
@@ -3122,12 +2999,18 @@ fn off_view(view: &Mat4, corners: &[Vec3; 4]) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
 	use super::*;
-	use crate::render::fixture_state::{FixtureState, file_uri};
+	use crate::render::fixture_state::{FixtureState, file_uri, offline_renderer};
+	use crate::render::vfx_docs_tests::constant;
+
+	/// [`coverage_at`] of an emitter that does not follow the camera.
+	fn coverage(emitter: &ParticleEmitter, particles: &[Particle], camera: &Camera, aspect: f32, rate: f32) -> f32 {
+		coverage_at(emitter, particles, camera, aspect, rate, Vec3::ZERO)
+	}
 
 	/// A still white emitter on an attachment at the origin, emitting upwards.
-	fn emitter() -> ParticleEmitter {
+	pub(in crate::render) fn emitter() -> ParticleEmitter {
 		ParticleEmitter {
 			path: "Test.Emitter".into(),
 			cframe: glam::Affine3A::IDENTITY,
@@ -3205,6 +3088,31 @@ mod tests {
 			}
 			assert!(below && above, "volume of {side} should span both sides of the centre");
 		}
+	}
+
+	/// An 8 x 8 white image's URI.
+	fn white_image(state: &FixtureState) -> String {
+		let path = state.path().join("white.png");
+		crate::output::write_png(&path, 8, 8, &[255u8; 4].repeat(64), false).unwrap();
+		file_uri(&path)
+	}
+
+	/// The pixel a view of `width` x `height` pixels under `project` shows `at` in.
+	fn pixel_at(project: &Mat4, at: Vec3, (width, height): (u32, u32)) -> (usize, usize) {
+		let clip = *project * at.extend(1.0);
+		(((clip.x / clip.w * 0.5 + 0.5) * width as f32) as usize, ((0.5 - clip.y / clip.w * 0.5) * height as f32) as usize)
+	}
+
+	/// The sum of what `read` gives for the `side` x `side` pixels round (x, y).
+	fn box_sum(image: &super::super::ViewImage, (x, y): (usize, usize), side: usize, read: impl Fn(&[u8]) -> f32) -> f32 {
+		let mut sum = 0.0;
+		for dy in 0..side {
+			for dx in 0..side {
+				let index = ((y + dy - side / 2) * image.width as usize + x + dx - side / 2) * 4;
+				sum += read(&image.rgba[index..index + 4]);
+			}
+		}
+		sum
 	}
 
 	/// [`spawn`] from the emitter as it is.
@@ -3360,15 +3268,20 @@ mod tests {
 		assert!((whole_255ths(&legacy, 0.5 / 255.0) - 0.5 / 255.0).abs() < 1e-9);
 	}
 
+	/// Where [`EmitterSim::motion`] has a particle of `emitter` with this Acceleration and Drag, leaving the origin at `velocity`.
+	fn motion(velocity: Vec3, acceleration: Vec3, drag: f32, wind: Vec3, age: f32) -> (Vec3, Vec3) {
+		EmitterSim::new(&ParticleEmitter { drag, acceleration, ..emitter() }, false).motion(Vec3::ZERO, velocity, acceleration, wind, age, false)
+	}
+
 	#[test]
 	fn drag_halves_the_speed_every_one_over_drag_seconds() {
-		let (_, velocity) = motion(Vec3::ZERO, Vec3::new(8.0, 0.0, 0.0), Vec3::ZERO, 2.0, Vec3::ZERO, 0.5, true);
+		let (_, velocity) = motion(Vec3::new(8.0, 0.0, 0.0), Vec3::ZERO, 2.0, Vec3::ZERO, 0.5);
 		assert!((velocity.x - 4.0).abs() < 1e-4, "{velocity}");
 		// with acceleration the velocity tends to Acceleration / (Drag · ln 2)
-		let (_, velocity) = motion(Vec3::ZERO, Vec3::ZERO, Vec3::new(0.0, -1.0, 0.0), 1.0, Vec3::ZERO, 100.0, true);
+		let (_, velocity) = motion(Vec3::ZERO, Vec3::new(0.0, -1.0, 0.0), 1.0, Vec3::ZERO, 100.0);
 		assert!((velocity.y + 1.0 / std::f32::consts::LN_2).abs() < 1e-3, "{velocity}");
 		// the distance as Studio's frames add it up: 24 steps of a sixtieth of a second at Drag 20
-		let (position, _) = motion(Vec3::ZERO, Vec3::new(20.0, 0.0, 0.0), Vec3::ZERO, 20.0, Vec3::ZERO, 0.4, true);
+		let (position, _) = motion(Vec3::new(20.0, 0.0, 0.0), Vec3::ZERO, 20.0, Vec3::ZERO, 0.4);
 		let step = (-20.0 * std::f32::consts::LN_2 / 60.0).exp();
 		let frames: f32 = (0..24).map(|frame| 20.0 / 60.0 * step.powi(frame)).sum();
 		assert!((position.x - frames).abs() < 1e-3, "{position} against {frames}");
@@ -3384,15 +3297,9 @@ mod tests {
 		use crate::scene::build::{ModelBuilder, PartSpec};
 		use glam::Affine3A;
 		use rbx_dom_weak::InstanceBuilder;
-		use rbx_dom_weak::types::{Color3, ColorSequence, ColorSequenceKeypoint, ContentId, NumberRange, NumberSequence, NumberSequenceKeypoint};
-		let state = FixtureState::new("particle-exposure");
-		let white = state.path().join("white.png");
-		crate::output::write_png(&white, 8, 8, &[255u8; 4].repeat(64), false).unwrap();
-		let white = file_uri(&white);
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = super::super::Renderer::new(gpu, assets).expect("a renderer");
-		let constant = |value: f32| NumberSequence { keypoints: vec![NumberSequenceKeypoint::new(0.0, value, 0.0), NumberSequenceKeypoint::new(1.0, value, 0.0)] };
+		use rbx_dom_weak::types::{Color3, ColorSequence, ColorSequenceKeypoint, ContentId, NumberRange};
+		let (state, renderer) = offline_renderer("particle-exposure");
+		let white = white_image(&state);
 		// (wall, eye, field of view, ambient, then per emitter where, Size, colour, opacity, Brightness, count;
 		// and the client's levels per EV)
 		type Emitter = (Vec3, f32, [f32; 3], f32, f32, u32);
@@ -3436,16 +3343,7 @@ mod tests {
 				let view = super::super::ViewRequest { width, height, camera: spec.clone(), background: super::super::Background::Sky, ..Default::default() };
 				let (images, _) = renderer.render(&scene, &[view]).unwrap();
 				for (&(at, ..), &level) in emitters.iter().zip(levels) {
-					let clip = project * at.extend(1.0);
-					let (x, y) = (((clip.x / clip.w * 0.5 + 0.5) * width as f32) as usize, ((0.5 - clip.y / clip.w * 0.5) * height as f32) as usize);
-					let mut sum = 0.0;
-					for dy in 0..5 {
-						for dx in 0..5 {
-							let index = ((y + dy - 2) * width as usize + x + dx - 2) * 4;
-							sum += images[0].rgba[index..index + 3].iter().map(|&channel| channel as f32).fold(0.0, f32::max);
-						}
-					}
-					let read = sum / 25.0;
+					let read = box_sum(&images[0], pixel_at(&project, at, (width, height)), 5, |pixel| pixel[..3].iter().map(|&channel| channel as f32).fold(0.0, f32::max)) / 25.0;
 					assert!((read - level).abs() <= 1.5, "EV {exposure}, the emitter at {at}: {read} where the client shows {level}");
 				}
 			}
@@ -3460,15 +3358,9 @@ mod tests {
 	fn what_blends_stops_at_the_target_cap() {
 		use crate::scene::build::{ModelBuilder, PartSpec};
 		use rbx_dom_weak::InstanceBuilder;
-		use rbx_dom_weak::types::{Color3, ColorSequence, ColorSequenceKeypoint, ContentId, NumberRange, NumberSequence, NumberSequenceKeypoint};
-		let state = FixtureState::new("particle-cap");
-		let white = state.path().join("white.png");
-		crate::output::write_png(&white, 8, 8, &[255u8; 4].repeat(64), false).unwrap();
-		let white = file_uri(&white);
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = super::super::Renderer::new(gpu, assets).expect("a renderer");
-		let constant = |value: f32| NumberSequence { keypoints: vec![NumberSequenceKeypoint::new(0.0, value, 0.0), NumberSequenceKeypoint::new(1.0, value, 0.0)] };
+		use rbx_dom_weak::types::{Color3, ColorSequence, ColorSequenceKeypoint, ContentId, NumberRange};
+		let (state, renderer) = offline_renderer("particle-cap");
+		let white = white_image(&state);
 		// (where, squares under, their Brightness, the black square's opacity, the client's level)
 		let cases = [(Vec3::new(-3.5, 0.0, 0.0), 4u32, 4.0f32, 0.8f32, 97.0f32), (Vec3::new(0.0, 0.0, 0.0), 16, 4.0, 0.8, 97.0), (Vec3::new(3.5, 0.0, 0.0), 1, 1.0, 0.5, 132.0)];
 		let mut model = ModelBuilder::new("TargetCap");
@@ -3502,10 +3394,7 @@ mod tests {
 		let view = super::super::ViewRequest { width, height, camera: spec, background: super::super::Background::Sky, bloom: false, ..Default::default() };
 		let (images, _) = renderer.render(&scene, &[view]).unwrap();
 		for (at, count, _, opacity, level) in cases {
-			let clip = project * at.extend(1.0);
-			let (x, y) = (((clip.x / clip.w * 0.5 + 0.5) * width as f32) as usize, ((0.5 - clip.y / clip.w * 0.5) * height as f32) as usize);
-			let index = (y * width as usize + x) * 4;
-			let read = images[0].rgba[index] as f32;
+			let read = box_sum(&images[0], pixel_at(&project, at, (width, height)), 1, |pixel| pixel[0] as f32);
 			assert!((read - level).abs() <= 2.0, "{count} squares under a black one of opacity {opacity}: {read} where the client shows {level}");
 		}
 	}
@@ -3518,15 +3407,9 @@ mod tests {
 	fn beams_that_add_light_stop_at_the_target_cap() {
 		use crate::scene::build::{ModelBuilder, PartSpec};
 		use rbx_dom_weak::InstanceBuilder;
-		use rbx_dom_weak::types::{Color3, ColorSequence, ColorSequenceKeypoint, ContentId, NumberRange, NumberSequence, NumberSequenceKeypoint, Variant};
-		let state = FixtureState::new("beam-cap");
-		let white = state.path().join("white.png");
-		crate::output::write_png(&white, 8, 8, &[255u8; 4].repeat(64), false).unwrap();
-		let white = file_uri(&white);
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = super::super::Renderer::new(gpu, assets).expect("a renderer");
-		let constant = |value: f32| NumberSequence { keypoints: vec![NumberSequenceKeypoint::new(0.0, value, 0.0), NumberSequenceKeypoint::new(1.0, value, 0.0)] };
+		use rbx_dom_weak::types::{Color3, ColorSequence, ColorSequenceKeypoint, ContentId, NumberRange, Variant};
+		let (state, renderer) = offline_renderer("beam-cap");
+		let white = white_image(&state);
 		let white_color = ColorSequence { keypoints: vec![ColorSequenceKeypoint::new(0.0, Color3::new(1.0, 1.0, 1.0)), ColorSequenceKeypoint::new(1.0, Color3::new(1.0, 1.0, 1.0))] };
 		let black = ColorSequence { keypoints: vec![ColorSequenceKeypoint::new(0.0, Color3::new(0.0, 0.0, 0.0)), ColorSequenceKeypoint::new(1.0, Color3::new(0.0, 0.0, 0.0))] };
 		// (where, beams stacked, the client's level)
@@ -3577,9 +3460,7 @@ mod tests {
 		let view = super::super::ViewRequest { width, height, camera: spec, background: super::super::Background::Sky, bloom: false, ..Default::default() };
 		let (images, _) = renderer.render(&scene, &[view]).unwrap();
 		for (at, beams, level) in cases {
-			let clip = project * at.extend(1.0);
-			let (x, y) = (((clip.x / clip.w * 0.5 + 0.5) * width as f32) as usize, ((0.5 - clip.y / clip.w * 0.5) * height as f32) as usize);
-			let read = images[0].rgba[(y * width as usize + x) * 4] as f32;
+			let read = box_sum(&images[0], pixel_at(&project, at, (width, height)), 1, |pixel| pixel[0] as f32);
 			assert!((read - level).abs() <= 2.0, "{beams} beams under a black square of Transparency 0.5: {read} where the client shows {level}");
 		}
 	}
@@ -3588,21 +3469,16 @@ mod tests {
 	fn lit_particles_take_the_stronger_ambient_per_channel() {
 		use crate::scene::build::{ModelBuilder, PartSpec};
 		use rbx_dom_weak::InstanceBuilder;
-		use rbx_dom_weak::types::{ContentId, NumberRange, NumberSequence, NumberSequenceKeypoint};
+		use rbx_dom_weak::types::{ContentId, NumberRange};
 
-		let state = FixtureState::new("particle-ambient");
-		let white = state.path().join("white.png");
-		crate::output::write_png(&white, 8, 8, &[255u8; 4].repeat(64), false).unwrap();
-		let texture = file_uri(&white);
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = super::super::Renderer::new(crate::render::test_gpu(), assets).expect("a renderer");
+		let (state, renderer) = offline_renderer("particle-ambient");
 		let mut model = ModelBuilder::new("Ambient");
 		let anchor = model.part(&PartSpec { name: "Anchor".into(), transparency: 1.0, cast_shadow: false, ..Default::default() });
 		model.child(
 			anchor,
 			InstanceBuilder::new("ParticleEmitter")
-				.with_property("Texture", ContentId::from(texture))
-				.with_property("Size", NumberSequence { keypoints: vec![NumberSequenceKeypoint::new(0.0, 8.0, 0.0), NumberSequenceKeypoint::new(1.0, 8.0, 0.0)] })
+				.with_property("Texture", ContentId::from(white_image(&state)))
+				.with_property("Size", constant(8.0))
 				.with_property("Speed", NumberRange::new(0.0, 0.0))
 				.with_property("Rate", 0.0f32)
 				.with_property("LightInfluence", 1.0f32),
@@ -3630,7 +3506,6 @@ mod tests {
 		for (&actual, expected) in images[0].rgba[center..center + 3].iter().zip([158, 199, 199]) {
 			assert!(actual.abs_diff(expected) <= 1, "particle level {actual}, Roblox {expected}");
 		}
-		drop(renderer);
 	}
 
 	/// An image file's coarser levels keep what a Roblox client's keep: its texels averaged on the stored
@@ -3643,12 +3518,8 @@ mod tests {
 		use crate::scene::build::{ModelBuilder, PartSpec};
 		use glam::Affine3A;
 		use rbx_dom_weak::InstanceBuilder;
-		use rbx_dom_weak::types::{ContentId, NumberRange, NumberSequence, NumberSequenceKeypoint};
-		let state = FixtureState::new("particle-mips");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = super::super::Renderer::new(gpu, assets).expect("a renderer");
-		let constant = |value: f32| NumberSequence { keypoints: vec![NumberSequenceKeypoint::new(0.0, value, 0.0), NumberSequenceKeypoint::new(1.0, value, 0.0)] };
+		use rbx_dom_weak::types::{ContentId, NumberRange};
+		let (state, renderer) = offline_renderer("particle-mips");
 		// 256-texel images whose even columns are opaque white and odd ones `odd`; where each is drawn, and
 		// the client's level there
 		let cases: [([u8; 4], Vec3, f32); 2] = [([0, 0, 0, 0], Vec3::new(15.0, 0.0, 0.0), 51.0), ([0, 0, 0, 255], Vec3::new(-15.0, 0.0, 0.0), 130.0)];
@@ -3686,15 +3557,7 @@ mod tests {
 		let view = super::super::ViewRequest { width, height, camera: spec, background: super::super::Background::Sky, ..Default::default() };
 		let (images, _) = renderer.render(&scene, &[view]).unwrap();
 		for &(odd, at, level) in &cases {
-			let clip = project * at.extend(1.0);
-			let (x, y) = (((clip.x / clip.w * 0.5 + 0.5) * width as f32) as usize, ((0.5 - clip.y / clip.w * 0.5) * height as f32) as usize);
-			let mut sum = 0.0;
-			for dy in 0..9 {
-				for dx in 0..9 {
-					sum += images[0].rgba[((y + dy - 4) * width as usize + x + dx - 4) * 4] as f32;
-				}
-			}
-			let read = sum / 81.0;
+			let read = box_sum(&images[0], pixel_at(&project, at, (width, height)), 9, |pixel| pixel[0] as f32) / 81.0;
 			assert!((read - level).abs() <= 2.0, "white beside {odd:?}: {read} where the client shows {level}");
 		}
 	}
@@ -3705,22 +3568,25 @@ mod tests {
 	/// black one 46)
 	#[test]
 	fn cross_fades_weigh_each_frame_by_its_alpha() {
+		// opaque white into transparent texels, black or white beneath
+		let (images, middles) = half_faded("particle-crossfade", 240, &[([255; 4], [0, 0, 0, 0], Vec3::new(5.0, 0.0, 0.0)), ([255; 4], [255, 255, 255, 0], Vec3::new(-5.0, 0.0, 0.0))]);
+		let reads: Vec<f32> = middles.into_iter().map(|middle| box_sum(&images[0], middle, 5, |pixel| pixel[0] as f32) / 25.0).collect();
+		assert!(reads.iter().all(|read| (read - 130.0).abs() <= 3.0) && (reads[0] - reads[1]).abs() <= 1.0, "black beneath {}, white beneath {}: the client shows 130 for both", reads[0], reads[1]);
+	}
+
+	/// A view `width` pixels wide of 2 x 2 OneShot sheets before a black wall, half way through the cross-fade from their first
+	/// frame to their second, and each sheet's middle there. `sheets`: the texel of the left frames, of the right ones, and where.
+	fn half_faded(name: &str, width: u32, sheets: &[([u8; 4], [u8; 4], Vec3)]) -> (Vec<super::super::ViewImage>, Vec<(usize, usize)>) {
 		use crate::scene::build::{ModelBuilder, PartSpec};
 		use glam::Affine3A;
 		use rbx_dom_weak::InstanceBuilder;
-		use rbx_dom_weak::types::{ContentId, Enum, NumberRange, NumberSequence, NumberSequenceKeypoint};
-		let state = FixtureState::new("particle-crossfade");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = super::super::Renderer::new(gpu, assets).expect("a renderer");
-		let constant = |value: f32| NumberSequence { keypoints: vec![NumberSequenceKeypoint::new(0.0, value, 0.0), NumberSequenceKeypoint::new(1.0, value, 0.0)] };
-		let (width, height, fov, distance) = (240u32, 120u32, 40.0f32, 30.0f32);
-		let cases: [(u8, Vec3); 2] = [(0, Vec3::new(5.0, 0.0, 0.0)), (255, Vec3::new(-5.0, 0.0, 0.0))];
+		use rbx_dom_weak::types::{ContentId, Enum, NumberRange};
+		let (state, renderer) = offline_renderer(name);
+		let (height, fov, distance) = (120u32, 40.0f32, 30.0f32);
 		let mut model = ModelBuilder::new("Fade");
 		model.part(&PartSpec { name: "Wall".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, 0.0, 30.0)), size: Vec3::new(200.0, 100.0, 1.0), color: [0, 0, 0], cast_shadow: false, ..Default::default() });
-		for (index, &(under, at)) in cases.iter().enumerate() {
-			// a 2 x 2 sheet: the left frames opaque white, the right ones transparent with `under` beneath
-			let rgba: Vec<u8> = (0..64 * 64).flat_map(|texel| if texel % 64 < 32 { [255; 4] } else { [under, under, under, 0] }).collect();
+		for (index, &(left, right, at)) in sheets.iter().enumerate() {
+			let rgba: Vec<u8> = (0..64 * 64).flat_map(|texel| if texel % 64 < 32 { left } else { right }).collect();
 			let path = state.path().join(format!("sheet-{index}.png"));
 			crate::output::write_png(&path, 64, 64, &rgba, false).unwrap();
 			let uri = file_uri(&path);
@@ -3743,7 +3609,7 @@ mod tests {
 			);
 		}
 		let mut scene = crate::scene::extract::extract(&model.into_document());
-		// 0.05 s old: 3 · 0.05 / 0.3, half way from the first frame to the transparent second
+		// 0.05 s old: 3 · 0.05 / 0.3, half way from the first frame to the second
 		for emitter in scene.particles.iter_mut() {
 			emitter.bursts = vec![(0.05, 1)];
 		}
@@ -3752,19 +3618,7 @@ mod tests {
 		let project = spec.place(None, width, height).view_projection(width as f32 / height as f32);
 		let view = super::super::ViewRequest { width, height, camera: spec, background: super::super::Background::Sky, ..Default::default() };
 		let (images, _) = renderer.render(&scene, &[view]).unwrap();
-		let mut reads = Vec::new();
-		for &(_, at) in &cases {
-			let clip = project * at.extend(1.0);
-			let (x, y) = (((clip.x / clip.w * 0.5 + 0.5) * width as f32) as usize, ((0.5 - clip.y / clip.w * 0.5) * height as f32) as usize);
-			let mut sum = 0.0;
-			for dy in 0..5 {
-				for dx in 0..5 {
-					sum += images[0].rgba[((y + dy - 2) * width as usize + x + dx - 2) * 4] as f32;
-				}
-			}
-			reads.push(sum / 25.0);
-		}
-		assert!(reads.iter().all(|read| (read - 130.0).abs() <= 3.0) && (reads[0] - reads[1]).abs() <= 1.0, "black beneath {}, white beneath {}: the client shows 130 for both", reads[0], reads[1]);
+		(images, sheets.iter().map(|&(.., at)| pixel_at(&project, at, (width, height))).collect())
 	}
 
 	/// Two partly transparent frames of different colours cross-fade weighed by their alphas, as a white
@@ -3773,64 +3627,11 @@ mod tests {
 	/// 128 / 128, 255 / 64 and 64 / 255 read (130, 0, 130), (49, 0, 49), (132, 0, 14) and (14, 0, 132))
 	#[test]
 	fn cross_fades_of_two_colours_weigh_each_frame_by_its_alpha() {
-		use crate::scene::build::{ModelBuilder, PartSpec};
-		use glam::Affine3A;
-		use rbx_dom_weak::InstanceBuilder;
-		use rbx_dom_weak::types::{ContentId, Enum, NumberRange, NumberSequence, NumberSequenceKeypoint};
-		let state = FixtureState::new("particle-crossfade2");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = super::super::Renderer::new(gpu, assets).expect("a renderer");
-		let constant = |value: f32| NumberSequence { keypoints: vec![NumberSequenceKeypoint::new(0.0, value, 0.0), NumberSequenceKeypoint::new(1.0, value, 0.0)] };
-		let (width, height, fov, distance) = (320u32, 120u32, 40.0f32, 30.0f32);
 		// (red's alpha, blue's alpha, where, the client's red and blue)
 		let cases: [(u8, u8, Vec3, [f32; 2]); 4] = [(255, 255, Vec3::new(7.5, 0.0, 0.0), [130.0, 130.0]), (128, 128, Vec3::new(2.5, 0.0, 0.0), [49.0, 49.0]), (255, 64, Vec3::new(-2.5, 0.0, 0.0), [132.0, 14.0]), (64, 255, Vec3::new(-7.5, 0.0, 0.0), [14.0, 132.0])];
-		let mut model = ModelBuilder::new("Fade");
-		model.part(&PartSpec { name: "Wall".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, 0.0, 30.0)), size: Vec3::new(200.0, 100.0, 1.0), color: [0, 0, 0], cast_shadow: false, ..Default::default() });
-		for (index, &(red, blue, at, _)) in cases.iter().enumerate() {
-			// a 2 x 2 sheet: the left frames red at one alpha, the right ones blue at another
-			let rgba: Vec<u8> = (0..64 * 64).flat_map(|texel| if texel % 64 < 32 { [255, 0, 0, red] } else { [0, 0, 255, blue] }).collect();
-			let path = state.path().join(format!("sheet-{index}.png"));
-			crate::output::write_png(&path, 64, 64, &rgba, false).unwrap();
-			let uri = file_uri(&path);
-			let holder = model.part(&PartSpec { name: "Holder".into(), cframe: Affine3A::from_translation(at), size: Vec3::splat(0.2), transparency: 1.0, cast_shadow: false, ..Default::default() });
-			model.child(
-				holder,
-				InstanceBuilder::new("ParticleEmitter")
-					.with_property("Texture", ContentId::from(uri))
-					.with_property("Size", constant(1.5))
-					.with_property("Lifetime", NumberRange::new(0.3, 0.3))
-					.with_property("Speed", NumberRange::new(0.0, 0.0))
-					.with_property("Rate", 0.0f32)
-					.with_property("LightEmission", 0.0f32)
-					.with_property("LightInfluence", 0.0f32)
-					.with_property("Brightness", 1.0f32)
-					.with_property("FlipbookLayout", Enum::from_u32(1))
-					.with_property("FlipbookMode", Enum::from_u32(1))
-					.with_property("FlipbookBlendFrames", true),
-			);
-		}
-		let mut scene = crate::scene::extract::extract(&model.into_document());
-		// 0.05 s old: half way from the first frame to the second
-		for emitter in scene.particles.iter_mut() {
-			emitter.bursts = vec![(0.05, 1)];
-		}
-		scene.environment = crate::scene::Environment { brightness: 0.0, ambient: Vec3::ZERO, outdoor_ambient: Vec3::ZERO, environment_diffuse_scale: 0.0, environment_specular_scale: 0.0, global_shadows: false, ..Default::default() };
-		let spec = super::super::CameraSpec::LookAt { eye: [0.0, 0.0, -distance], target: [0.0; 3], fov };
-		let project = spec.place(None, width, height).view_projection(width as f32 / height as f32);
-		let view = super::super::ViewRequest { width, height, camera: spec, background: super::super::Background::Sky, ..Default::default() };
-		let (images, _) = renderer.render(&scene, &[view]).unwrap();
-		for &(red, blue, at, client) in &cases {
-			let clip = project * at.extend(1.0);
-			let (x, y) = (((clip.x / clip.w * 0.5 + 0.5) * width as f32) as usize, ((0.5 - clip.y / clip.w * 0.5) * height as f32) as usize);
-			let mut sum = [0.0f32; 2];
-			for dy in 0..5 {
-				for dx in 0..5 {
-					let pixel = ((y + dy - 2) * width as usize + x + dx - 2) * 4;
-					sum[0] += images[0].rgba[pixel] as f32 / 25.0;
-					sum[1] += images[0].rgba[pixel + 2] as f32 / 25.0;
-				}
-			}
+		let (images, middles) = half_faded("particle-crossfade2", 320, &cases.map(|(red, blue, at, _)| ([255, 0, 0, red], [0, 0, 255, blue], at)));
+		for ((red, blue, _, client), middle) in cases.into_iter().zip(middles) {
+			let sum = [0, 2].map(|channel| box_sum(&images[0], middle, 5, |pixel| pixel[channel] as f32 / 25.0));
 			assert!((sum[0] - client[0]).abs() <= 2.0 && (sum[1] - client[1]).abs() <= 2.0, "red at {red} into blue at {blue}: {sum:?}, the client's {client:?}");
 		}
 	}
@@ -3842,18 +3643,18 @@ mod tests {
 	fn wind_pulls_particles_by_the_stepped_drag() {
 		let wind = Vec3::new(20.0, 0.0, 0.0);
 		for (drag, age, client) in [(0.5, 0.969, 2.86), (1.0, 0.969, 5.16), (2.0, 0.969, 8.55), (5.0, 0.969, 13.62), (0.5, 1.985, 10.88), (1.0, 1.985, 17.96), (2.0, 1.985, 25.98), (5.0, 1.985, 33.70)] {
-			let (position, _) = motion(Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, drag, wind, age, true);
+			let (position, _) = motion(Vec3::ZERO, Vec3::ZERO, drag, wind, age);
 			assert!((position.x - client).abs() < 0.08, "Drag {drag} at {age} s: {} against the client's {client}", position.x);
 			assert_eq!((position.y, position.z), (0.0, 0.0));
 		}
 		// none without Drag; a particle leaving upwards rises as without wind and drifts as one at rest
-		assert_eq!(motion(Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, 0.0, wind, 1.0, true).0, Vec3::ZERO);
-		let (rising, _) = motion(Vec3::ZERO, Vec3::new(0.0, 5.0, 0.0), Vec3::ZERO, 1.0, wind, 0.969, true);
-		let (still, _) = motion(Vec3::ZERO, Vec3::new(0.0, 5.0, 0.0), Vec3::ZERO, 1.0, Vec3::ZERO, 0.969, true);
+		assert_eq!(motion(Vec3::ZERO, Vec3::ZERO, 0.0, wind, 1.0).0, Vec3::ZERO);
+		let (rising, _) = motion(Vec3::new(0.0, 5.0, 0.0), Vec3::ZERO, 1.0, wind, 0.969);
+		let (still, _) = motion(Vec3::new(0.0, 5.0, 0.0), Vec3::ZERO, 1.0, Vec3::ZERO, 0.969);
 		assert!((rising.y - still.y).abs() < 1e-4 && (rising.y - 3.545).abs() < 0.02, "{rising}");
 		assert!((rising.x - 5.16).abs() < 0.08, "{rising}");
 		// the velocity tends to the wind
-		let (_, velocity) = motion(Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, 2.0, wind, 20.0, true);
+		let (_, velocity) = motion(Vec3::ZERO, Vec3::ZERO, 2.0, wind, 20.0);
 		assert!((velocity - wind).length() < 1e-3, "{velocity}");
 	}
 
@@ -4602,7 +4403,7 @@ mod tests {
 				if step == 4 {
 					expected.push(first + 31.0);
 				}
-				let cached = cache.simulate_filtered(&scene.particles, |_, _| true);
+				let cached = cache.simulate(&scene.particles);
 				for particles in [&simulate(&scene.particles[0]), &cached[0]] {
 					assert_eq!(particles.iter().map(|p| p.position.y).collect::<Vec<_>>(), expected, "{target} step {step}");
 				}
@@ -4790,7 +4591,7 @@ mod tests {
 			let mut cache = LiveParticleSimCache::default();
 			let mut check = |scene: &Scene, index: usize| {
 				assert_eq!(scene.particles.len(), 1);
-				let cached = cache.simulate_filtered(&scene.particles, |_, _| true);
+				let cached = cache.simulate(&scene.particles);
 				for particles in [&simulate(&scene.particles[0]), &cached[0]] {
 					assert_eq!(particles.iter().map(|p| p.position.y).collect::<Vec<_>>(), expected[index], "delayed={delayed} index={index}");
 				}
@@ -4848,7 +4649,7 @@ mod tests {
 			vec![json!({"at": 6.0 * dt, "target": "Fx.A", "parent": "Fx"})],
 		];
 		let draws = |scene: &Scene, cache: &mut LiveParticleSimCache| {
-			let cached = cache.simulate_filtered(&scene.particles, |_, _| true);
+			let cached = cache.simulate(&scene.particles);
 			let mut draws = Vec::new();
 			for (emitter, particles) in scene.particles.iter().zip(cached) {
 				let sample = |p: &Particle| (p.stream, p.position, p.velocity, p.rotation);
@@ -5030,7 +4831,7 @@ mod tests {
 					e.drag += 1.0;
 				}
 			}
-			let cached = cache.simulate_filtered(&emitters, |_, _| true);
+			let cached = cache.simulate(&emitters);
 			for (ei, (got, e)) in cached.iter().zip(&emitters).enumerate() {
 				let want = simulate(e);
 				assert_particles_bits_eq(got, &want, &format!("step {step} emitter {ei}"));
@@ -5155,9 +4956,9 @@ mod tests {
 	fn particles_draw_their_detail_warp_and_erosion() {
 		use crate::scene::build::{ModelBuilder, PartSpec};
 		use rbx_dom_weak::InstanceBuilder;
-		use rbx_dom_weak::types::{Content, ContentId, Enum, NumberRange, NumberSequence, NumberSequenceKeypoint};
+		use rbx_dom_weak::types::{Content, ContentId, Enum, NumberRange};
 
-		let state = FixtureState::new("particle-layers");
+		let (state, renderer) = offline_renderer("particle-layers");
 		let image = |name: &str, width: u32, height: u32, texel: &dyn Fn(u32, u32) -> [u8; 4]| {
 			let path = state.path().join(name);
 			let pixels: Vec<u8> = (0..height).flat_map(|y| (0..width).flat_map(move |x| texel(x, y))).collect();
@@ -5187,9 +4988,6 @@ mod tests {
 			(false, false) => [255; 4],
 		});
 		let absent = file_uri(&state.path().join("absent.png"));
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = super::super::Renderer::new(crate::render::test_gpu(), assets).expect("a renderer");
-		let constant = |value: f32| NumberSequence { keypoints: vec![NumberSequenceKeypoint::new(0.0, value, 0.0), NumberSequenceKeypoint::new(1.0, value, 0.0)] };
 		let mut model = ModelBuilder::new("Layers");
 		// each case's texture and layer properties, at x = 6 studs apart (a property left out reads as a new emitter has
 		// it: sizes and strengths 1; the warps here are uniform, so their size is moot)
@@ -5245,9 +5043,7 @@ mod tests {
 		assert!(stats.missing.iter().any(|reason| reason.contains("absent.png") && reason.ends_with("(its layer is not drawn)")), "the detail that cannot be loaded is reported: {:?}", stats.missing);
 		// the pixel at a point of a case's 4-stud quad, 0..1 across and down it
 		let read = |case: usize, u: f32, v: f32| {
-			let at = centers[case] + Vec3::new((u - 0.5) * 4.0, (0.5 - v) * 4.0, 0.0);
-			let clip = project * at.extend(1.0);
-			let (x, y) = (((clip.x / clip.w * 0.5 + 0.5) * width as f32) as usize, ((0.5 - clip.y / clip.w * 0.5) * height as f32) as usize);
+			let (x, y) = pixel_at(&project, centers[case] + Vec3::new((u - 0.5) * 4.0, (0.5 - v) * 4.0, 0.0), (width, height));
 			let index = (y * width as usize + x) * 4;
 			[images[0].rgba[index], images[0].rgba[index + 1], images[0].rgba[index + 2]]
 		};
@@ -5282,6 +5078,5 @@ mod tests {
 		assert!(after.iter().all(|&channel| channel > 200), "a plain particle after layered ones: {after:?}");
 		let plate = read(11, 0.5, 0.5);
 		assert!(plate[0] < 20 && plate[1] > 100 && plate[2] > 100, "a layered particle under ZOffset 4 behind a plate: {plate:?}");
-		drop(renderer);
 	}
 }

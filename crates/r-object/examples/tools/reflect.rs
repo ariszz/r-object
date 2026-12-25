@@ -1,7 +1,7 @@
 // Prints the reflection database's defaults for classes and the items of enums:
 //   cargo run -p r-object --example tools -- reflect Lighting Part enum:Material
 pub fn main() {
-	let database = rbx_reflection_database::get().expect("reflection database");
+	let database = r_object::scene::props::database();
 	println!("database version {:?}", database.version);
 	for arg in std::env::args().skip(1) {
 		if let Some(name) = arg.strip_prefix("enum:") {

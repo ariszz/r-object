@@ -117,7 +117,7 @@ fn particle(census: &mut Census, instance: &Instance, parent_class: &str) {
 		census.count(format!("emitter: shape {}", props::enum_name("ParticleEmitterShape", shape).unwrap_or("?")));
 		if shape != 0 {
 			let partial = props::f32(instance, "ShapePartial", 1.0);
-			let bucket = if partial < 0.0 { "<0" } else if partial == 0.0 { "0" } else if partial < 1.0 { "0-1" } else if partial == 1.0 { "1" } else { ">1" };
+			let bucket = if partial < 0.0 { "<0" } else if partial == 0.0 { "0" } else if partial <= 0.5 { "0-0.5" } else if partial < 1.0 { "0.5-1" } else if partial == 1.0 { "1" } else { ">1" };
 			census.count(format!("emitter: shape {} ShapePartial {bucket}", props::enum_name("ParticleEmitterShape", shape).unwrap_or("?")));
 		}
 		if props::enum_value(instance, "ShapeStyle", 0) == 1 {
@@ -230,8 +230,6 @@ fn particle(census: &mut Census, instance: &Instance, parent_class: &str) {
 			census.count(format!("emitter: Squash reaching {}", bucket(reach, &[2.0, 3.0, 5.0, 10.0])));
 		}
 	}
-	// a black emitter (Color or Brightness 0) beside a lit one at the same place (an effect's SpeedLines,
-	// an effect's dash): which one Studio draws on top
 	if props::f32(instance, "Brightness", 1.0) <= 0.0 {
 		census.count("emitter: Brightness 0");
 	}
@@ -431,7 +429,7 @@ fn visit(census: &mut Census, dom: &rbx_dom_weak::WeakDom, instance: &Instance) 
 		census.count(if before > 0 { "emitter: a same-named copy under its parent" } else { "emitter: first of its name under its parent" });
 	}
 	// a Cylinder's or Sphere's round on a part far from round (its particles leave along the stretched
-	// radius), and a Cylinder's ShapePartial
+	// radius)
 	if class == "ParticleEmitter"
 		&& let Some(parent) = dom.get_by_ref(instance.parent())
 		&& props::is_a(parent, "BasePart")
@@ -457,11 +455,6 @@ fn visit(census: &mut Census, dom: &rbx_dom_weak::WeakDom, instance: &Instance) 
 			let name = if shape == 1 { "Sphere" } else { "Cylinder" };
 			let bucket = if aspect < 1.2 { "< 1.2" } else if aspect < 2.0 { "1.2-2" } else if aspect < 5.0 { "2-5" } else { ">= 5" };
 			census.count(format!("emitter: {name} round's aspect {bucket}"));
-		}
-		if shape == 2 {
-			let partial = props::f32(instance, "ShapePartial", 1.0);
-			let bucket = if partial < 0.0 { "< 0" } else if partial == 0.0 { "0" } else if partial <= 0.5 { "0-0.5" } else if partial < 1.0 { "0.5-1" } else if partial == 1.0 { "1" } else { "> 1" };
-			census.count(format!("emitter: Cylinder ShapePartial {bucket}"));
 		}
 	}
 	match class {

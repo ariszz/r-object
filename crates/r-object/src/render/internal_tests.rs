@@ -28,7 +28,6 @@ impl Sun {
 	}
 }
 
-// (from post_tests.rs)
 /// Each depth-of-field layer draws what it did when every layer looked through all that blends for its step: the
 /// same draws, in blend order, under any steps, a draw past the steps' end in the layer of step 0, none of a step
 /// with no layer.
@@ -52,7 +51,6 @@ fn depth_of_field_layers_draw_what_each_step_holds() {
 	}
 }
 
-// (from sun_shadow_tests.rs)
 /// A cascade's blurs drawn over its casters' texels alone, into an atlas of those places ([`SunPlace`]),
 /// shade every pixel as its whole square drawn does: casters near and far, turned and round, a view whose
 /// first cascades hold none of them, one in a scene with no caster at all.
@@ -119,7 +117,6 @@ fn cascades_drawn_by_their_casters_texels_shade_as_their_whole_squares() {
 	}
 }
 
-// (from quality_tests.rs)
 /// The recorded bars have solid edges at level 16, half coverage at 17 and quarters at 18.
 #[test]
 fn a_level_draws_its_samples() {
@@ -132,7 +129,6 @@ fn a_level_draws_its_samples() {
 	assert_eq!((at(None, 2, true), at(None, 2, false), at(Some(16), 2, true)), (2, 4, 1));
 }
 
-// (from quality_tests.rs)
 /// A view without a level draws level 21 under its scene's LightingStyle and PrioritizeLightingQuality, as a Roblox client
 /// at 21 does, which is what `--quality 21` draws: with PrioritizeLightingQuality true as before (Realistic's switches are
 /// [`Quality::top`]'s); under Realistic with it false local lights per pixel only to 284 studs; under Soft with it false no
@@ -151,7 +147,6 @@ fn a_view_without_a_level_draws_21_under_its_scenes_lighting() {
 	assert_eq!(view_quality(&ViewRequest::default(), &realistic(false)).light_reach, 284.0);
 }
 
-// (from quality_tests.rs)
 /// A part's cluster: the box round every part whose middle shares its 128 x 64 x 128-stud cell (`cluster`: a ball's far
 /// side follows a part 68 studs off in its cell, of any material, and a bar whose middle is in the cell while it reaches
 /// past it; not a part across X = 128 or Y = 64).

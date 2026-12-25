@@ -74,11 +74,7 @@ impl From<std::io::Error> for ReadError {
 }
 
 pub fn read_request(stream: &TcpStream) -> Result<Request> {
-	read_request_with_limit(stream, MAX_BODY).map_err(ReadError::into_anyhow)
-}
-
-pub fn read_request_with_limit(stream: &TcpStream, limit: usize) -> std::result::Result<Request, ReadError> {
-	read_head(stream)?.read_body(limit)
+	read_head(stream).and_then(|head| head.read_body(MAX_BODY)).map_err(ReadError::into_anyhow)
 }
 
 /// A request whose head has been read and whose body has not ([`read_head`]): who sent it is told
@@ -247,10 +243,6 @@ pub fn write_response_and_drain(stream: &TcpStream, status: u16, content_type: &
 pub const NOTES: &str = "application/x-r-object-notes";
 
 /// Starts an answer that carries notes ([`NOTES`]); its status is the last line's.
-pub fn begin_notes(stream: &TcpStream) -> Result<()> {
-	begin_notes_with_header(stream, None)
-}
-
 pub fn begin_notes_with_header(mut stream: &TcpStream, extra_header: Option<&str>) -> Result<()> {
 	let extra = match extra_header {
 		Some(line) => format!("{line}\r\n"),
@@ -261,14 +253,14 @@ pub fn begin_notes_with_header(mut stream: &TcpStream, extra_header: Option<&str
 	Ok(())
 }
 
-/// A note of an answer begun with [`begin_notes`].
+/// A note of an answer begun with [`begin_notes_with_header`].
 pub fn write_note(mut stream: &TcpStream, text: &str) -> Result<()> {
 	stream.write_all(format!("{}\n", serde_json::json!({ "note": text })).as_bytes())?;
 	stream.flush()?;
 	Ok(())
 }
 
-/// The last line of an answer begun with [`begin_notes`]: its status and `body` (JSON).
+/// The last line of an answer begun with [`begin_notes_with_header`]: its status and `body` (JSON).
 pub fn end_notes(mut stream: &TcpStream, status: u16, body: &[u8]) -> Result<()> {
 	let mut line = format!("{{\"status\":{status},\"answer\":").into_bytes();
 	line.extend_from_slice(body);
@@ -305,13 +297,8 @@ pub enum Unanswered {
 }
 
 /// A request to the local service whose answer may carry notes ([`NOTES`]): each is given to `hear` as
-/// it comes, and the answer's status and body returned. `header` is the request's own header lines
-/// (`X-R-Object: 1`, the service's proof, and what goes with them).
-pub fn request_hearing(port: u16, method: &str, path: &str, header: &str, body: &[u8], timeout: Duration, hear: &mut dyn FnMut(&str)) -> std::result::Result<(u16, Vec<u8>), Unanswered> {
-	request_hearing_tagged(port, method, path, header, body, timeout, hear).map(|(status, _, body)| (status, body))
-}
-
-/// [`request_hearing`], also returning the server's `X-R-Object-Generation` header if present.
+/// it comes, and the answer's status, its `X-R-Object-Generation` header (if present) and body returned.
+/// `header` is the request's own header lines (`X-R-Object: 1`, the service's proof, and what goes with them).
 pub fn request_hearing_tagged(port: u16, method: &str, path: &str, header: &str, body: &[u8], timeout: Duration, hear: &mut dyn FnMut(&str)) -> std::result::Result<(u16, Option<String>, Vec<u8>), Unanswered> {
 	let mut stream = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_millis(500))
 		.with_context(|| format!("connecting to 127.0.0.1:{port}"))
@@ -505,7 +492,7 @@ mod tests {
 		// (the listener keeps its end open, so an answer read on past its bounds ends as a time-out, never as "over")
 		let patience = Duration::from_secs(60);
 		for _ in 0..2 {
-			match request_hearing(port, "POST", "/render", "X-R-Object: 1", b"{}", patience, &mut |_| {}) {
+			match request_hearing_tagged(port, "POST", "/render", "X-R-Object: 1", b"{}", patience, &mut |_| {}) {
 				Err(Unanswered::Closed(why)) => assert!(why.contains(" over "), "{why}"),
 				other => panic!("an answer past the bounds is refused: {other:?}"),
 			}
@@ -525,10 +512,10 @@ mod tests {
 			(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n{\"error\":1}".to_vec(), true),
 			(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 4\r\n\r\nrows".to_vec(), false),
 		]);
-		let answer = request_hearing(port, "GET", "/health", "X-R-Object: 1", b"", Duration::from_secs(10), &mut |_| {}).unwrap();
-		assert_eq!(answer, (200, br#"{"ok":true}"#.to_vec()));
-		let answer = request_hearing(port, "GET", "/missing", "X-R-Object: 1", b"", Duration::from_secs(10), &mut |_| {}).unwrap();
-		assert_eq!(answer, (404, br#"{"error":1}"#.to_vec()));
+		let answer = request_hearing_tagged(port, "GET", "/health", "X-R-Object: 1", b"", Duration::from_secs(10), &mut |_| {}).unwrap();
+		assert_eq!(answer, (200, None, br#"{"ok":true}"#.to_vec()));
+		let answer = request_hearing_tagged(port, "GET", "/missing", "X-R-Object: 1", b"", Duration::from_secs(10), &mut |_| {}).unwrap();
+		assert_eq!(answer, (404, None, br#"{"error":1}"#.to_vec()));
 		let answer = request_typed(port, "POST", "/render", "X-R-Interface: 1", b"{}", Duration::from_secs(10)).unwrap();
 		assert_eq!(answer, (200, Some("text/plain".to_string()), b"rows".to_vec()));
 		server.join().unwrap();

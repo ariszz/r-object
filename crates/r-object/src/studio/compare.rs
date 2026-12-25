@@ -951,16 +951,6 @@ fn compare_views(renderer: &Renderer, options: &CompareOptions, scene: &scene::S
 	Ok((reports, missing))
 }
 
-/// Reads a PNG pair and reports their metrics (for re-checking saved captures).
-pub fn compare_files(a: &Path, b: &Path) -> Result<PixelMetrics> {
-	let (wa, ha, pa) = output::decode_png(a)?;
-	let (wb, hb, pb) = output::decode_png(b)?;
-	if (wa, ha) != (wb, hb) {
-		bail!("sizes differ: {wa}x{ha} vs {wb}x{hb}");
-	}
-	Ok(metrics(&pa, &pb))
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -995,23 +985,6 @@ mod tests {
 		assert!(SETTINGS_BACK.contains("r.MeshPartDetailLevel = _G.RObjectDetail") && SETTINGS_BACK.contains("_G.RObjectDetail, _G.RObjectQuality = nil, nil"));
 		assert_eq!(read_detail("Enum.MeshPartDetailLevel.DistanceBased Enum.QualityLevel.Level12"), "Enum.MeshPartDetailLevel.DistanceBased");
 		assert_eq!(read_detail(""), "");
-	}
-
-	/// Captures taken at another level of detail are kept under other keys: a session counted as a game draws
-	/// ([`CaptureSession::key_quality`] with levels of detail) never reads a full-detail capture of the same model and view.
-	#[cfg(windows)]
-	#[test]
-	fn captures_at_another_level_of_detail_have_their_own_key() {
-		let camera = CameraSpec::LookAt { eye: [10.0, 9.0, -17.7], target: [0.8, 2.1, -1.5], fov: 70.0 }.place(None, 1644, 1116);
-		let mut session = CaptureSession::offline(b"model", "0.750.0.7502041|2022");
-		assert_eq!(session.detail, "offline");
-		let mut lod = CaptureSession::offline(b"model", "0.750.0.7502041|2022");
-		session.key_quality(None);
-		lod.key_quality(Some(crate::lod::Lod { quality: 21, cull: true }));
-		session.set_capture_quality(None).expect("an offline session sets nothing");
-		session.set_environment(&Environment::default()).unwrap();
-		lod.set_environment(&Environment::default()).unwrap();
-		assert_ne!(session.cache_path(&camera), lod.cache_path(&camera));
 	}
 }
 

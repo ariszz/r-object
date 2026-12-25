@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use parking_lot::{Condvar, Mutex};
 
 use crate::apikey;
-use crate::broker::Broker;
+use crate::broker::{Broker, tail_of};
 use crate::cookie::Secret;
 use crate::ratelimit::{self, RateLimit};
 
@@ -412,7 +412,6 @@ impl Client {
 			})
 			.cloned()
 			.collect();
-		// Tests talk to 127.0.0.1
 		let max_concurrent = max_concurrent.max(1);
 		let stats = http_stats_enabled().then(|| Arc::new(Mutex::new(BTreeMap::new())));
 		let agent = agent(endpoints.allow_http, max_concurrent, stats.as_ref());
@@ -505,9 +504,7 @@ impl Client {
 			return false;
 		};
 		let secure = self.endpoints.allow_http || origin == apikey::ORIGIN;
-		let rest = url.split_once("://").map_or("", |(_, rest)| rest);
-		let path_and_query = rest.find(['/', '?', '#']).map_or("", |at| &rest[at..]);
-		origin == open_cloud && secure && apikey::route_allowed(path_and_query)
+		origin == open_cloud && secure && apikey::route_allowed(tail_of(url))
 	}
 
 	/// One GET, following redirects without any of the original headers. The credential goes only on
@@ -598,7 +595,7 @@ impl Client {
 		let cache_csrf = broker.is_none() && matches!(credential, Some(Credential::Cookie(_))) && !crate::warm::legacy_batch();
 		let mut csrf: Option<String> = if cache_csrf { self.csrf.lock().clone() } else { None };
 		let mut challenged = false;
-		for _ in 0..2 {
+		loop {
 			let mut request = match broker {
 				Some(broker) => self.broker_agent(broker).post(broker.forward(url).ok_or(Failure::BadUrl("not an http(s) URL"))?),
 				None => self.agent.post(url),
@@ -648,7 +645,6 @@ impl Client {
 			stat.finish(status, body.len());
 			return Ok(Reply { status, body, host: host_of(url), retry_after, limits, broker_error: None });
 		}
-		Err(Failure::Transport("CSRF token refused".into()))
 	}
 
 	/// [`Client::post_json`] with [`Client::get_retrying`]'s retries.

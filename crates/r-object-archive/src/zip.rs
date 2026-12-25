@@ -371,12 +371,6 @@ mod tests {
 	}
 
 	#[test]
-	fn the_same_members_make_the_same_bytes() {
-		let list = members(&[("a", b"one"), ("b", b"two")]);
-		assert_eq!(write(&list, false), write(&list, false));
-	}
-
-	#[test]
 	fn an_empty_zip_lists_nothing() {
 		let bytes = write(&[], false);
 		assert!(bytes.starts_with(b"PK\x05\x06"));

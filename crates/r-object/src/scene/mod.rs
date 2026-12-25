@@ -615,6 +615,14 @@ pub struct SurfaceAppearance {
 	pub emissive_tint: Vec3,
 }
 
+/// One as `extract` reads it with no property set.
+#[cfg(test)]
+impl Default for SurfaceAppearance {
+	fn default() -> Self {
+		Self { color_map: None, normal_map: None, metalness_map: None, roughness_map: None, texture_pack: None, alpha_mode: 0, color: Vec3::ONE, emissive_mask: None, pixelated: false, emissive_strength: 1.0, emissive_tint: Vec3::ONE }
+	}
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Decal {
 	/// `Enum.NormalId` of the face it is drawn on.

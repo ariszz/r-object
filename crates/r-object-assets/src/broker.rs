@@ -147,7 +147,7 @@ pub(crate) fn base_url(raw: &str) -> Result<String, &'static str> {
 }
 
 /// What follows the authority of an http(s) URL: path, query and fragment.
-fn tail_of(url: &str) -> &str {
+pub(crate) fn tail_of(url: &str) -> &str {
 	let rest = url.split_once("://").map_or("", |(_, rest)| rest);
 	rest.find(['/', '?', '#']).map_or("", |at| &rest[at..])
 }

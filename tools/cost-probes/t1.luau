@@ -1,4 +1,3 @@
-P.preload()
 P.look(Vector3.new(0, 30, 80), Vector3.new(0, 0, 0))
 P.base()
 local FACE = "rbxasset://textures/face.png"

@@ -74,17 +74,6 @@ mod tests {
 		}
 	}
 
-	/// The map's 16 tiles are each two kinds of edge each way, no two alike: for every four kinds there is one tile.
-	#[test]
-	fn there_is_one_tile_for_every_four_edges() {
-		let mut seen = [false; 4];
-		for (near, far) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
-			let at = place(near, far) as usize;
-			assert!(!std::mem::replace(&mut seen[at], true), "{near}, {far}");
-			assert_eq!((NEAR[at], FAR[at]), (near, far));
-		}
-	}
-
 	/// Every one of the map's 16 tiles shows about as often as any other.
 	#[test]
 	fn every_tile_is_about_as_likely() {

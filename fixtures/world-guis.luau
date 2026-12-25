@@ -551,7 +551,7 @@ return function(Context)
 			local Origin = Models + Vector3.new((Index - 2) * 30, 0, 0)
 			local Holder = Instance.new("Model")
 			Holder.Name = "adornee-" .. Kind
-			local Big = Block(Kind .. "-big", CFrame.new(Origin), Vector3.new(4, 4, 4), { Parent = Holder, Color = Color3.fromRGB(90, 90, 90) })
+			Block(Kind .. "-big", CFrame.new(Origin), Vector3.new(4, 4, 4), { Parent = Holder, Color = Color3.fromRGB(90, 90, 90) })
 			local Small = Block(Kind .. "-small", CFrame.new(Origin + Vector3.new(8, 6, 0)), Vector3.new(1, 1, 1), { Parent = Holder, Color = Color3.fromRGB(90, 90, 90) })
 			Holder.Parent = Root
 			if Kind == "primary" then
@@ -564,7 +564,6 @@ return function(Context)
 			Gui.AlwaysOnTop = true
 			Frame(Gui, "Green", UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), Color3.new(0, 1, 0))
 			table.insert(ModelProbes, P("model:" .. Kind, Origin))
-			local _ = Big
 		end
 		local Eye, Target, Fov = Look(Models, Vector3.new(0, 0, -1), 90, 50)
 		Capture("B-models", { "flat" }, Eye, Target, Fov, ModelProbes)
@@ -730,7 +729,7 @@ return function(Context)
 			Fit("Tall", Vector2.new(68, 4), Vector2.new(30, 40), Source, "Hi")
 			Fit("Wide", Vector2.new(4, 58), Vector2.new(150, 12), Source, "Wide label text here")
 			Fit("Gotham", Vector2.new(102, 4), Vector2.new(80, 20), Font.fromEnum(Enum.Font.GothamBold), "Upgrade")
-			local Corner = Fit("Corner", Vector2.new(102, 28), Vector2.new(60, 20), Source, "Left")
+			Fit("Corner", Vector2.new(102, 28), Vector2.new(60, 20), Source, "Left")
 			local Bottom = Fit("Bottom", Vector2.new(102, 52), Vector2.new(60, 20), Source, "Bottom")
 			Bottom.TextXAlignment = Enum.TextXAlignment.Right
 			Bottom.TextYAlignment = Enum.TextYAlignment.Bottom
@@ -742,7 +741,6 @@ return function(Context)
 			Limit.Parent = Limited
 			Fit("Centre", Vector2.new(98, 76), Vector2.new(60, 40), Bold, "Mid").TextYAlignment = Enum.TextYAlignment.Center
 			Frame(Back, "BarRight", UDim2.fromOffset(197, 2), UDim2.fromOffset(1, 8), White)
-			local _ = Corner
 		end
 		local function Big(Back: Frame)
 			local Cap = Label(Back, "Cap", UDim2.fromOffset(2, 2), UDim2.fromOffset(196, 116), 14, Bold, "Cap")

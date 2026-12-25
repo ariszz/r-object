@@ -14,7 +14,7 @@ use crate::scene::Environment;
 use crate::scene::build::{ModelBuilder, PartSpec};
 
 /// Every light off, global shadows on (as the first `lightgrid` experiment).
-fn off() -> Environment {
+pub(super) fn off() -> Environment {
 	Environment {
 		brightness: 0.0,
 		ambient: Vec3::ZERO,
@@ -266,7 +266,6 @@ pub fn lg_layer() -> Experiment {
 		let camera = CameraSpec::LookAt { eye: Vec3::new(x, y + 3.0, z - 6.0).into(), target: Vec3::new(x, y + 0.6, z).into(), fov: 50.0 };
 		runs.push(Run { label, environment: outdoor(), camera });
 	}
-	// roofs 4 thick (and one 2 thick) with their bottom 0.1-2.4 under the grid line at 8, the rest of them in the layer 8-12
 	for (label, bottom, top) in [("d4-b0.1", 7.9f32, 11.9f32), ("d4-b0.4", 7.6, 11.6), ("d4-b0.8", 7.2, 11.2), ("d4-b1.6", 6.4, 10.4), ("d4-b2.4", 5.6, 9.6), ("d2-b0.4", 7.6, 9.6)] {
 		let (x, z) = spot();
 		floor(&mut model, &format!("Floor-{label}"), x, z, 32.0, 0.0);
@@ -274,8 +273,6 @@ pub fn lg_layer() -> Experiment {
 		probes.push(probe(label, x, z, serde_json::json!({"kind": "roof", "bottom": bottom, "top": top})));
 		runs.push(Run { label: label.into(), environment: outdoor(), camera: down(x, z, bottom - 0.5, 70.0) });
 	}
-	// tall blocks across a grid line at their top: two blocks 16 wide from the floor at 0 to 12 + `top`, a gap of a
-	// voxel's width between them (x 16-20), seen straight down into the gap
 	for top in [0.0f32, 0.4, 1.0, 2.0, 3.0, 3.6, 4.0] {
 		let label = format!("gap-d{top}");
 		let (x, z) = spot();
@@ -346,10 +343,7 @@ pub fn lg_sky() -> Experiment {
 		}
 		probes.push(probe(label, x, 0.0, serde_json::json!({"roofed": roofed})));
 	}
-	let faces = |white: &[usize]| {
-		let skybox = std::array::from_fn(|face| if white.contains(&face) { super::SKY_WHITE.to_string() } else { super::SKY_DARK.to_string() });
-		Some(crate::scene::environment::Sky { skybox, celestial_bodies_shown: false, ..Default::default() })
-	};
+	let faces = |white: &[usize]| Some(super::environment::faces_sky(white));
 	// faces in Sky order: Bk, Dn, Ft, Lf, Rt, Up
 	let skies = [("plain", Some(super::default_sky())), ("dark", faces(&[])), ("white", faces(&[0, 1, 2, 3, 4, 5])), ("up", faces(&[5])), ("dn", faces(&[1]))];
 	let mut runs = Vec::new();

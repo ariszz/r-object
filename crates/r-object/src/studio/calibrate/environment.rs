@@ -1,7 +1,6 @@
 //! Environment experiments: Atmosphere (the sky behind it and distant objects), the sky's elements
-//! (sun, moon, stars, SkyboxOrientation), fog and the post effects (ColorCorrection, SunRays, Blur,
-//! DepthOfField). notes/render.md "Atmosphere", "Sky elements", "Post effects";
-//! tools/analysis/atmosphere_fit.py, post_fit.py.
+//! (sun, moon, stars, SkyboxOrientation) and fog. notes/render.md "Atmosphere", "Sky elements";
+//! tools/analysis/atmosphere_fit.py.
 
 use glam::Vec3;
 
@@ -64,15 +63,10 @@ const DISTANCES: [f32; 10] = [8.0, 16.0, 32.0, 64.0, 128.0, 256.0, 512.0, 1024.0
 /// 0: what the atmosphere adds) and a gray Neon tile (radiance 25.75 · 0.502⁴ = 1.635: what it lets
 /// through), 0.05 · distance across (40 px at a 70 degree field of view).
 fn tile_rows(model: &mut ModelBuilder, probes: &mut Vec<Probe>, row: &str, forward: Vec3, elevations: &[f32]) {
-	tile_rows_at(model, probes, row, forward, elevations, &DISTANCES);
+	tile_rows_about(model, probes, row, EYE, forward, elevations, &DISTANCES);
 }
 
-/// [`tile_rows`] at other distances.
-fn tile_rows_at(model: &mut ModelBuilder, probes: &mut Vec<Probe>, row: &str, forward: Vec3, elevations: &[f32], distances: &[f32]) {
-	tile_rows_about(model, probes, row, EYE, forward, elevations, distances);
-}
-
-/// [`tile_rows_at`] about another eye.
+/// [`tile_rows`] about another eye, at other distances.
 fn tile_rows_about(model: &mut ModelBuilder, probes: &mut Vec<Probe>, row: &str, eye: Vec3, forward: Vec3, elevations: &[f32], distances: &[f32]) {
 	let right = forward.cross(Vec3::Y).normalize();
 	for &elevation in elevations {
@@ -107,7 +101,7 @@ fn tile_rows_about(model: &mut ModelBuilder, probes: &mut Vec<Probe>, row: &str,
 
 
 /// A skybox white in the faces `white` names (Bk, Dn, Ft, Lf, Rt, Up = 0..5) and dark elsewhere.
-fn faces_sky(white: &[usize]) -> Sky {
+pub(super) fn faces_sky(white: &[usize]) -> Sky {
 	Sky { skybox: std::array::from_fn(|face| if white.contains(&face) { SKY_WHITE } else { SKY_DARK }.to_string()), celestial_bodies_shown: false, ..Default::default() }
 }
 
@@ -123,8 +117,7 @@ fn atmosphere(density: f32, haze: f32, glare: f32, color: [f32; 3], decay: [f32;
 /// light the haze, Glare, Decay, Density, Offset, the sun's Brightness and height,
 /// EnvironmentDiffuseScale.
 pub fn atmosphere_sky() -> Experiment {
-	let mut model = ModelBuilder::new("AtmosphereSky");
-	model.part(&PartSpec { name: "Anchor".into(), cframe: glam::Affine3A::from_translation(Vec3::new(0.0, -2000.0, 0.0)), size: Vec3::splat(0.2), ..Default::default() });
+	let model = empty("AtmosphereSky");
 	let white = [1.0f32; 3];
 	let orange = [1.0f32, 0.5, 0.0];
 	let black_sky = uniform_sky(SKY_DARK);
@@ -482,7 +475,7 @@ pub fn sun_shift() -> Experiment {
 
 
 /// ColorShift_Top on the sun's light through sunrise and sunset, when the sun's own colour is not
-/// white: white plates facing +X, +Y and -Z lit by the sun alone over a dark skybox at -2 EV, at
+/// white: white plates facing +X, +Y, -Z and -X lit by the sun alone over a dark skybox at -2 EV, at
 /// 6.1-6.5, noon and 17.6-17.7, untinted, pink (a dawn cutscene's) and blue, at
 /// EnvironmentDiffuseScale 0 and 1.
 pub fn dawn_tint() -> Experiment {
@@ -522,7 +515,7 @@ pub fn dawn_tint() -> Experiment {
 	Experiment { name: "dawn-tint".into(), model, probes, runs }
 }
 
-/// [`dawn_tint`]'s plates under nine ColorShift_Tops (primaries, mixes, half tones, that pink) at noon
+/// [`dawn_tint`]'s plates under 19 ColorShift_Tops (primaries, mixes, half tones, that pink) at noon
 /// with EnvironmentDiffuseScale 0 to 1 in quarters, and at 6.3 at 0 and 1: how the sky's diffuse
 /// share changes the sun's tint.
 pub fn shift_diffuse() -> Experiment {
@@ -584,7 +577,7 @@ pub fn shift_diffuse() -> Experiment {
 pub fn fog() -> Experiment {
 	let mut model = ModelBuilder::new("Fog");
 	let mut probes = Vec::new();
-	tile_rows_at(&mut model, &mut probes, "row", Vec3::NEG_Z, &[-15.0, 0.0, 15.0], &[5.0, 15.0, 30.0, 45.0, 60.0, 75.0, 90.0, 105.0, 120.0, 150.0]);
+	tile_rows_about(&mut model, &mut probes, "row", EYE, Vec3::NEG_Z, &[-15.0, 0.0, 15.0], &[5.0, 15.0, 30.0, 45.0, 60.0, 75.0, 90.0, 105.0, 120.0, 150.0]);
 	let views = [("a0", view(Vec3::NEG_Z, 70.0)), ("up", view(Vec3::new(0.0, 1.0, 0.0001), 90.0))];
 	let fog = |start: f32, end: f32, color: [f32; 3]| Environment { fog_start: start, fog_end: end, fog_color: Vec3::from(color), ..Environment::default() };
 	let gray = [0.5f32; 3];

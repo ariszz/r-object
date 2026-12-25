@@ -140,11 +140,7 @@ fn installed() -> Option<StudioInstall> {
 fn installed_in(versions: &Path, lookup: Lookup) -> Option<StudioInstall> {
 	PROGRAMS.iter().find_map(|(exe, _)| {
 		let content = newest_in(versions, exe, lookup)?;
-		match lookup {
-			Lookup::Native => StudioInstall::from_dir(&content),
-			#[cfg(any(target_os = "linux", test))]
-			Lookup::Wsl => StudioInstall::from_content(content, lookup),
-		}
+		StudioInstall::from_content(content, lookup)
 	})
 }
 
@@ -260,14 +256,5 @@ mod tests {
 		install("version-player-newer", "RobloxPlayerBeta.exe");
 		assert_eq!(found().as_deref(), Some("version-studio"));
 		let _ = std::fs::remove_dir_all(&versions);
-	}
-
-	#[test]
-	fn detects_this_machine() {
-		// Informational: the real install, when present
-		if let Some(install) = detect(None) {
-			assert!(install.content.is_dir());
-			assert!(!install.roots.is_empty());
-		}
 	}
 }

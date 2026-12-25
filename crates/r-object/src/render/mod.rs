@@ -39,6 +39,7 @@ struct AheadGuis {
 /// last frame's part preparation, its last effect bindings and any offline stand-in textures
 /// decoded for this clip (dropped when the clip ends so the shared caches hold zero offline GPU
 /// bytes at rest).
+#[derive(Default)]
 pub struct ClipKept {
 	pub ao: AoHistory,
 	residency: residency::ClipResidency,
@@ -51,7 +52,7 @@ pub struct ClipKept {
 	effects_fast: Mutex<Option<live_gpu::FastEffectBindings>>,
 	/// Cached `PreparedHighlights` so unchanged Highlights skip per-frame GPU buffer/bind-group creation
 	highlights_cache: Mutex<Option<live_gpu::CachedHighlights>>,
-	/// Persistent live-frame GPU scene state (`R_OBJECT_GPU_SCENE=0` disables)
+	/// Persistent live-frame GPU scene state
 	live_cache: Mutex<Option<live_gpu::LiveGpuCache>>,
 	maps: streaming::MapStream,
 	window_guis: Mutex<guis::WindowGuis>,
@@ -96,31 +97,7 @@ struct ClipStandIns(Mutex<HashMap<(String, resources::TextureUse), Arc<resources
 
 impl ClipKept {
 	pub fn new() -> Self {
-		Self {
-			ao: AoHistory::new(),
-			residency: Default::default(),
-			geometry: Default::default(),
-			effects: Mutex::default(),
-			effects_fast: Mutex::default(),
-			highlights_cache: Mutex::default(),
-			live_cache: Mutex::default(),
-			maps: Default::default(),
-			window_guis: Mutex::default(),
-			particle_sim: Mutex::default(),
-			live_gpu: false,
-			stand_ins: Default::default(),
-			reported_parts: Mutex::default(),
-			worlds: Mutex::default(),
-			pipelines_seen: Default::default(),
-			shadows: Default::default(),
-			whole_maps: false,
-			kept_shadows: false,
-			room_degrades: false,
-			light_boxes: Mutex::default(),
-			last_camera: Mutex::new(None),
-			occluders: Default::default(),
-			indirect: indirect::IndirectScene::new(),
-		}
+		Self::default()
 	}
 
 	/// What a live view keeps from frame to frame ([`Renderer::render_kept`]): its material maps held whole, so no
@@ -157,11 +134,6 @@ impl ClipKept {
 	}
 }
 
-impl Default for ClipKept {
-	fn default() -> Self {
-		Self::new()
-	}
-}
 pub mod beams;
 mod bloom;
 pub mod camera;
@@ -174,7 +146,7 @@ mod megabuffer;
 mod detail;
 mod downloads;
 #[cfg(test)]
-mod fixture_state;
+pub(crate) mod fixture_state;
 #[cfg(test)]
 mod cutout_depth_tests;
 #[cfg(test)]
@@ -365,7 +337,7 @@ mod runs;
 mod shadow_reuse;
 pub mod shader_dir;
 pub mod r_interface;
-mod skinning;
+pub(crate) mod skinning;
 mod streaming;
 mod surface_atlas;
 pub use streaming::ReadAhead;
@@ -390,6 +362,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use wgpu::util::DeviceExt;
 
+use crate::scene::guis::fnv1a;
 use crate::scene::{Geometry, LightKind, Materials, Part, Scene};
 use camera::{Camera, CameraSpec};
 use environment::CubeImage;
@@ -903,7 +876,10 @@ struct SkyUniform {
 /// draws them only with CelestialBodiesShown, and the default sky without a Sky draws 3,000 (sim
 /// client: the same count as a Sky at StarCount 3,000); a ViewportFrame's sky draws none (not measured).
 fn star_uniform(environment: &crate::scene::Environment, supersample: u32) -> [f32; 4] {
-	let sky = environment.sky.clone().unwrap_or_default();
+	let sky = match &environment.sky {
+		Some(sky) => sky,
+		None => &Default::default(),
+	};
 	if !sky.celestial_bodies_shown || environment.viewport.is_some() || sky.star_count <= 0 {
 		return [0.0; 4];
 	}
@@ -1060,9 +1036,7 @@ const SUN_BLUR_WIDTH: (f32, f32) = (0.1, 3.42);
 /// of a stud at fields of view up to 52 (a ten-thousandth less moves a whole edge of a recorded plate by a texel): read from the
 /// shadows of plates 2 and 6 studs over a floor under sunlight alone (studio-automation obj-board/side/shadow-grid and
 /// shadow-probe, Studio 0.751, quality 21) by drawing the map at every turn, size, offset and sample count; the same search gives
-/// r-object's own map back from its pictures. The other three maps': SUN_SHADOWS. An earlier rule, 1.360544 of spheres at 19.6, 45.3,
-/// 131.8 and an assumed 400 studs, had the first map right and the others' texels 2.4 to 45 % too large: it was fitted to thinner poles' shadows with
-/// the sun taken 0.2 degrees off.
+/// r-object's own map back from its pictures. The other three maps': SUN_SHADOWS.
 const SUN_SQUARE: f32 = 4.0 / 3.0;
 /// The sun's maps lie along the world's Z with the sun's direction higher than this (its Y), along the world's Y with it
 /// lower. The scene board's recordings (Studio 0.751) at 172 suns other than the default, each drawn both ways: at all
@@ -1100,6 +1074,7 @@ fn tuned_sun_shadows() -> &'static (SunShadowQuality<'static>, f32) {
 			tuned.1 = darken;
 		}
 		assert_eq!(tuned.0.splits.len(), tuned.0.texels.len(), "R_OBJECT_TUNE_SUN_SHADOWS: as many texels as splits");
+		assert!(tuned.0.splits.len() <= 4, "R_OBJECT_TUNE_SUN_SHADOWS: four splits at most");
 		tuned
 	})
 }
@@ -1352,11 +1327,9 @@ fn lay_out_sun(places: &mut [SunPlace]) -> (u32, u32) {
 	(step(column), step(rows))
 }
 
-/// Draws every cascade's whole square, for comparing with the squares' drawn texels alone
-/// (`R_OBJECT_SUN_ATLAS=whole`, and the tests).
+/// Draws every cascade's whole square, for the tests' comparing with the squares' drawn texels alone.
 fn sun_atlas_whole() -> bool {
-	static WHOLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-	SUN_ATLAS_WHOLE.load(std::sync::atomic::Ordering::Relaxed) || *WHOLE.get_or_init(|| std::env::var("R_OBJECT_SUN_ATLAS").is_ok_and(|value| value == "whole"))
+	SUN_ATLAS_WHOLE.load(std::sync::atomic::Ordering::Relaxed)
 }
 static SUN_ATLAS_WHOLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1425,7 +1398,7 @@ const SHADING_TERMS: u32 = 1 | 2 | 16 | 32 | 64 | 256 | LOW_DIFFUSE_KEEP | EYE_T
 
 /// The shading terms' bit for the lower shadings' full sun diffuse: a client's open Plastic floor drawn at levels 1-5
 /// reads 2 of 255 brighter than r-object's had it give up the 0.04 that the sky specular takes at 21, where that specular is
-/// not drawn (the board's quality group, notes/render.md "Shading"); `R_OBJECT_NO_LOW_DIFFUSE_KEEP` restores the loss.
+/// not drawn (the board's quality group, notes/render.md "Shading").
 const LOW_DIFFUSE_KEEP: u32 = 512;
 
 /// The shading terms' bit for the tiers measured from the camera: a Roblox client (0.747) lights a part per pixel, and
@@ -1433,22 +1406,12 @@ const LOW_DIFFUSE_KEEP: u32 = 512;
 /// board's quality group at 5, taken again with Focus held on the view's target every frame to the capture: pixel for pixel
 /// the stored frames, the floors past level 5's radius of the camera by vertex; notes/render.md "Shading"). P23b's
 /// sessions (2026-11-27) followed the focus, before the engine flags the sim reads changed on 2026-12-01.
-/// `R_OBJECT_NO_EYE_TIERS` measures from the focus again. The light grid's sun chunks keep the focus (shadow.wgsl).
+/// Without it they are measured from the focus. The light grid's sun chunks keep the focus (shadow.wgsl).
 const EYE_TIERS: u32 = 1024;
 
 fn shading_terms() -> u32 {
 	static TERMS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-	*TERMS.get_or_init(|| {
-		let terms = std::env::var("R_OBJECT_TUNE_SHADING_TERMS").ok().and_then(|text| text.trim().parse().ok()).unwrap_or(SHADING_TERMS);
-		let mut terms = terms;
-		if std::env::var_os("R_OBJECT_NO_LOW_DIFFUSE_KEEP").is_some() {
-			terms &= !LOW_DIFFUSE_KEEP;
-		}
-		if std::env::var_os("R_OBJECT_NO_EYE_TIERS").is_some() {
-			terms &= !EYE_TIERS;
-		}
-		terms
-	})
+	*TERMS.get_or_init(|| std::env::var("R_OBJECT_TUNE_SHADING_TERMS").ok().and_then(|text| text.trim().parse().ok()).unwrap_or(SHADING_TERMS))
 }
 
 /// A graphics quality level's shading for the shader (`Frame.quality_shading`): the high-quality shading fades
@@ -1595,18 +1558,6 @@ const ATMOSPHERE_LEVEL_POWER: f32 = 1.0;
 const ATMOSPHERE_TOP_LEVEL: f32 = 5.0;
 const ATMOSPHERE_OFFSET_POWER: f32 = 1.0;
 
-/// (level power, top level, offset power) of the Atmosphere's fog; `R_OBJECT_TUNE_ATMOSPHERE="p,top,q"`
-/// overrides them for fits.
-fn atmosphere_levels() -> (f32, f32, f32) {
-	std::env::var("R_OBJECT_TUNE_ATMOSPHERE")
-		.ok()
-		.and_then(|text| {
-			let values: Vec<f32> = text.split(',').filter_map(|part| part.trim().parse().ok()).collect();
-			(values.len() == 3).then(|| (values[0], values[1], values[2]))
-		})
-		.unwrap_or((ATMOSPHERE_LEVEL_POWER, ATMOSPHERE_TOP_LEVEL, ATMOSPHERE_OFFSET_POWER))
-}
-
 /// Radiance of a skybox texel c: SKY_RADIANCE · c² (notes/render.md "Sky"; sky-faces).
 const SKY_RADIANCE: f32 = 1.935;
 
@@ -1721,9 +1672,7 @@ const ANISOTROPY: u16 = 8;
 /// shader squares the instance colour (c²), this is the multiplier. 3 % over the first 25 fit:
 /// next to beams and lit SmoothPlastic of known radiance Neon reads 1.028-1.031 times its model at
 /// EV -2 and -1, and its bloom then starts at the same threshold (bloom-threshold).
-fn neon_emission(_color: Vec3) -> f32 {
-	25.75
-}
+const NEON_EMISSION: f32 = 25.75;
 
 /// Studio's level of detail for effects far from the camera: 1 within 200 studs, falling linearly to
 /// 0 at 1,000. A beam keeps that share of its segments (at least a tenth; `beams::lod_segments`), an
@@ -1871,7 +1820,6 @@ mod surface_tests {
 		assert_ne!(old_before, content_key(&uri), "same-size time-preserving copy with >2 s old mtime must change cache key");
 		std::fs::remove_file(&file).unwrap();
 		assert_eq!(content_key("rbxassetid://123"), "rbxassetid://123");
-		assert_eq!(content_key("rbxassetid://123"), "rbxassetid://123");
 	}
 
 	/// A character composite whose clothing template is a local file gets a stamped cache key (both
@@ -1929,7 +1877,8 @@ mod surface_tests {
 		let age = |file: &std::path::Path| {
 			let meta = std::fs::metadata(file).unwrap();
 			let since = |time: Option<std::time::SystemTime>| time.and_then(|time| time.elapsed().ok()).unwrap_or_default();
-			since(meta.modified().ok()).min(since(r_object_assets::FileStamp::change_time(file, &meta)))
+			let changed = r_object_assets::FileStamp::os_stamp(file).ok().map(|os| std::time::UNIX_EPOCH + std::time::Duration::from_nanos(os.change_nanos as u64));
+			since(meta.modified().ok()).min(since(changed))
 		};
 		while age(&seen).min(age(&unseen)) < std::time::Duration::from_millis(2100) {
 			std::thread::sleep(std::time::Duration::from_millis(100));
@@ -1961,16 +1910,13 @@ mod surface_tests {
 			std::fs::File::options().write(true).open(&file).unwrap().set_modified(time).unwrap();
 		};
 		paint(4, [255, 0, 0, 255]);
-		let uri = file_uri(&file);
-		let key = MaterialKey { color: Some(uri.clone()), ..MaterialKey::default() };
+		let key = MaterialKey { color: Some(file_uri(&file)), ..MaterialKey::default() };
 		let mut missing = Vec::new();
 		let first = renderer.material_bind_group(&key, &mut missing);
 		assert!(Arc::ptr_eq(&first, &renderer.material_bind_group(&key, &mut missing)), "an unchanged image keeps its material");
 		paint(8, [0, 255, 0, 255]);
 		let meta_second = std::fs::metadata(&file).unwrap();
 		let mtime_second = meta_second.modified().unwrap();
-		let change_second = r_object_assets::FileStamp::change_time(&file, &meta_second);
-		let stamped_second = r_object_assets::FileStamp::from_parts(&file, meta_second.len(), Some(mtime_second), change_second).stamp_uri(&uri);
 		// `first` is still held, as the geometry prepared with it holds it
 		let second = renderer.material_bind_group(&key, &mut missing);
 		assert!(missing.is_empty(), "{missing:?}");
@@ -1984,11 +1930,6 @@ mod surface_tests {
 		let meta_third = std::fs::metadata(&file).unwrap();
 		assert_eq!(meta_third.len(), meta_second.len(), "test setup needs identical byte length");
 		assert_eq!(meta_third.modified().unwrap(), mtime_second, "test setup needs identical mtime");
-		assert_ne!(
-			stamped_second,
-			r_object_assets::FileStamp::from_parts(&file, meta_third.len(), Some(mtime_second), change_second).stamp_uri(&uri),
-			"same-tick recent rewrite with identical len/mtime/change_time must hash contents"
-		);
 		let third = renderer.material_bind_group(&key, &mut missing);
 		assert!(missing.is_empty(), "{missing:?}");
 		assert!(!Arc::ptr_eq(&second, &third), "same-size same-mtime rewrite kept its previous material");
@@ -2015,33 +1956,12 @@ mod surface_tests {
 	#[test]
 	fn surface_groups_pack_per_face() {
 		let block = |material: u32, geometry: Geometry| crate::scene::Part {
-			path: "Part".into(),
-			class: "Part".into(),
 			cframe: Affine3A::IDENTITY,
-			size: Vec3::ONE,
 			geometry,
-			color: Vec3::ONE,
 			material,
-			material_variant: String::new(),
-			transparency: 0.0,
-			reflectance: 0.0,
-			cast_shadow: true,
-			shadow_only: false,
-			double_sided: false,
-			texture: None,
-			vertex_color: Vec3::ONE,
-			surface_appearance: None,
-			decals: Vec::new(),
 			// Right Weld, Top Studs, Back Glue, Left Inlet, Bottom Universal, Front Hinge
 			surfaces: [2, 3, 1, 4, 5, 6],
-			skeleton: None,
-			body_part: None,
-			in_character: false,
-			composite: None,
-			seed: 0,
-			collision: None,
-			adorned: None,
-			referent: None,
+			..lightgrid::tests::block(Vec3::ZERO, Vec3::ONE)
 		};
 		assert_eq!(surface_groups(&block(256, Geometry::Block)), 2 | 1 << 4 | 2 << 8 | 3 << 12 | 4 << 16);
 		// other materials and meshes draw none; a cylinder's caps (Right, Left) none
@@ -2438,7 +2358,10 @@ type EnvCacheKey = (String, String, Option<(Vec3, Vec3)>, Option<(Vec3, Vec3)>, 
 /// Computes `(sky_key, env_key, tint, surface_tint, atmosphere, glare_light, glare_tint)` identically for both
 /// live [`Renderer::environment`] lookups and zero-VRAM [`prewarm::CpuPrewarm`].
 fn environment_cache_key(scene: &Scene, sky_snaps: &[Option<(std::path::PathBuf, r_object_assets::FileSnapshot)>; 6]) -> EnvCacheKey {
-	let sky = scene.environment.sky.clone().unwrap_or_default();
+	let sky = match &scene.environment.sky {
+		Some(sky) => sky,
+		None => &Default::default(),
+	};
 	let lighting = &scene.environment;
 	let atmosphere = lighting.drawn_atmosphere().filter(|atmosphere| atmosphere.haze > 0.0);
 	let glare_light = environment::glare_light(lighting.clock_time, lighting.geographic_latitude);
@@ -2705,16 +2628,15 @@ fn effect_hash(scene: &Scene) -> (u64, HashMap<String, String>, usize) {
 		None => false.hash(hasher),
 		Some(uri) => {
 			true.hash(hasher);
-			let key = uri.to_string();
-			if names_local_file(&key) {
-				let stamped = local_keys.entry(key.clone()).or_insert_with(|| {
-					let (stamped, is_untrusted) = content_key_checked(&key);
+			if names_local_file(uri) {
+				let stamped = local_keys.entry(uri.to_string()).or_insert_with(|| {
+					let (stamped, is_untrusted) = content_key_checked(uri);
 					untrusted += usize::from(is_untrusted);
 					stamped
 				});
 				stamped.hash(hasher);
 			} else {
-				key.hash(hasher);
+				uri.hash(hasher);
 			}
 		}
 	};
@@ -2788,7 +2710,6 @@ struct Defaults {
 	/// The same two without anisotropy (repeating, clamped): a MeshPart's or SpecialMesh's own texture's
 	own_samplers: [wgpu::Sampler; 2],
 	linear_sampler: wgpu::Sampler,
-	shadow_sampler: wgpu::Sampler,
 	brdf_lut: wgpu::TextureView,
 	empty_shadow: wgpu::TextureView,
 	/// A one-texel moment atlas: no sun shadow
@@ -2875,16 +2796,6 @@ pub struct RendererInner {
 	/// Whether clips keep their ambient occlusion between frames: on an adapter that draws on a GPU
 	/// ([`ao::keeps`]; a test sets it to draw either way)
 	pub(crate) ao_keeps: std::sync::atomic::AtomicBool,
-	/// Whether a view draws its opaque parts' single-sampled depth in a pass of its own even where the
-	/// occlusion's multisampled prepass has drawn them, as it does unless `R_OBJECT_SCENE_DEPTH_COPY=1` (a test
-	/// sets it to draw either way). Else that depth is the prepass's first samples ([`ao::AoTargets::encode`])
-	/// and the pass draws only the parts the prepass does not: the same places, but not always the same
-	/// bits (a 1080p lobby frame: one pixel a level apart), so not by default
-	pub(crate) scene_depth_pass: std::sync::atomic::AtomicBool,
-	/// Whether a view outside the thread pool finishes its shadows' command buffer and its own in a rayon::join
-	/// (`R_OBJECT_SHADOW_FINISH_JOIN=1`), which waits on its latch for both, rather than handing the shadows' alone to the
-	/// pool and finishing its own itself
-	shadow_finish_join: bool,
 	/// Whether the device draws 2 samples a pixel into the colour and depth targets (graphics quality level 17's
 	/// anti-aliasing, [`view_samples`]): an adapter's own, as 8 is; WebGPU promises 1 and 4
 	two_samples: bool,
@@ -2957,35 +2868,6 @@ fn gpu_room_percent() -> u64 {
 
 /// The start of a load's error when the GPU has no room left for it ([`Renderer::gpu_room`]).
 pub const GPU_FULL: &str = "GPU memory nearly full: this scene needs more than this GPU holds; render fewer parts at a time";
-
-/// Whether a kept image (ViewRequest::texture, a window's) has its AlwaysOnTop GUIs laid over it, as a read-back image
-/// has: unless `R_OBJECT_KEPT_GUI_OVERLAY=0`.
-fn kept_gui_overlay() -> bool {
-	static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-	*ON.get_or_init(|| std::env::var("R_OBJECT_KEPT_GUI_OVERLAY").map_or(true, |value| value != "0"))
-}
-
-/// Whether a kept image (ViewRequest::texture, a window's) has its Highlights laid over it, as a read-back image has:
-/// unless `R_OBJECT_KEPT_HIGHLIGHTS=0`.
-fn kept_highlights() -> bool {
-	static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-	*ON.get_or_init(|| std::env::var("R_OBJECT_KEPT_HIGHLIGHTS").map_or(true, |value| value != "0"))
-}
-
-/// Whether a MaterialVariant shades as its own maps make it, not as its base material (unless `R_OBJECT_VARIANT_OWN_PARAMS=0`:
-/// with the base material's roughness and metalness where it has no such map, as before). [`Renderer::part_material`]
-fn variant_own_params() -> bool {
-	static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-	*ON.get_or_init(|| std::env::var("R_OBJECT_VARIANT_OWN_PARAMS").map_or(true, |value| value != "0"))
-}
-
-/// Whether a MaterialVariant with a map a client does not load (a local `rbxasset://` file) draws as a client draws it,
-/// without its maps at half its colour (unless `R_OBJECT_VARIANT_LOCAL_MAPS=0`: with the file's maps, as before).
-/// [`Renderer::part_material`]
-fn variant_local_maps() -> bool {
-	static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-	*ON.get_or_init(|| std::env::var("R_OBJECT_VARIANT_LOCAL_MAPS").map_or(true, |value| value != "0"))
-}
 
 /// Whether a client cannot make `variant`'s pack: one of its maps is a file in the Roblox install's content folder
 /// (`rbxasset://`), which a client never loads for a MaterialVariant.
@@ -3096,7 +2978,7 @@ struct DrawItem {
 	drawn_bounds: culling::Bounds,
 	/// The vertex shader expands this tube to a pixel width that can exceed its posed bounds.
 	line_handle: bool,
-	/// A SelectionSphere's outline (`Pipelines::ball_outline`)
+	/// A SelectionSphere's outline (`Key::BallOutline`)
 	ball_outline: bool,
 	/// A ball in world space none of its triangles enters (its mesh's [`GpuMesh::hollow`] placed:
 	/// [`culling::hollow_in`]; radius 0: none): a local light whose shadow faces all lie inside it draws none of it
@@ -3299,16 +3181,6 @@ enum BlendRun {
 	Legacy(std::ops::Range<usize>),
 }
 
-/// The box a Roblox client's occlusion culling tests an effect by, where it stands before its ZOffset (as
-/// `r-object cost` boxes it): an emitter's particles, each a square of twice its size round its place.
-fn particles_box(particles: &[particles::Particle]) -> Option<(Vec3, Vec3)> {
-	particles.iter().fold(None, |bounds, particle| {
-		let half = Vec3::splat(particle.size.max(0.0));
-		let (low, high) = (particle.position - half, particle.position + half);
-		Some(bounds.map_or((low, high), |(min, max): (Vec3, Vec3)| (min.min(low), max.max(high))))
-	})
-}
-
 /// Of `effects` (an emitter's or a beam's index and its box), those whose box lies wholly behind what a
 /// Roblox client's occlusion culling rasterizes from `camera` (cost::occluding, of the scene's parts that
 /// stand in the view nearer than the farthest effect; `meshes` loads their meshes).
@@ -3485,9 +3357,9 @@ struct Prepared {
 	/// share of Brightness
 	sun_direction: Vec3,
 	sun_strength: Vec3,
-	/// Each beam's texture bind group (`None`: its texture cannot be loaded, it draws nothing)
+	/// Each beam's texture bind group (white where its texture cannot be loaded)
 	beam_textures: Vec<Option<Arc<wgpu::BindGroup>>>,
-	/// Each trail's texture bind group (`None` as beams')
+	/// Each trail's texture bind group (as beams')
 	trail_textures: Vec<Option<Arc<wgpu::BindGroup>>>,
 	/// The scene's Highlights, when any covers a drawn part.
 	highlights: Option<Arc<highlights::PreparedHighlights>>,
@@ -3526,7 +3398,7 @@ impl Prepared {
 /// The thread a kept frame's GUIs are found on beside its preparation ([`Renderer::submit_views_guis_ahead`]) when an
 /// in-process r-interface draws them in memory ([`r_interface::drawn_in_memory`]): one thread kept for every frame (its parallel work
 /// stays on it: what such a frame's GUIs do in parallel is trivial). None otherwise, and when it cannot start: a thread
-/// started for each frame then, as under `R_OBJECT_WORLD_GUI_DISK=1`.
+/// started for each frame then.
 fn guis_ahead_pool() -> Option<&'static rayon::ThreadPool> {
 	static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
 	if !r_interface::drawn_in_memory() {
@@ -3576,13 +3448,6 @@ pub fn release_part_keys() -> u64 {
 	prepared::release_part_keys()
 }
 
-/// Keeps the GPU-driven draws' cached records of the ids parts had before they were prepared again (`keep`), as before
-/// they were forgotten: a host's own kill switch for that (r-object's: `R_OBJECT_KEEP_REPLACED_DRAWS=1`). Kept, a kept view's caches
-/// grow by every moving part's draws each frame.
-pub fn keep_replaced_draws(keep: bool) {
-	indirect::set_keep_replaced(keep);
-}
-
 /// Roblox's colour decode: a square (gamma 2.0), measured against Studio (notes/render.md).
 fn linear(color: Vec3) -> Vec3 {
 	color * color
@@ -3618,26 +3483,10 @@ const THINNEST_MESH: f32 = 1e-6;
 /// part's colour, lit as a face turned along the flattened axis (the scene board's meshes/Brick-zero-scale,
 /// Sphere-zero-scale and the Wedge, Head and Torso ones, client 0.747: Scale (1, 0, 1) draws an orange plate lit as an
 /// upward face, 210/169/128 where r-object drew 255/255/255), which is the inverse transpose's limit as the scale goes to 0:
-/// a face's normal turns to the flattened axis. `R_OBJECT_NO_THIN_MESH_SCALE` draws a Scale of 0 as 0.
+/// a face's normal turns to the flattened axis.
 fn thin_mesh_scale(scale: Vec3) -> Vec3 {
-	if !thin_mesh_scale_enabled() {
-		return scale;
-	}
 	let thin = |value: f32| if value.abs() >= THINNEST_MESH { value } else if value < 0.0 { -THINNEST_MESH } else { THINNEST_MESH };
 	Vec3::new(thin(scale.x), thin(scale.y), thin(scale.z))
-}
-
-/// [`thin_mesh_scale`]'s kill switch: `R_OBJECT_NO_THIN_MESH_SCALE` draws a SpecialMesh's Scale of 0 as 0.
-fn thin_mesh_scale_enabled() -> bool {
-	static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-	*ENABLED.get_or_init(|| std::env::var_os("R_OBJECT_NO_THIN_MESH_SCALE").is_none())
-}
-
-/// Whether a SurfaceLight lights its own face, as a Roblox client does (lights.wgsl `local_light_share`, frame.counts.w
-/// bit 5): `R_OBJECT_NO_SURFACE_LIGHT_OWN_FACE` leaves the face unlit by it.
-fn surface_light_own_face() -> bool {
-	static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-	*ENABLED.get_or_init(|| std::env::var_os("R_OBJECT_NO_SURFACE_LIGHT_OWN_FACE").is_none())
 }
 
 /// The key a scene's preparation is kept under (`Preparations`), none for a live scene: live skinning
@@ -3712,15 +3561,6 @@ fn resident_grid_with_prewarm(
 	static CHECK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 	if *CHECK.get_or_init(|| std::env::var("R_OBJECT_CHECK_GRID").as_deref() == Ok("1")) && state.kept() {
 		state.check(scene, sun, light_box);
-	}
-	static PROFILE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-	if *PROFILE.get_or_init(|| std::env::var_os("R_OBJECT_PROFILE_GEOMETRY").is_some()) {
-		let volume = |region: &lightgrid::Change| match region {
-			lightgrid::Change::Anew => state.values.len(),
-			lightgrid::Change::Within { min, max } => (0..3).map(|i| max[i].saturating_sub(min[i])).product(),
-		};
-		let written = if patches.boxes.is_empty() { volume(&state.change) } else { patches.boxes.values().map(volume).sum() };
-		eprintln!("profile: grid channels {} box {} upload {} boxes {} dims {:?} origin {:?} sun {:?}", patches.writes, volume(&state.change), written, patches.boxes.len(), state.dims, state.origin, sun);
 	}
 	let drawn = draw_grid(gpu, lease, &state, sun, drawn, Some(&patches))?;
 	lease.hand_out(&drawn.texture);
@@ -3991,10 +3831,6 @@ const SHADOWS_FINISHED_APART: usize = 128;
 
 /// A light's shadow faces' directions, in their layers' order ([`light_shadow_matrices_at`]).
 const LIGHT_FACE_AXES: [Vec3; 6] = [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z];
-
-/// The longest reach each way, in moment texels, of a light's blur the fused compute pass takes
-/// (point_shadow_moments.wgsl `POINT_SHADOW_MAX_REACH`)
-const POINT_SHADOW_MAX_REACH: u32 = 8;
 
 /// What a light's shadow face is read for lies within 59.3 degrees of its axis (the corners of a 100-degree square): that
 /// angle's cosine and sine ([`light_face_holds`]).
@@ -4318,7 +4154,7 @@ impl DevicePipelines {
 		let frame_layout = pipelines.frame_layout.clone();
 		let post = {
 			let maker = maker.clone();
-			Lazy::new(move || post::PostPipelines::new(maker.clone(), pipelines::COMMON, pipelines::FULLSCREEN))
+			Lazy::new(move || post::PostPipelines::new(maker.clone()))
 		};
 		let beams = {
 			let (maker, frame_layout) = (maker.clone(), frame_layout.clone());
@@ -4428,13 +4264,6 @@ impl Renderer {
 			mipmap_filter: wgpu::FilterMode::Linear,
 			..Default::default()
 		});
-		let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-			label: Some("shadow"),
-			mag_filter: wgpu::FilterMode::Linear,
-			min_filter: wgpu::FilterMode::Linear,
-			compare: Some(wgpu::CompareFunction::LessEqual),
-			..Default::default()
-		});
 		let brdf_texture = gpu.create_texture_with_data(
 			&wgpu::TextureDescriptor {
 				label: Some("brdf lut"),
@@ -4530,7 +4359,6 @@ impl Renderer {
 			clamped_sampler,
 			own_samplers,
 			linear_sampler,
-			shadow_sampler,
 			brdf_lut: brdf_texture.create_view(&Default::default()),
 			empty_shadow,
 			empty_moments,
@@ -4614,8 +4442,6 @@ impl Renderer {
 		}
 		let reuse = reuse::Reuse::of(&gpu);
 		let ao_keeps = ao::keeps(gpu.adapter_info.device_type).into();
-		let scene_depth_pass = (!std::env::var("R_OBJECT_SCENE_DEPTH_COPY").is_ok_and(|value| value == "1")).into();
-		let shadow_finish_join = std::env::var("R_OBJECT_SHADOW_FINISH_JOIN").is_ok_and(|value| value == "1");
 		let two_samples = gpu.device.features().contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
 			&& [HDR_FORMAT, DEPTH_FORMAT].iter().all(|format| gpu.adapter.get_texture_format_features(*format).flags.sample_count_supported(2));
 		let textures_cache = Cache::new(cache_budget("TEXTURE", 384));
@@ -4668,8 +4494,6 @@ impl Renderer {
 				effect_bindings: Default::default(),
 				reuse,
 				ao_keeps,
-				scene_depth_pass,
-				shadow_finish_join,
 				two_samples,
 				preparations: prepared::Preparations::new(cache_budget("PREPARED", 256)),
 				// a view's sun atlas is at most 68 MiB (4352 x 2048 moments of four 16-bit floats): a cascade's sphere covers three quarters
@@ -4712,7 +4536,6 @@ impl Renderer {
 			Key::SunMomentsArray,
 			Key::SunBlur,
 			Key::AoResolve,
-			Key::AoFirstSample,
 			Key::AoHalf,
 			Key::Ao,
 			Key::AoBlur,
@@ -5126,19 +4949,7 @@ impl Renderer {
 	/// [`Renderer::render_with`]: a clip's frames whose Lighting changes have theirs made on every core
 	/// ahead of the draws (held here, whatever the cache lets go of meanwhile).
 	pub fn prepare_environment(&self, scene: &Scene) -> PreparedSky {
-		let env_start = Instant::now();
-		let mut missing = Vec::new();
-		let mut untrusted_hashes = 0usize;
-		let maps = self.environment(scene, &mut missing, &mut untrusted_hashes);
-		// the key its preparation is found by, made here too, off the thread that draws (a map clip's
-		// 3,710 parts encode 1.5 MB, 0.6-0.8 ms of each frame): unless the render draws a copy of the
-		// scene instead (submit_views)
-		let key = (scene.environment.viewport.is_none() || !scene.has_more_than_parts()).then(|| scene_key(scene)).flatten().map(|key| self.shared_key(key));
-		let env_ms = env_start.elapsed().as_secs_f64() * 1000.0;
-		let particle_start = Instant::now();
-		let particles = particles::simulate_all(scene);
-		let particle_sim_ms = particle_start.elapsed().as_secs_f64() * 1000.0;
-		PreparedSky { maps, missing, key, particles: Some(particles), untrusted_hashes, env_ms, particle_sim_ms }
+		self.prepare_environment_sharing(scene, &PartsKey::default())
 	}
 
 	/// [`Renderer::prepare_environment`] for a clip's frames whose parts are all the same (a playback that
@@ -5150,6 +4961,9 @@ impl Renderer {
 		let mut missing = Vec::new();
 		let mut untrusted_hashes = 0usize;
 		let maps = self.environment(scene, &mut missing, &mut untrusted_hashes);
+		// the key its preparation is found by, made here too, off the thread that draws (a map clip's
+		// 3,710 parts encode 1.5 MB, 0.6-0.8 ms of each frame): unless the render draws a copy of the
+		// scene instead (submit_views)
 		let own = || scene_key(scene).map(|key| self.shared_key(key));
 		let key = if scene.environment.viewport.is_some() && scene.has_more_than_parts() {
 			None
@@ -5375,7 +5189,7 @@ impl Renderer {
 		if let Some(guis) = guis.as_ref().filter(|_| std::env::var_os("R_OBJECT_PROFILE").is_some()) {
 			eprintln!("profile: GUIs ahead {:.2} ms on their thread, {:.2} ms waited for", guis.took.as_secs_f64() * 1000.0, waited.as_secs_f64() * 1000.0);
 		}
-		let (pending, mut stats) = self.finish_views_with(ahead?, scene, views, None, None, Some((kept, true)), &mut || {}, guis)?;
+		let (pending, mut stats) = self.finish_views(ahead?, scene, views, None, None, Some((kept, true)), &mut || {}, guis)?;
 		stats.gui_ms += waited.as_secs_f64() * 1000.0;
 		Ok((pending, stats))
 	}
@@ -5462,7 +5276,7 @@ impl Renderer {
 			scene
 		};
 		let ahead = self.prepare_views(scene, views, sky, gate, kept.map(|(kept, _)| kept))?;
-		self.finish_views(ahead, scene, views, video, guis, kept, &mut || {})
+		self.finish_views(ahead, scene, views, video, guis, kept, &mut || {}, None)
 	}
 
 	/// A clip frame's preparation made apart from its drawing ([`Renderer::finish_frame`]): the next frame's while
@@ -5491,7 +5305,7 @@ impl Renderer {
 		kept: (&ClipKept, bool),
 		before_draw: &mut dyn FnMut(),
 	) -> Result<(Vec<PendingView<'_>>, RenderStats)> {
-		self.finish_views(ahead, scene, views, readback, Some(guis), Some(kept), before_draw)
+		self.finish_views(ahead, scene, views, readback, Some(guis), Some(kept), before_draw, None)
 	}
 
 	/// What [`Renderer::submit_views`] does before the GUIs and the views: the GPU's admission, the lease and the
@@ -5521,25 +5335,10 @@ impl Renderer {
 	}
 
 	/// What [`Renderer::submit_views`] does after [`Renderer::prepare_views`]: the GUIs, the maps' levels, the views'
-	/// commands and their submission. `before_draw`: as [`Renderer::finish_frame`].
+	/// commands and their submission. `before_draw`: as [`Renderer::finish_frame`]. GUIs planned and resolved ahead
+	/// (`found`, none given in `guis`) are taken in place of its own.
 	#[allow(clippy::too_many_arguments)]
 	fn finish_views(
-		&self,
-		ahead: FrameAhead<'_>,
-		scene: &Scene,
-		views: &[ViewRequest],
-		video: Option<VideoReadback>,
-		guis: Option<(guis::GuiTextures, HashMap<guis::GuiKey, String>)>,
-		kept: Option<(&ClipKept, bool)>,
-		before_draw: &mut dyn FnMut(),
-	) -> Result<(Vec<PendingView<'_>>, RenderStats)> {
-		self.finish_views_with(ahead, scene, views, video, guis, kept, before_draw, None)
-	}
-
-	/// [`Renderer::finish_views`], the GUIs planned and resolved ahead (`found`, none given in `guis`) taken in place of
-	/// its own
-	#[allow(clippy::too_many_arguments)]
-	fn finish_views_with(
 		&self,
 		ahead: FrameAhead<'_>,
 		scene: &Scene,
@@ -5755,29 +5554,12 @@ impl Renderer {
 		// each failure once, however many views met it: every view loads the sun's and the moon's textures
 		// and the clouds for itself, and a render of two views reported a sun that could not load twice
 		if stats.missing.len() > 1 {
-			use std::collections::hash_map::Entry;
-			use std::hash::BuildHasher;
-			let hasher = foldhash::fast::FixedState::default();
-			let mut buckets: HashMap<u64, usize, foldhash::fast::RandomState> = HashMap::with_capacity_and_hasher(stats.missing.len(), Default::default());
-			let mut overflow: Vec<(u64, usize)> = Vec::new();
-			let mut kept: Vec<String> = Vec::with_capacity(stats.missing.len());
-			for reason in std::mem::take(&mut stats.missing) {
-				let hash = hasher.hash_one(reason.as_str());
-				match buckets.entry(hash) {
-					Entry::Vacant(slot) => {
-						slot.insert(kept.len());
-						kept.push(reason);
-					}
-					Entry::Occupied(slot) => {
-						let first = *slot.get();
-						if kept[first] != reason && !overflow.iter().any(|&(oh, idx)| oh == hash && kept[idx] == reason) {
-							overflow.push((hash, kept.len()));
-							kept.push(reason);
-						}
-					}
-				}
-			}
-			stats.missing = kept;
+			let first: Vec<bool> = {
+				let mut seen: std::collections::HashSet<&str, foldhash::fast::RandomState> = std::collections::HashSet::with_capacity_and_hasher(stats.missing.len(), Default::default());
+				stats.missing.iter().map(|reason| seen.insert(reason.as_str())).collect()
+			};
+			let mut first = first.into_iter();
+			stats.missing.retain(|_| first.next() == Some(true));
 		}
 		// as prepare_geometry's, for what loads after the parts (effects' textures, GUIs); a live view's frame is drawn
 		// without them (ClipKept::live)
@@ -5849,7 +5631,7 @@ impl Renderer {
 			};
 			let mesh_stats = Arc::new(crate::cost::meshes::stats_of(&decoded, len));
 			let bytes = mesh_stats.occluder.as_ref().map_or(0, |tris| tris.len() * std::mem::size_of::<[Vec3; 3]>()) as u64 + 256;
-			Ok(LoadOutcome { value: CachedCostMesh { stats: mesh_stats, bytes }, keep, offline_fallback: false })
+			Ok(LoadOutcome { value: CachedCostMesh { stats: mesh_stats, bytes }, keep })
 		})
 	}
 
@@ -5880,7 +5662,7 @@ impl Renderer {
 				if self.gpu.supports_gpu_driven() {
 					fresh_cpu = Some((pre.cpu, pre.lod0_distinct));
 				}
-				return Ok(LoadOutcome { value: uploaded, keep: true, offline_fallback: false });
+				return Ok(LoadOutcome { value: uploaded, keep: true });
 			}
 			let (fetched, proof, keep) = match &local_snap {
 				Some((path, snap)) => {
@@ -5914,7 +5696,7 @@ impl Renderer {
 				let lod0_pos = lod0_distinct_positions(&cpu);
 				fresh_cpu = Some((cpu, lod0_pos));
 			}
-			Ok(LoadOutcome { value: uploaded, keep, offline_fallback: false })
+			Ok(LoadOutcome { value: uploaded, keep })
 		})?;
 		if let Some((cpu, lod0_pos)) = fresh_cpu {
 			self.megabuffer.register(&self.gpu, &loaded, &cpu, lod0_pos);
@@ -5955,7 +5737,7 @@ impl Renderer {
 				if self.gpu.supports_gpu_driven() {
 					fresh_cpu = Some(pre.cpu);
 				}
-				return Ok(LoadOutcome { value: uploaded, keep: true, offline_fallback: false });
+				return Ok(LoadOutcome { value: uploaded, keep: true });
 			}
 			let (bytes, proof, keep) = match (data, asset, &local_snap) {
 				(Some(data), _, _) => (data.as_ref().clone(), StampProof::Remote, true),
@@ -5994,7 +5776,7 @@ impl Renderer {
 			if self.gpu.supports_gpu_driven() {
 				fresh_cpu = Some(cpu);
 			}
-			Ok(LoadOutcome { value: uploaded, keep, offline_fallback: false })
+			Ok(LoadOutcome { value: uploaded, keep })
 		})?;
 		if let Some(cpu) = fresh_cpu {
 			self.megabuffer.register(&self.gpu, &loaded, &cpu, 0);
@@ -6088,16 +5870,12 @@ impl Renderer {
 				Err(err) => return Err(if keep { LoadError::Cached(err) } else { LoadError::Uncached(err) }),
 			};
 			pack.proof = proof;
-			Ok(LoadOutcome { value: pack, keep, offline_fallback: false })
+			Ok(LoadOutcome { value: pack, keep })
 		})
 	}
 
 	fn material_bind_group(&self, key: &MaterialKey, missing: &mut Vec<String>) -> Arc<MaterialBinding> {
-		self.material_bind_group_in(key, missing, None)
-	}
-
-	fn material_bind_group_in(&self, key: &MaterialKey, missing: &mut Vec<String>, stand_ins: Option<&ClipStandIns>) -> Arc<MaterialBinding> {
-		self.bind_material(key, missing, stand_ins, None)
+		self.bind_material(key, missing, None, None)
 	}
 
 	fn bind_material(&self, key: &MaterialKey, missing: &mut Vec<String>, stand_ins: Option<&ClipStandIns>, color: Option<Arc<GpuTexture>>) -> Arc<MaterialBinding> {
@@ -6244,7 +6022,7 @@ impl Renderer {
 						};
 						let stable = base.stable;
 						let maps = inner_pool().install(|| self.environment_maps(&sky, &base, tint, surface_tint, atmosphere, glare_light, glare_tint, lighting.brightness));
-						Ok(resources::LoadOutcome { value: maps, keep: stable, offline_fallback: false })
+						Ok(resources::LoadOutcome { value: maps, keep: stable })
 					})
 				})
 				.join()
@@ -6350,7 +6128,7 @@ impl Renderer {
 
 	/// A skybox's six images decoded: the cubes its maps start from and the images the sky pass draws.
 	fn sky_base(&self, sky: &crate::scene::environment::Sky, snaps: &[Option<(std::path::PathBuf, r_object_assets::FileSnapshot)>; 6]) -> std::result::Result<resources::LoadOutcome<SkyBase>, resources::LoadError> {
-		let faces: Vec<Result<SkyFaceImages>> = sky.skybox.par_iter().enumerate().map(|(index, uri)| self.sky_face(uri, snaps[index].as_ref())).collect();
+		let faces: Vec<Result<SkyFaceImages>> = sky.skybox.par_iter().enumerate().map(|(index, uri)| decode_sky_face(&self.assets, uri, snaps[index].as_ref())).collect();
 		if !faces.iter().all(|face| face.is_ok()) {
 			let reasons: Vec<String> = faces.into_iter().filter_map(|face| face.err()).map(|error| format!("{error:#}")).collect();
 			let moved = snaps.iter().any(|snap| snap.as_ref().is_some_and(|(path, s)| !s.still_unchanged(path)));
@@ -6402,13 +6180,7 @@ impl Renderer {
 		let upright = (sky.skybox_orientation != Vec3::ZERO).then(|| (environment::sky_cube(&faces, SKY_CUBE_TEXELS, Vec3::ZERO), environment::sky_cube(&lights, SKY_LIGHT_TEXELS, Vec3::ZERO)));
 		let cubes = [Some(&cube), Some(&light), upright.as_ref().map(|(cube, _)| cube), upright.as_ref().map(|(_, light)| light)];
 		let bytes = cubes.iter().flatten().map(|cube| cube.faces.iter().map(|face| face.len() as u64 * 12).sum::<u64>()).sum::<u64>() + images.as_ref().map_or(0, |(_, bytes, _)| *bytes);
-		Ok(resources::LoadOutcome { value: SkyBase { cube, light, upright, images, bytes, stable }, keep: stable, offline_fallback: false })
-	}
-
-	/// A skybox image as radiance, the same at the sky light's resolution, and its texels as stored
-	/// for the sky pass.
-	fn sky_face(&self, uri: &str, snap: Option<&(std::path::PathBuf, r_object_assets::FileSnapshot)>) -> Result<SkyFaceImages> {
-		decode_sky_face(&self.assets, uri, snap)
+		Ok(resources::LoadOutcome { value: SkyBase { cube, light, upright, images, bytes, stable }, keep: stable })
 	}
 
 	/// The skybox's six images as stored, [level][face] ([`sky_texel_levels`]: the first level `width` x `height`), in a 2D
@@ -6758,8 +6530,8 @@ impl Renderer {
 			let _ = self.load_texture(uri, TextureUse::Data);
 		});
 		let mut missing = Vec::new();
-		let _ = self.beam_textures(scene, &mut missing);
-		let _ = self.trail_textures(scene, &mut missing);
+		let _ = self.beam_textures_with(scene, &HashMap::new(), &mut missing);
+		let _ = self.trail_textures_with(scene, &HashMap::new(), &mut missing);
 	}
 
 	/// The bounds a view's orbit frames for this scene, as [`Renderer::render`] frames them: the
@@ -6844,7 +6616,6 @@ impl Renderer {
 						}
 					}
 					let (seeded_live, geometry) = if all_stable
-						&& gpu_scene::enabled()
 						&& let (Some(clip_ref), Some(frame)) = (clip.filter(|c| c.live_gpu), frame.as_ref())
 					{
 						let maps_ready = !defer_maps
@@ -6922,7 +6693,6 @@ impl Renderer {
 			self.prepare_particles(scene, &effects.particles, empty, live_serial)
 		} else if ahead.is_none()
 			&& let Some(clip) = clip.filter(|c| c.live_gpu)
-			&& gpu_scene::enabled()
 			&& geometry.bounds.is_some()
 			&& let Some(prepared) = live_gpu::frustum_prepare_particles(scene, &effects.particles, views, geometry.bounds, &clip.particle_sim)
 		{
@@ -6947,7 +6717,7 @@ impl Renderer {
 		};
 		let highlights = if scene.highlights.is_empty() {
 			None
-		} else if let Some(clip) = clip.filter(|c| c.live_gpu && gpu_scene::enabled()) {
+		} else if let Some(clip) = clip.filter(|c| c.live_gpu) {
 			let mut guard = clip.highlights_cache.lock();
 			live_gpu::CachedHighlights::get_or_build(&mut guard, lease.device(), self.id_pipelines(), &scene.highlights, &geometry.part_draws, geometry.instance_count)
 		} else {
@@ -6968,7 +6738,7 @@ impl Renderer {
 				ms(particles_at, Instant::now())
 			);
 		}
-		let immutable = !(scene.live || clip.is_some_and(|c| c.live_gpu && gpu_scene::enabled()));
+		let immutable = !(scene.live || clip.is_some_and(|c| c.live_gpu));
 		Ok(Prepared { geometry, view_lights, view: 0, casters: None, immutable, lights, environment, sun_shadows: scene.environment.global_shadows && scene.environment.sun_shadow_maps && direct.strength.max_element() > 0.0, bounds, sun_direction: direct.direction, sun_strength: direct.strength, beam_textures, trail_textures, highlights, particles })
 	}
 
@@ -6981,11 +6751,8 @@ impl Renderer {
 		let offline_view = self.assets.is_offline_view();
 		let now = Instant::now();
 		let dropped = self.dropped_failures(offline_view);
-		let fast_enabled = clip.is_some() && gpu_scene::enabled();
 		let levels_now = resources::levels_version();
-		if fast_enabled
-			&& let Some(clip) = clip
-		{
+		if let Some(clip) = clip {
 			let mut guard = clip.effects_fast.lock();
 			if let Some(fast) = guard.as_mut()
 				&& let Some(found) = fast.try_reuse_fast(scene, levels_now, offline_view, now, dropped)
@@ -6994,7 +6761,7 @@ impl Renderer {
 				return found;
 			}
 		}
-		let fast_sig = fast_enabled.then(|| live_gpu::effect_fast_signature(scene)).flatten();
+		let fast_sig = clip.and_then(|_| live_gpu::effect_fast_signature(scene));
 		let (hash, local_keys, untrusted_effects) = effect_hash(scene);
 		*untrusted += untrusted_effects;
 		let matches = |effects: &EffectBindings| {
@@ -7107,7 +6874,7 @@ impl Renderer {
 					&& (keep_in_clip || clip.live_gpu)
 				{
 					let live_retry = (had_failures && retry.is_none() && !offline_view)
-						.then(|| (Instant::now() + std::time::Duration::from_secs(30), self.dropped_failures(offline_view)));
+						.then(|| (Instant::now() + resources::FAILURE_TTL, self.dropped_failures(offline_view)));
 					let mut guard = clip.effects_fast.lock();
 					live_gpu::FastEffectBindings::merge_into(
 						&mut guard,
@@ -7174,7 +6941,7 @@ impl Renderer {
 		let kept_glass: std::collections::HashSet<usize> = scene.kept_glass.iter().copied().collect();
 		let flags: Vec<u8> = (0..scene.parts.len()).map(|position| u8::from(highlighted.contains(&position)) | (u8::from(kept_glass.contains(&position)) << 1)).collect();
 		let context = PartContext { neon_share, use_2022: scene.materials.use_2022, viewport: scene.environment.viewport.is_some(), surface_maps: surface_maps.is_some(), play: scene.play, stand_ins, local_keys: key.map(|key| &key.local_keys) };
-		let table = (key.is_some() || clip.is_some_and(|c| c.live_gpu && gpu_scene::enabled()))
+		let table = (key.is_some() || clip.is_some_and(|c| c.live_gpu))
 			.then(|| prepared::part_context(&scene.materials, neon_share, context.viewport, context.surface_maps, context.play));
 		// the parts the last frame of a clip prepared the same (prepared::ClipGeometry), the others looked
 		// for among the kept ones. When the part count changed (parts spawned or despawned mid-clip),
@@ -7525,7 +7292,7 @@ impl Renderer {
 			let light_box = light_box::first(scene, views, bounds, clip.map(|clip| &clip.light_boxes));
 			grid_for = Some((light_box, sun.is_some()));
 			grid_place = lightgrid::place_in(scene, light_box, sun.is_some());
-			if clip.is_some_and(|clip| clip.live_gpu) && gpu_scene::enabled() && resident_grid_enabled() {
+			if clip.is_some_and(|clip| clip.live_gpu) && resident_grid_enabled() {
 				live_grid = resident_grid_with_prewarm(&self.gpu, lease, Some(&self.prewarm), scene, sun, light_box, None);
 				live_grid.as_ref().map(|grid| grid.drawn.clone())
 			} else {
@@ -7597,7 +7364,7 @@ impl Renderer {
 		}
 	}
 
-	/// Monotonic count of offline-view misses and isolated fallbacks across the preparation caches.
+	/// Monotonic count of offline-view misses across the preparation caches.
 	fn offline_errors(&self) -> u64 {
 		self.meshes.offline_errors() + self.textures.offline_errors() + self.packs.offline_errors() + self.skins.sources.offline_errors()
 	}
@@ -7800,7 +7567,6 @@ impl Renderer {
 				key.color = None;
 				flags &= !(TEX_COLOR | TEX_ALPHA_OVERLAY);
 			}
-			let part_index = draws.len() as u32;
 			// Studio's head mesh (not the cylinder drawn while it is unavailable)
 			let is_head_mesh = matches!(part.geometry, Geometry::Special { mesh_type: crate::scene::extract::mesh_type::HEAD, .. }) && !Arc::ptr_eq(&mesh, &self.primitives[&Primitive::Cylinder]);
 			// decals project onto the box of what is drawn (a SpecialMesh head's mesh, not the part's
@@ -8012,7 +7778,8 @@ impl Renderer {
 					write_depth: false,
 					glass: false,
 					with_glass: false,
-					decal_order: (part_index, decal.z_index, decal_index as u32),
+					// (the layout adds the part's first draw)
+					decal_order: (0, decal.z_index, decal_index as u32),
 					highlight_only: false,
 					on_top: part.adorned.and_then(|adorned| adorned.on_top),
 					occludes: true,
@@ -8035,7 +7802,7 @@ impl Renderer {
 			}
 			let (material, face) = match face_layer {
 				Some((binding, decal)) => (binding, Some(decal)),
-				None => (self.material_bind_group_in(&key, missing, context.stand_ins), None),
+				None => (self.bind_material(&key, missing, context.stand_ins, None), None),
 			};
 			if let Some(local_keys) = local_keys {
 				let uris = [&key.color, &key.normal, &key.metalness, &key.roughness, &key.emissive];
@@ -8138,7 +7905,7 @@ impl Renderer {
 			let emissive = if unlit {
 				SKY_RADIANCE
 			} else if params.shading == materials::SHADING_NEON {
-				neon_emission(part.color) * neon_share
+				NEON_EMISSION * neon_share
 			} else {
 				params.emissive
 			};
@@ -8601,10 +8368,8 @@ impl Renderer {
 	/// ([`point_moment_layers`]), a texel for each of the middle [`point_shadow_side`] of the depth faces' (7 MB for six
 	/// while there are 16 lights at most), each light's blurred by its steps ([`ShadowLight::steps`]). Runs in one fused
 	/// shared-memory compute pass over all faces in parallel (`point_shadow_moments.wgsl`) when the adapter supports
-	/// `Rgba16Float` storage textures and every blur reaches at most POINT_SHADOW_MAX_REACH texels each way, falling back
-	/// to two fragment passes per face (shadow_blur.wgsl `fs_point_shadow_rows`, `fs_point_shadow_cols`,
+	/// `Rgba16Float` storage textures, falling back to two fragment passes per face (shadow_blur.wgsl `fs_point_shadow_rows`, `fs_point_shadow_cols`,
 	/// `fs_point_shadow_empty`).
-	#[allow(clippy::too_many_arguments)]
 	///
 	/// `kept`: a live frame's lights drawn again and its kept moments (made here when there are none), the others'
 	/// moments as the frame before left them (kept_shadows).
@@ -8623,7 +8388,7 @@ impl Renderer {
 		}
 		let moment_size = point_shadow_side(lights.len());
 		let layers = point_moment_layers(lights);
-		let use_compute = self.gpu.supports_point_moments_storage() && lights.iter().all(|light| light.reach_texels() <= POINT_SHADOW_MAX_REACH);
+		let use_compute = self.gpu.supports_point_moments_storage();
 		let desc = |label, width, height, layers, usage| wgpu::TextureDescriptor {
 			label: Some(label),
 			size: wgpu::Extent3d { width, height, depth_or_array_layers: layers },
@@ -8860,11 +8625,11 @@ impl Renderer {
 				draws.iter().enumerate().filter(|(_, draw)| draw.casts_shadow && cascade.reaches(draw, prepared.sun_direction) && draw.in_frustum(&frustum)).map(|(index, _)| index as u32).collect()
 			})
 			.collect();
-		let mut wanted = pipelines::Wanted { keys: vec![Key::SunMoments, Key::SunBlur] };
+		let mut wanted = vec![Key::SunMoments, Key::SunBlur];
 		for (double_sided, pipeline) in [(false, Key::SunDepthFront), (true, Key::SunDepth)] {
 			let drawn = |list: &Vec<u32>| list.iter().any(|&index| !draws[index as usize].shadow_cutout && draws[index as usize].double_sided == double_sided);
 			if !self.pipelines.is_made(pipeline) && casters.iter().any(drawn) {
-				wanted.keys.push(pipeline);
+				wanted.push(pipeline);
 			}
 		}
 		self.pipelines.ensure(&wanted);
@@ -9203,15 +8968,15 @@ impl Renderer {
 		}
 
 		if !dirty_list.is_empty() {
-			let mut wanted = pipelines::Wanted { keys: vec![Key::SunMomentsArray, Key::SunBlur] };
+			let mut wanted = vec![Key::SunMomentsArray, Key::SunBlur];
 			if synced.side.has_sun_depth[0] {
-				wanted.keys.push(Key::SunDepthFront);
+				wanted.push(Key::SunDepthFront);
 			}
 			if synced.side.has_sun_depth[1] {
-				wanted.keys.push(Key::SunDepth);
+				wanted.push(Key::SunDepth);
 			}
-			wanted.keys.retain(|key| !self.pipelines.is_made(*key));
-			if !wanted.keys.is_empty() {
+			wanted.retain(|key| !self.pipelines.is_made(*key));
+			if !wanted.is_empty() {
 				self.pipelines.ensure(&wanted);
 			}
 
@@ -9439,22 +9204,22 @@ impl Renderer {
 	}
 
 	fn frame_uniform(&self, camera: Option<&Camera>, width: u32, height: u32, light_count: u32) -> FrameUniform {
-		FrameUniform::zeroed().with(|frame| {
-			if let Some(camera) = camera {
-				let view_proj = camera.view_projection(width as f32 / height as f32);
-				frame.view_proj = view_proj.to_cols_array_2d();
-				frame.inv_view_proj = camera.inverse_view_projection(width as f32 / height as f32).to_cols_array_2d();
-				frame.camera_position = Vec4::from((camera.eye, camera.near)).into();
-				frame.fog[3] = camera.pull;
-			}
-			frame.counts = [light_count, 0, 0, 0];
-			frame.viewport = [width as f32, height as f32, 1.0 / width as f32, 1.0 / height as f32];
-			frame.sky_specular_colour = sky_specular_colour();
-			frame.specular_fade = specular_fade();
-			// level 21: the high-quality shading everywhere, and the sun as round the focus (faces turned from it unlit)
-			frame.quality_shading = quality_shading(&crate::quality::Quality::top());
-			frame.quality_focus = [0.0, 0.0, 0.0, 1e9];
-		})
+		let mut frame = FrameUniform::zeroed();
+		if let Some(camera) = camera {
+			let view_proj = camera.view_projection(width as f32 / height as f32);
+			frame.view_proj = view_proj.to_cols_array_2d();
+			frame.inv_view_proj = camera.inverse_view_projection(width as f32 / height as f32).to_cols_array_2d();
+			frame.camera_position = Vec4::from((camera.eye, camera.near)).into();
+			frame.fog[3] = camera.pull;
+		}
+		frame.counts = [light_count, 0, 0, 0];
+		frame.viewport = [width as f32, height as f32, 1.0 / width as f32, 1.0 / height as f32];
+		frame.sky_specular_colour = sky_specular_colour();
+		frame.specular_fade = specular_fade();
+		// level 21: the high-quality shading everywhere, and the sun as round the focus (faces turned from it unlit)
+		frame.quality_shading = quality_shading(&crate::quality::Quality::top());
+		frame.quality_focus = [0.0, 0.0, 0.0, 1e9];
+		frame
 	}
 
 	/// Local light bindings for passes that shade nothing.
@@ -9483,7 +9248,6 @@ impl Renderer {
 				wgpu::BindGroupEntry { binding: 0, resource: frame_buffer.as_entire_binding() },
 				wgpu::BindGroupEntry { binding: 1, resource: prepared.instances.as_entire_binding() },
 				wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(shadow) },
-				wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.defaults.shadow_sampler) },
 				wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&prepared.environment.specular) },
 				wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&self.defaults.linear_sampler) },
 				wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&self.defaults.brdf_lut) },
@@ -9514,7 +9278,7 @@ impl Renderer {
 		})
 	}
 
-	/// Draws a decal over its part (the frame bind group and `self.pipelines.decal(samples, bind)` for
+	/// Draws a decal over its part (the frame bind group and `Key::Decal(samples, bind)`'s pipeline for
 	/// its mesh are set); on a posed skinned mesh projected from its bind pose (`vs_decal_bind`).
 	fn draw_decal(&self, pass: &mut wgpu::RenderPass<'_>, groups: &residency::ViewGroups, draw: &DrawItem) {
 		pass.set_bind_group(1, groups.of(&draw.material), &[]);
@@ -9613,8 +9377,8 @@ impl Renderer {
 				let synced = indirect_scene.sync(&self.gpu, prepared, &self.megabuffer, bindless, cutout_bindless, coverage, stats.residency_reads > 0)?;
 				let (mega_vb, mega_ib, cube_slice) = self.megabuffer.buffers(&self.gpu);
 				let samplers = [&self.defaults.material_sampler, &self.defaults.clamped_sampler, &self.defaults.own_samplers[0], &self.defaults.own_samplers[1]];
-				let (bindless_bg, _) = bindless.bind_group(&self.gpu, layout, &synced.instance_materials_buf, samplers);
-				let (cutout_bindless_bg, _) = cutout_bindless.bind_group(&self.gpu, layout, &synced.cutout_instance_materials_buf, samplers);
+				let bindless_bg = bindless.bind_group(&self.gpu, layout, &synced.instance_materials_buf, samplers);
+				let cutout_bindless_bg = cutout_bindless.bind_group(&self.gpu, layout, &synced.cutout_instance_materials_buf, samplers);
 				Some((synced, mega_vb, mega_ib, cube_slice, bindless_bg, cutout_bindless_bg))
 			})
 			.flatten();
@@ -9680,10 +9444,7 @@ impl Renderer {
 		});
 		stats.light_shadow_ms += shadow_start.elapsed().as_secs_f64() * 1000.0;
 		spans.mark("light shadows");
-		let shadow_matrices_buffer = (!shadow_matrices.is_empty()).then(|| {
-			let columns: Vec<[[f32; 4]; 4]> = shadow_matrices.iter().map(Mat4::to_cols_array_2d).collect();
-			lease.buffer("light shadow matrices", wgpu::BufferUsages::STORAGE, bytemuck::cast_slice(&columns))
-		});
+		let shadow_matrices_buffer = (!shadow_matrices.is_empty()).then(|| lease.buffer("light shadow matrices", wgpu::BufferUsages::STORAGE, bytemuck::cast_slice(&shadow_matrices)));
 
 		let mut frame = self.frame_uniform(Some(&camera), render_width, render_height, lights.len() as u32);
 		frame.line_scale = line_scale;
@@ -9692,8 +9453,7 @@ impl Renderer {
 		// moves nothing behind it, below quality level 16; bit 4: a ViewportFrame's world, whose Glass blends as a
 		// frame's (mesh.wgsl fs_glass)
 		let framed = environment.viewport.is_some();
-		frame.counts[3] = u32::from(soft) | u32::from(environment.soft_lighting()) << 1 | u32::from(!quality.glass_refraction || framed) << 2 | u32::from(framed) << 3
-			| u32::from(surface_light_own_face()) << 4;
+		frame.counts[3] = u32::from(soft) | u32::from(environment.soft_lighting()) << 1 | u32::from(!quality.glass_refraction || framed) << 2 | u32::from(framed) << 3;
 		if (far_start, far_end) != (LOCAL_LIGHT_FAR_START, LOCAL_LIGHT_FAR_END) {
 			frame.local_light_far = [far_start, far_end];
 		}
@@ -9732,7 +9492,7 @@ impl Renderer {
 		let sun_cascades = view_sun_cascades(&camera, width as f32 / height as f32, prepared, environment, &quality, receivers, self.gpu.device.limits().max_texture_dimension_2d);
 		let shadow_start = Instant::now();
 		let sun_atlas = if let Some((synced, mega_vb, mega_ib, _, _, cutout_bindless_bg)) = &gpu_driven {
-			let (cached_sun, sun_plan) = if !sun_cascades.is_empty() && sun_cascades.len() <= 4 {
+			let (cached_sun, sun_plan) = if !sun_cascades.is_empty() {
 				match self.plan_sun_shadows_indirect(prepared, &sun_cascades, lease, kept_frame.as_ref(), synced) {
 					Ok(cached) => (Some(cached), None),
 					Err(plan) => (None, Some(plan)),
@@ -9762,8 +9522,6 @@ impl Renderer {
 				Some(cached)
 			} else if let Some(plan) = sun_plan {
 				Some(self.render_sun_shadows_indirect(prepared, &sun_cascades, groups, lease, &profile, &mut encoder, &mut publish, kept_frame.as_ref(), *plan, synced, indirect_scene, mega_vb, mega_ib, cutout_bindless_bg))
-			} else if !sun_cascades.is_empty() {
-				Some(self.render_sun_shadows(prepared, &sun_cascades, groups, lease, &profile, &mut encoder, &mut publish, kept_frame.as_ref()))
 			} else {
 				None
 			}
@@ -9891,9 +9649,8 @@ impl Renderer {
 		// Atmosphere of Density 0 fogs as without one, with Density 0.5 not at all)
 		if let Some(atmosphere) = environment.drawn_atmosphere().filter(|atmosphere| atmosphere.density > 0.0) {
 			frame.fog[2] = 0.0;
-			let (power, top, offset_power) = atmosphere_levels();
-			let top = top.min(frame.environment[3]);
-			frame.atmosphere = [ATMOSPHERE_EXTINCTION * atmosphere.density.max(0.0).powi(4), top, top * atmosphere.offset.clamp(0.0, 1.0).powf(offset_power), power];
+			let top = ATMOSPHERE_TOP_LEVEL.min(frame.environment[3]);
+			frame.atmosphere = [ATMOSPHERE_EXTINCTION * atmosphere.density.max(0.0).powi(4), top, top * atmosphere.offset.clamp(0.0, 1.0).powf(ATMOSPHERE_OFFSET_POWER), ATMOSPHERE_LEVEL_POWER];
 			if let Some(light) = prepared.environment.haze {
 				frame.haze_light = light.map(|face| face.extend(0.0).to_array());
 				frame.haze_shape = [0.0, 0.0, 0.0, 1.0];
@@ -9905,19 +9662,10 @@ impl Renderer {
 		spans.mark("uniforms");
 		let mut particle_missing = Vec::new();
 		let aspect = width as f32 / height as f32;
-		let (mut particle_view, mut beam_view) = if indirect::gpu_particles_enabled() {
-			let pv = self.particle_geometry_fast(scene, &prepared.particles, indirect_scene, &camera, aspect, quality.particle_rate, &mut particle_missing, lease);
-			spans.mark("particles");
-			let bv = self.beam_geometry_fast(scene, indirect_scene, &camera, aspect);
-			spans.mark("beams");
-			(pv, bv)
-		} else {
-			let pv = self.particle_geometry(scene, &prepared.particles, &camera, aspect, quality.particle_rate, &mut particle_missing, lease);
-			spans.mark("particles");
-			let bv = self.beam_geometry(scene, &camera, aspect, lease);
-			spans.mark("beams");
-			(pv, bv)
-		};
+		let mut particle_view = self.particle_geometry_fast(scene, &prepared.particles, indirect_scene, &camera, aspect, quality.particle_rate, &mut particle_missing, lease);
+		spans.mark("particles");
+		let mut beam_view = self.beam_geometry_fast(scene, indirect_scene, &camera, aspect);
+		spans.mark("beams");
 		let trail_view = self.trail_geometry(scene, &camera, aspect, lease);
 		spans.mark("trails");
 
@@ -9927,7 +9675,7 @@ impl Renderer {
 			let emitter_count = {
 				for (di, draw) in particle_view.draws.iter().enumerate() {
 					if scene.particles[draw.emitter].z_offset > 0.0
-						&& let Some(bounds) = prepared.particles.summary(draw.emitter).and_then(|s| s.occlusion_box).or_else(|| particles_box(prepared.particles.of(draw.emitter)))
+						&& let Some(bounds) = prepared.particles.summary(draw.emitter).and_then(|s| s.occlusion_box)
 					{
 						combined.push((draw.emitter, bounds));
 						em_draw_indices.push(di);
@@ -10078,7 +9826,6 @@ impl Renderer {
 			}
 		}).flatten();
 		let reaches = || lights.iter().map(|light| (Vec3::new(light.position[0], light.position[1], light.position[2]), light.voxel_color[3] + light.right[3] + light.up[3]));
-		let aspect = width as f32 / height as f32;
 		let extent = lights_buffer.as_ref().and_then(|_| voxel_field::view_extent(lit, surfaces_lit, |depth| {
 			// grown by the read's offset: a surface at its edge reads 6 studs out of it
 			let (low, high) = voxel_field::frustum_box(&camera, aspect, depth);
@@ -10120,7 +9867,6 @@ impl Renderer {
 		let depth_of_field = post::depth_of_field(&environment.effects).filter(|_| quality.sun_rays_depth_of_field);
 		let blur = post::blur(&environment.effects, (width, height), quality.level);
 		let sun_rays = post::sun_rays(&environment.effects).filter(|_| request.background == Background::Sky && quality.sun_rays_depth_of_field).and_then(|rays| {
-			let view_proj = camera.view_projection(width as f32 / height as f32);
 			let sun = environment::sun_direction(environment.clock_time, environment.geographic_latitude);
 			post::sun_rays_uniform(rays, sun, view_proj, camera.ray_unprojection(width as f32 / height as f32), height, supersample)
 		});
@@ -10170,13 +9916,6 @@ impl Renderer {
 			}))
 		});
 		let ao_targets = ao_on.then(|| ao::AoTargets::new(lease, render_width, render_height, ao_history, self.ao_keeps.load(std::sync::atomic::Ordering::Relaxed), self.mobile_fast));
-		// the opaque parts' depth taken from the occlusion's prepass where it draws them 4 samples a pixel at
-		// the view's size: each pixel's first sample, a part of a pixel off the middle the depth pass draws, so an edge can
-		// read a pixel apart (ao::AoTargets::encode). The depth pass is left to draw the parts the prepass does not (a
-		// lobby's 1080p frame: 1 draw instead of 2,100); with R_OBJECT_SCENE_DEPTH_COPY=1 only (`scene_depth_pass`)
-		let scene_depth_first = scene_depth.as_ref().filter(|_| {
-			samples == pipelines::AO_SAMPLES && !self.scene_depth_pass.load(std::sync::atomic::Ordering::Relaxed) && ao_targets.as_ref().is_some_and(|targets| targets.samples_at((render_width, render_height)))
-		});
 		let occlusion = ao_targets.as_ref().map(|targets| &targets.occlusion).unwrap_or(&self.defaults.white.view);
 		// Glass shows the opaque scene through it, bent (mesh.wgsl `fs_glass`): a copy of it, taken before
 		// the transparent parts
@@ -10213,15 +9952,14 @@ impl Renderer {
 			}
 		};
 		let bodies = self.celestial_bodies(environment, &mut stats.missing);
-		let mut sky_uniform = SkyUniform::zeroed().with(|uniform| {
-			uniform.params = [1.0, sky_on, if matches!(request.background, Background::Frame { .. }) { 1.0 } else { 0.0 }, 0.0];
-			uniform.background = background;
-			uniform.sun = bodies.sun;
-			uniform.moon = bodies.moon;
-			uniform.bodies = bodies.weights;
-			uniform.rays = camera.ray_unprojection(render_width as f32 / render_height as f32).to_cols_array_2d();
-			uniform.stars = star_uniform(environment, supersample);
-		});
+		let mut sky_uniform = SkyUniform::zeroed();
+		sky_uniform.params = [1.0, sky_on, if matches!(request.background, Background::Frame { .. }) { 1.0 } else { 0.0 }, 0.0];
+		sky_uniform.background = background;
+		sky_uniform.sun = bodies.sun;
+		sky_uniform.moon = bodies.moon;
+		sky_uniform.bodies = bodies.weights;
+		sky_uniform.rays = camera.ray_unprojection(render_width as f32 / render_height as f32).to_cols_array_2d();
+		sky_uniform.stars = star_uniform(environment, supersample);
 		if let Some(images) = &prepared.environment.images {
 			sky_uniform.images = [1.0, samples as f32, SKY_RADIANCE, if images.seamless { 1.0 } else { 0.0 }];
 			sky_uniform.rotation = [images.rotation.x_axis, images.rotation.y_axis, images.rotation.z_axis].map(|column| column.extend(0.0).to_array());
@@ -10368,22 +10106,19 @@ impl Renderer {
 		// share, decals that blend) are made as their draws come
 		{
 			let wanted_for = |families: &DrawFamilies| {
-				let mut wanted = pipelines::Wanted::default();
-				families.keys(samples, scene_depth.is_some(), lean.opaque, &mut wanted.keys);
-				wanted.keys.extend([if lean.sky { Key::SkySimple(samples) } else { Key::Sky(samples) }, if lean.resolve { Key::ResolveOpaque } else { Key::Resolve }]);
+				let mut wanted = Vec::new();
+				families.keys(samples, scene_depth.is_some(), lean.opaque, &mut wanted);
+				wanted.extend([if lean.sky { Key::SkySimple(samples) } else { Key::Sky(samples) }, if lean.resolve { Key::ResolveOpaque } else { Key::Resolve }]);
 				if bloom_on {
-					wanted.keys.extend([if lean.bloom_extract { Key::BloomExtractFast } else { Key::BloomExtract }, Key::BloomDown]);
+					wanted.extend([if lean.bloom_extract { Key::BloomExtractFast } else { Key::BloomExtract }, Key::BloomDown]);
 					if bloom_count > 1 {
-						wanted.keys.push(Key::BloomUp);
+						wanted.push(Key::BloomUp);
 					}
 				}
 				if let Some(targets) = &ao_targets {
 					targets.wanted(&mut wanted, families.occluding, families.covered);
 				}
-				if scene_depth_first.is_some() {
-					wanted.keys.push(Key::AoFirstSample);
-				}
-				wanted.keys.extend([(&field_depth, false), (&field_near_depth, true)].into_iter().filter_map(|(target, nearest)| target.as_ref().map(|_| Key::FieldDepth(nearest))));
+				wanted.extend([(&field_depth, false), (&field_near_depth, true)].into_iter().filter_map(|(target, nearest)| target.as_ref().map(|_| Key::FieldDepth(nearest))));
 				wanted
 			};
 			// once the device has made every pipeline the scene's parts can draw with (all its parts' kinds, kept
@@ -10401,14 +10136,14 @@ impl Renderer {
 			if let Some((synced, mega_vb, mega_ib, _, _, cutout_bindless_bg)) = &gpu_driven {
 				let fb_opaque = synced.side.fallback_opaque.iter().map(|&i| &prepared.draws[i as usize]).filter(|draw| draw.occludes && draw.in_frustum(&frustum)).map(|draw| (&draw.mesh.vertex_buffer, &draw.mesh.index_buffer, draw.indices.clone(), draw.instance, draw.double_sided));
 				let fb_cov = synced.side.fallback_coverage.iter().map(|&i| &prepared.draws[i as usize]).filter(|draw| draw.in_frustum(&frustum)).map(|draw| (&draw.mesh.vertex_buffer, &draw.mesh.index_buffer, draw.indices.clone(), draw.instance, draw.double_sided, groups.of(&draw.material)));
-				targets.encode_indirect(lease, &mut encoder, &self.pipelines, &frame_group, cutout_bindless_bg, &camera, mega_vb, mega_ib, synced, fb_opaque, fb_cov, scene_depth_first, &profile);
+				targets.encode_indirect(lease, &mut encoder, &self.pipelines, &frame_group, cutout_bindless_bg, &camera, mega_vb, mega_ib, synced, fb_opaque, fb_cov, &profile);
 			} else {
 				let opaque = visible_draws.iter().copied().filter(|draw| !draw.transparent && !draw.decal && draw.occludes).map(|draw| (&draw.mesh.vertex_buffer, &draw.mesh.index_buffer, draw.indices.clone(), draw.instance, draw.double_sided));
 				// and the parts drawn by coverage where they cover every sample (particle-sa-coverage: Studio's
 				// panel darkens beside the dome map's opaque texels 3 studs in front of it, not beside the cone
 				// map's texels on 3 samples or fewer)
 				let by_coverage = visible_draws.iter().copied().filter(|draw| coverage && draw.write_depth && !draw.highlight_only).map(|draw| (&draw.mesh.vertex_buffer, &draw.mesh.index_buffer, draw.indices.clone(), draw.instance, draw.double_sided, groups.of(&draw.material)));
-				targets.encode(lease, &mut encoder, &self.pipelines, &frame_group, &camera, opaque, by_coverage, scene_depth_first, &profile);
+				targets.encode(lease, &mut encoder, &self.pipelines, &frame_group, &camera, opaque, by_coverage, &profile);
 			}
 			targets.release(lease);
 		}
@@ -10630,13 +10365,11 @@ impl Renderer {
 		let has_gui_overlays = !request.texture && view_guis.draws.iter().any(|draw| draw.overlay);
 		// a kept image's AlwaysOnTop GUIs (a window's: r-interface play draws the world so), their layer drawn now and laid over the
 		// image once it is finished, on the GPU as a read-back image's are: the image is then drawn into a scratch target
-		// and goes out in a texture of its own. Before, a kept image left them out: a board of AlwaysOnTop SurfaceGuis drew in a
-		// screenshot and never in r-interface play's window. `R_OBJECT_KEPT_GUI_OVERLAY=0`: left out.
-		let kept_overlay = (request.texture && kept_gui_overlay()).then(|| self.encode_gui_overlay_texture(&mut encoder, lease, prepared, view_guis, &camera, width, height, &profile)).flatten();
+		// and goes out in a texture of its own
+		let kept_overlay = request.texture.then(|| self.encode_gui_overlay_texture(&mut encoder, lease, prepared, view_guis, &camera, width, height, &profile)).flatten();
 		// a kept image's Highlights, laid over it on the GPU once it is finished, before its AlwaysOnTop GUIs (as a read-back
-		// image's are on the CPU): the image is then drawn into a scratch target too. Before, a kept image left them out: r-interface
-		// play's window drew no Highlight. `R_OBJECT_KEPT_HIGHLIGHTS=0`: left out.
-		let kept_highlighted = prepared.highlights.as_ref().filter(|_| request.texture && kept_highlights());
+		// image's are on the CPU): the image is then drawn into a scratch target too
+		let kept_highlighted = prepared.highlights.as_ref().filter(|_| request.texture);
 		let output_desc = wgpu::TextureDescriptor {
 			label: Some("output"),
 			size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
@@ -10775,22 +10508,13 @@ impl Renderer {
 		decals.sort_by_key(|draw| draw.decal_order);
 
 		spans.mark("resolve group");
-		// the opaque parts the occlusion's prepass did not draw into it, when it took their depth from there
-		// (`scene_depth_first`): those that occlude nothing (constraints' adornments, joint surfaces' pins)
-		let depth_drawn_by = |draw: &DrawItem| !draw.transparent && !draw.decal && (scene_depth_first.is_none() || !draw.occludes);
-		let depth_draws = scene_depth.is_some()
-			&& (scene_depth_first.is_none()
-				|| match &gpu_driven {
-					Some((synced, ..)) => synced.side.has_depth_cutout || synced.side.non_occluding_opaque.iter().any(|&i| prepared.draws[i as usize].in_frustum(&frustum)),
-					None => visible_draws.iter().copied().any(|draw| depth_drawn_by(draw) || draw.write_depth),
-				});
-		if let (Some(view), Some(group), true) = (&scene_depth, &depth_group, depth_draws) {
+		if let (Some(view), Some(group)) = (&scene_depth, &depth_group) {
 			let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
 				label: Some("scene depth"),
 				color_attachments: &[],
 				depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
 					view,
-					depth_ops: Some(wgpu::Operations { load: if scene_depth_first.is_some() { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(0.0) }, store: wgpu::StoreOp::Store }),
+					depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
 					stencil_ops: None,
 				}),
 				timestamp_writes: profile.pass("scene depth"),
@@ -10799,39 +10523,24 @@ impl Renderer {
 			pass.set_bind_group(0, group, &[]);
 			if let Some((synced, mega_vb, mega_ib, _, _, cutout_bindless_bg)) = &gpu_driven {
 				let stride_bytes = synced.bucket_stride as u64 * indirect::INDIRECT_INDEXED_STRIDE;
-				if scene_depth_first.is_none() {
-					pass.set_vertex_buffer(0, mega_vb.slice(..));
-					pass.set_index_buffer(mega_ib.slice(..), wgpu::IndexFormat::Uint32);
-					for (double_sided, bucket) in [(false, indirect::BUCKET_OPAQUE_SINGLE), (true, indirect::BUCKET_OPAQUE_DOUBLE)] {
-						if !synced.side.has_opaque[double_sided as usize] {
-							continue;
-						}
-						pass.set_pipeline(self.pipelines.get(Key::SceneDepth(double_sided)));
-						pass.multi_draw_indexed_indirect_count(
-							&synced.indirect_args_buf,
-							bucket as u64 * stride_bytes,
-							&synced.draw_counts_buf,
-							bucket as u64 * 4,
-							synced.draw_count,
-						);
+				pass.set_vertex_buffer(0, mega_vb.slice(..));
+				pass.set_index_buffer(mega_ib.slice(..), wgpu::IndexFormat::Uint32);
+				for (double_sided, bucket) in [(false, indirect::BUCKET_OPAQUE_SINGLE), (true, indirect::BUCKET_OPAQUE_DOUBLE)] {
+					if !synced.side.has_opaque[double_sided as usize] {
+						continue;
 					}
-					if !synced.side.fallback_opaque.is_empty() {
-						for double_sided in [false, true] {
-							let mut sided = synced.side.fallback_opaque.iter().map(|&i| &prepared.draws[i as usize]).filter(|draw| draw.double_sided == double_sided && draw.in_frustum(&frustum)).peekable();
-							if sided.peek().is_none() {
-								continue;
-							}
-							pass.set_pipeline(self.pipelines.get(Key::SceneDepth(double_sided)));
-							let mut runs = runs::Runs::new(1);
-							for draw in sided {
-								runs.draw(&mut pass, &draw.mesh.vertex_buffer, &draw.mesh.index_buffer, draw.indices.clone(), draw.instance, None);
-							}
-							runs.finish(&mut pass);
-						}
-					}
-				} else if !synced.side.non_occluding_opaque.is_empty() {
+					pass.set_pipeline(self.pipelines.get(Key::SceneDepth(double_sided)));
+					pass.multi_draw_indexed_indirect_count(
+						&synced.indirect_args_buf,
+						bucket as u64 * stride_bytes,
+						&synced.draw_counts_buf,
+						bucket as u64 * 4,
+						synced.draw_count,
+					);
+				}
+				if !synced.side.fallback_opaque.is_empty() {
 					for double_sided in [false, true] {
-						let mut sided = synced.side.non_occluding_opaque.iter().map(|&i| &prepared.draws[i as usize]).filter(|draw| draw.double_sided == double_sided && draw.in_frustum(&frustum)).peekable();
+						let mut sided = synced.side.fallback_opaque.iter().map(|&i| &prepared.draws[i as usize]).filter(|draw| draw.double_sided == double_sided && draw.in_frustum(&frustum)).peekable();
 						if sided.peek().is_none() {
 							continue;
 						}
@@ -10878,7 +10587,7 @@ impl Renderer {
 			} else {
 				for double_sided in [false, true] {
 					// (a pipeline no part in view draws with is not made: Pipelines::get)
-					let mut sided = visible_draws.iter().copied().filter(|draw| depth_drawn_by(draw) && draw.double_sided == double_sided).peekable();
+					let mut sided = visible_draws.iter().copied().filter(|draw| !draw.transparent && !draw.decal && draw.double_sided == double_sided).peekable();
 					if sided.peek().is_none() {
 						continue;
 					}
@@ -10928,7 +10637,7 @@ impl Renderer {
 				_ => None,
 			});
 			for draw in parts.clone().rev().filter(|draw| draw.with_glass).chain(parts.filter(|draw| draw.glass)) {
-				pass.set_pipeline(if draw.glass { self.pipelines.glass(samples, draw.double_sided) } else { self.pipelines.transparent(samples, draw.double_sided) });
+				pass.set_pipeline(self.pipelines.get(if draw.glass { Key::Glass(samples, draw.double_sided) } else { Key::Transparent(samples, draw.double_sided) }));
 				pass.set_bind_group(1, groups.of(&draw.material), &[]);
 				pass.set_vertex_buffer(0, draw.mesh.vertex_buffer.slice(..));
 				pass.set_index_buffer(draw.mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
@@ -11020,22 +10729,22 @@ impl Renderer {
 						pass.set_vertex_buffer(0, draw.mesh.vertex_buffer.slice(..));
 						pass.set_index_buffer(draw.mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
 						if draw.write_depth {
-							pass.set_pipeline(self.pipelines.cutout_depth(samples, draw.double_sided));
+							pass.set_pipeline(self.pipelines.get(Key::CutoutDepth(samples, draw.double_sided)));
 							pass.draw_indexed(draw.indices.clone(), 0, draw.instance..draw.instance + 1);
 						}
-						pass.set_pipeline(if draw.on_top.is_some() {
-							self.pipelines.on_top(samples, draw.double_sided)
+						pass.set_pipeline(self.pipelines.get(if draw.on_top.is_some() {
+							Key::OnTop(samples, draw.double_sided)
 						} else if draw.ball_outline {
-							self.pipelines.ball_outline(samples)
+							Key::BallOutline(samples)
 						} else {
-							self.pipelines.transparent(samples, draw.double_sided)
-						});
+							Key::Transparent(samples, draw.double_sided)
+						}));
 						pass.draw_indexed(draw.indices.clone(), 0, draw.instance..draw.instance + 1);
 					}
 					Blended::Decal(draw) => {
 						trans_state = TransState::None;
 						cur_bg1 = 0;
-						pass.set_pipeline(if draw.on_top.is_some() { self.pipelines.decal_on_top(samples) } else { self.pipelines.decal(samples, draw.mesh.bind.is_some()) });
+						pass.set_pipeline(self.pipelines.get(if draw.on_top.is_some() { Key::DecalOnTop(samples) } else { Key::Decal(samples, draw.mesh.bind.is_some()) }));
 						self.draw_decal(pass, groups, draw);
 					}
 					Blended::Beam(draw) => {
@@ -11185,7 +10894,7 @@ impl Renderer {
 							continue;
 						}
 						rebound_fallback = true;
-						pass.set_pipeline(self.pipelines.opaque(samples, double_sided));
+						pass.set_pipeline(self.pipelines.get(Key::Opaque(samples, double_sided)));
 						let mut runs = runs::Runs::new(1);
 						for draw in sided {
 							runs.draw(&mut pass, &draw.mesh.vertex_buffer, &draw.mesh.index_buffer, draw.indices.clone(), draw.instance, Some(groups.of(&draw.material)));
@@ -11218,7 +10927,7 @@ impl Renderer {
 							if sided.peek().is_none() {
 								continue;
 							}
-							pass.set_pipeline(self.pipelines.coverage(samples, double_sided));
+							pass.set_pipeline(self.pipelines.get(Key::Coverage(samples, double_sided)));
 							let mut runs = runs::Runs::new(1);
 							for draw in sided {
 								runs.draw(&mut pass, &draw.mesh.vertex_buffer, &draw.mesh.index_buffer, draw.indices.clone(), draw.instance, Some(groups.of(&draw.material)));
@@ -11237,7 +10946,7 @@ impl Renderer {
 							.filter(|draw| !draw.transparent && !draw.decal && draw.double_sided == double_sided && draw.simple_opaque)
 							.peekable();
 						if simple.peek().is_some() {
-							pass.set_pipeline(self.pipelines.opaque_simple(samples, double_sided));
+							pass.set_pipeline(self.pipelines.get(Key::OpaqueSimple(samples, double_sided)));
 							let mut runs = runs::Runs::new(1);
 							for draw in simple {
 								runs.draw(&mut pass, &draw.mesh.vertex_buffer, &draw.mesh.index_buffer, draw.indices.clone(), draw.instance, Some(groups.of(&draw.material)));
@@ -11250,7 +10959,7 @@ impl Renderer {
 							.filter(|draw| !draw.transparent && !draw.decal && draw.double_sided == double_sided && !draw.simple_opaque)
 							.peekable();
 						if full.peek().is_some() {
-							pass.set_pipeline(self.pipelines.opaque(samples, double_sided));
+							pass.set_pipeline(self.pipelines.get(Key::Opaque(samples, double_sided)));
 							let mut runs = runs::Runs::new(1);
 							for draw in full {
 								runs.draw(&mut pass, &draw.mesh.vertex_buffer, &draw.mesh.index_buffer, draw.indices.clone(), draw.instance, Some(groups.of(&draw.material)));
@@ -11262,7 +10971,7 @@ impl Renderer {
 						if sided.peek().is_none() {
 							continue;
 						}
-						pass.set_pipeline(self.pipelines.opaque(samples, double_sided));
+						pass.set_pipeline(self.pipelines.get(Key::Opaque(samples, double_sided)));
 						let mut runs = runs::Runs::new(1);
 						for draw in sided {
 							runs.draw(&mut pass, &draw.mesh.vertex_buffer, &draw.mesh.index_buffer, draw.indices.clone(), draw.instance, Some(groups.of(&draw.material)));
@@ -11281,7 +10990,7 @@ impl Renderer {
 						if sided.peek().is_none() {
 							continue;
 						}
-						pass.set_pipeline(self.pipelines.coverage(samples, double_sided));
+						pass.set_pipeline(self.pipelines.get(Key::Coverage(samples, double_sided)));
 						let mut runs = runs::Runs::new(1);
 						for draw in sided {
 							runs.draw(&mut pass, &draw.mesh.vertex_buffer, &draw.mesh.index_buffer, draw.indices.clone(), draw.instance, Some(groups.of(&draw.material)));
@@ -11292,7 +11001,7 @@ impl Renderer {
 			}
 			profile.end(&mut pass, mesh_time);
 			let sky_time = profile.start(&mut pass, "main sky");
-			pass.set_pipeline(if lean.sky { self.pipelines.sky_simple(samples) } else { self.pipelines.sky(samples) });
+			pass.set_pipeline(self.pipelines.get(if lean.sky { Key::SkySimple(samples) } else { Key::Sky(samples) }));
 			pass.set_bind_group(0, &sky_group, &[]);
 			pass.draw(0..3, 0..1);
 			pass.set_bind_group(0, opaque_group.as_ref().unwrap_or(&frame_group), &[]);
@@ -11305,7 +11014,7 @@ impl Renderer {
 			for draw in &decals {
 				let bind_pose = draw.mesh.bind.is_some();
 				if set != Some(bind_pose) {
-					pass.set_pipeline(self.pipelines.decal(samples, bind_pose));
+					pass.set_pipeline(self.pipelines.get(Key::Decal(samples, bind_pose)));
 					set = Some(bind_pose);
 				}
 				self.draw_decal(&mut pass, groups, draw);
@@ -11625,7 +11334,7 @@ impl Renderer {
 				}
 			}
 			let id_pipelines = self.id_pipelines();
-			let group = id_pipelines.bind_group(device, &ids);
+			let (group, _) = id_pipelines.bind_group(device, &ids);
 			ids::encode_part_ids(device, &mut encoder, id_pipelines, (&frame_group, &group), &prepared.draws, (width, height), &profile)
 		});
 		let layers = (request.layers && !keep).then(|| self.encode_view_layers(prepared, &mut encoder, &frame_group, (width, height), &profile));
@@ -11656,7 +11365,7 @@ impl Renderer {
 			// the shadows' command buffer finished beside the frame's on another thread, unless a live view's kept maps drew
 			// few casters again (kept_shadows::SplitLight): then finishing it here takes less than handing it over
 			let shadows_apart = shadowed && kept_frame.as_ref().is_none_or(|frame| !frame.split() || frame.shadow_draws() >= SHADOWS_FINISHED_APART);
-			let (shadow_commands, commands) = if shadows_apart && !self.shadow_finish_join && rayon::current_thread_index().is_none() {
+			let (shadow_commands, commands) = if shadows_apart && rayon::current_thread_index().is_none() {
 				// (handed to the pool alone: a rayon::join from outside it hands both over and waits on its latch for
 				// both, this thread idle while the frame's buffer finishes on another)
 				let (sender, receiver) = std::sync::mpsc::sync_channel(1);
@@ -11719,17 +11428,6 @@ impl Renderer {
 		Ok(PendingView::new(self, image, submission, readback, highlight, gui_layer, part_ids).with_layers(layers).with_video(nv12, video.is_some_and(|video| video.flatten)))
 	}
 }
-
-trait With: Sized {
-	fn with(mut self, f: impl FnOnce(&mut Self)) -> Self {
-		f(&mut self);
-		self
-	}
-}
-
-impl With for FrameUniform {}
-
-impl With for SkyUniform {}
 
 /// The sun's and the moon's discs for the sky pass (shaders/sky.wgsl).
 struct CelestialBodies {
@@ -12041,11 +11739,11 @@ impl Renderer {
 			// client's own noise); r-object drew the Metal ones as metal, darker and bluer in the shade (up to 42 of 255). With a
 			// colour map, 127 / 255 draws the board's variants closest (0.35, 0.42, 0.6-1.0 all further: Organic's share
 			// of pixels past the client's noise 0.159 / 0.119 / 0.142-0.300 against 0.078)
-			if variant.is_some() && params.shading == materials::SHADING_STANDARD && variant_own_params() {
+			if variant.is_some() && params.shading == materials::SHADING_STANDARD {
 				material.params.roughness = materials::SA_DEFAULT_ROUGHNESS;
 				material.params.metalness = 0.0;
 			}
-			let local = variant.is_some_and(variant_unloadable) && variant_local_maps();
+			let local = variant.is_some_and(variant_unloadable);
 			// (a live frame never waits for the store's answer: its maps stream in, the variant drawn whole meanwhile)
 			let refused = if local || streaming.is_some() || !self.assets.allows_fetches() || !variant_refused_maps() {
 				None
@@ -12153,10 +11851,7 @@ impl Renderer {
 			if material.key != MaterialKey::default() {
 				material.flags |= TEX_MATERIAL;
 				if material.key.color.is_some() {
-					material.flags |= TEX_COLOR;
-				}
-				if material.key.color.is_some() {
-					material.flags |= TEX_SRGB | variant_alpha;
+					material.flags |= TEX_COLOR | TEX_SRGB | variant_alpha;
 				}
 			} else {
 				material.flags &= !(TEX_ORGANIC | TEX_WANG);
@@ -12431,17 +12126,12 @@ fn each_part<T: Send>(scene: &Scene, f: impl Fn(usize, &Part) -> T + Sync) -> Ve
 	}
 }
 
-/// Minimum fresh item count on a live scene before Frame-1 parallel decode engages (`R_OBJECT_FRAME1_PARALLEL=0`
-/// forces serial). Steady-state frames (`< 16` changed items) stay single-threaded with zero Rayon overhead.
+/// Minimum fresh item count on a live scene before Frame-1 parallel decode engages. Steady-state frames
+/// (`< 16` changed items) stay single-threaded with zero Rayon overhead.
 const FRAME1_PARALLEL_MIN: usize = 16;
 
-fn frame1_parallel() -> bool {
-	static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-	*ON.get_or_init(|| std::env::var("R_OBJECT_FRAME1_PARALLEL").as_deref() != Ok("0"))
-}
-
 fn live_serial(scene: &Scene, count: usize) -> bool {
-	scene.live && (!frame1_parallel() || count < FRAME1_PARALLEL_MIN)
+	scene.live && count < FRAME1_PARALLEL_MIN
 }
 
 /// `f` of the parts of `scene` at `positions`, in their order, as [`each_part`].
@@ -12520,15 +12210,6 @@ fn transformed_bounds(transform: &Affine3A, (min, max): (Vec3, Vec3)) -> (Vec3, 
 	(low, high)
 }
 
-fn fnv1a(bytes: &[u8]) -> u64 {
-	let mut hash = 0xcbf29ce484222325u64;
-	for &byte in bytes {
-		hash ^= byte as u64;
-		hash = hash.wrapping_mul(0x100000001b3);
-	}
-	hash
-}
-
 /// f32 → IEEE half (round to nearest, no denormal handling needed for colour data).
 fn half(value: f32) -> u16 {
 	let bits = value.to_bits();
@@ -12589,17 +12270,22 @@ mod gate_tests {
 	use super::*;
 	use crate::render::fixture_state::FixtureState;
 
-	/// A draw's targets as `target_sets` estimates them, against what the pool holds after the draw, and
-	/// draws admitted by the gate drawing what they draw without it.
-	#[test]
-	fn a_draw_takes_no_more_than_its_targets_estimate_and_the_gate_changes_no_pixel() {
-		let state = FixtureState::new("gate");
+	/// An offline renderer on a device of its own (the tests count the targets kept) and the scene of a plate.
+	fn plate(name: &str) -> (FixtureState, Renderer, Scene) {
+		let state = FixtureState::new(name);
 		let gpu = Arc::new(Gpu::new().expect("a GPU (or the software adapter)"));
 		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
 		let renderer = Renderer::new(gpu, assets).expect("a renderer");
 		let mut model = crate::scene::build::ModelBuilder::new("Plate");
 		model.part(&crate::scene::build::PartSpec { name: "Plate".into(), size: glam::Vec3::new(8.0, 1.0, 8.0), ..Default::default() });
-		let scene = crate::scene::extract::extract(&model.into_document());
+		(state, renderer, crate::scene::extract::extract(&model.into_document()))
+	}
+
+	/// A draw's targets as `target_sets` estimates them, against what the pool holds after the draw, and
+	/// draws admitted by the gate drawing what they draw without it.
+	#[test]
+	fn a_draw_takes_no_more_than_its_targets_estimate_and_the_gate_changes_no_pixel() {
+		let (_state, renderer, scene) = plate("gate");
 		let camera = CameraSpec::LookAt { eye: [12.0, 10.0, -12.0], target: [0.0; 3], fov: 70.0 };
 		let views = [ViewRequest { width: 640, height: 360, camera: camera.clone(), ..Default::default() }, ViewRequest { width: 320, height: 320, supersample: 2, camera, ..Default::default() }];
 		let sets = renderer.target_sets(&views);
@@ -12622,13 +12308,7 @@ mod gate_tests {
 	#[test]
 	fn a_still_keeps_its_place_at_a_counting_gate_until_it_is_read_back() {
 		use crate::budget::{DrawLimits, GpuGate};
-		let state = FixtureState::new("gate-readback");
-		let gpu = Arc::new(Gpu::new().expect("a GPU (or the software adapter)"));
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
-		let mut model = crate::scene::build::ModelBuilder::new("Plate");
-		model.part(&crate::scene::build::PartSpec { name: "Plate".into(), size: glam::Vec3::new(8.0, 1.0, 8.0), ..Default::default() });
-		let scene = crate::scene::extract::extract(&model.into_document());
+		let (_state, renderer, scene) = plate("gate-readback");
 		let views = [ViewRequest { width: 320, height: 180, camera: CameraSpec::LookAt { eye: [12.0, 10.0, -12.0], target: [0.0; 3], fov: 70.0 }, ..Default::default() }];
 		let (plain, _) = renderer.render(&scene, &views).unwrap();
 		for (limits, held) in [(DrawLimits { always: 1, unseen: 0 }, 1), (DrawLimits { always: 2, unseen: 0 }, 1), (DrawLimits::default(), 0), (DrawLimits { always: 0, unseen: 2 }, 0)] {
@@ -12654,13 +12334,7 @@ mod gate_tests {
 	/// set, and what it let go of is made again for the next draw with the same pixels.
 	#[test]
 	fn relieving_keeps_the_targets_a_draw_holds_and_changes_no_pixel() {
-		let state = FixtureState::new("relieve");
-		let gpu = Arc::new(Gpu::new().expect("a GPU (or the software adapter)"));
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
-		let mut model = crate::scene::build::ModelBuilder::new("Plate");
-		model.part(&crate::scene::build::PartSpec { name: "Plate".into(), size: glam::Vec3::new(8.0, 1.0, 8.0), ..Default::default() });
-		let scene = crate::scene::extract::extract(&model.into_document());
+		let (_state, renderer, scene) = plate("relieve");
 		let views = [ViewRequest { width: 320, height: 180, camera: CameraSpec::LookAt { eye: [12.0, 10.0, -12.0], target: [0.0; 3], fov: 70.0 }, ..Default::default() }];
 		let (before, _) = renderer.render(&scene, &views).unwrap();
 		assert!(renderer.target_sets(&views).iter().all(|set| set.kept));
@@ -12688,7 +12362,7 @@ mod gate_tests {
 #[cfg(test)]
 mod decal_uv_tests {
 	use super::*;
-	use crate::render::fixture_state::FixtureState;
+	use crate::render::fixture_state::offline_renderer;
 
 	#[test]
 	fn centered_primitive_bounds_keep_their_scale_at_either_offset() {
@@ -12921,9 +12595,7 @@ mod decal_uv_tests {
 	fn translating_the_camera_and_part_together_preserves_the_face_image() {
 		use crate::render::fixture_state::file_uri;
 
-		let state = FixtureState::new("decal-local");
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(test_gpu(), assets).unwrap();
+		let (state, renderer) = offline_renderer("decal-local");
 		let path = state.path().join("stripes.png");
 		// An asymmetric sequence distinguishes reversal, and a half-stripe offset distinguishes
 		// a missing offset from the requested positive shift.
@@ -12980,10 +12652,7 @@ mod decal_uv_tests {
 	/// still bounding it.
 	#[test]
 	fn a_decals_uv_offset_and_scale_map_the_face_to_its_image() {
-		let state = FixtureState::new("decal-uv");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (state, renderer) = offline_renderer("decal-uv");
 		// a 64-texel image, clear but for an opaque red square from 0.375 to 0.625 on both axes
 		let (side, low, high) = (64u32, 0.375f32, 0.625f32);
 		let inside = |texel: u32| (low..high).contains(&((texel as f32 + 0.5) / side as f32));
@@ -12994,7 +12663,7 @@ mod decal_uv_tests {
 		assert!(texture_files::write(&path, &image, TextureUse::Color));
 		let uri = "rbxassetid://454545";
 		let key = uri.to_string();
-		let texture = renderer.textures.get_or_load(&(content_key(&key), TextureUse::Color), || texture_files::open(&path, &key).ok_or_else(|| anyhow!("the texture file"))).unwrap();
+		let _texture = renderer.textures.get_or_load(&(content_key(&key), TextureUse::Color), || texture_files::open(&path, &key).ok_or_else(|| anyhow!("the texture file"))).unwrap();
 		// the plate's front 9.5 studs from the camera: its half width in pixels
 		let (size, distance) = (128u32, 10.0f32);
 		let half = 4.0 / ((distance - 0.5) * 35f32.to_radians().tan()) * size as f32 * 0.5;
@@ -13018,8 +12687,6 @@ mod decal_uv_tests {
 			let expected: [f32; 4] = std::array::from_fn(|i| ((if i < 2 { low } else { high } - offset[i % 2]) / scale[i % 2]).clamp(0.0, 1.0));
 			assert!(extent.iter().zip(expected).all(|(got, want)| (got - want).abs() < 0.04), "UVOffset {offset:?} UVScale {scale:?}: the square over {extent:?} of the face, expected {expected:?}");
 		}
-		drop(texture);
-		drop(renderer);
 	}
 
 	/// Which way a Decal's and a Texture's image runs on each face of a block (fixtures/decal-faces.luau in a
@@ -13028,10 +12695,7 @@ mod decal_uv_tests {
 	/// round on Top and Bottom with the view's up along -Z (its top points to +Z on both).
 	#[test]
 	fn decals_and_textures_face_each_side_as_a_client_shows_them() {
-		let state = FixtureState::new("decal-faces");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (state, renderer) = offline_renderer("decal-faces");
 		let side = 64u32;
 		let quadrant = |x: u32, y: u32| match (x >= side / 2, y >= side / 2) {
 			(false, false) => [255, 0, 0, 255],
@@ -13046,7 +12710,7 @@ mod decal_uv_tests {
 		assert!(texture_files::write(&path, &image, TextureUse::Color));
 		let uri = "rbxassetid://464646";
 		let key = uri.to_string();
-		let texture = renderer.textures.get_or_load(&(content_key(&key), TextureUse::Color), || texture_files::open(&path, &key).ok_or_else(|| anyhow!("the texture file"))).unwrap();
+		let _texture = renderer.textures.get_or_load(&(content_key(&key), TextureUse::Color), || texture_files::open(&path, &key).ok_or_else(|| anyhow!("the texture file"))).unwrap();
 		let environment = crate::scene::Environment { brightness: 0.0, ambient: Vec3::splat(0.7), outdoor_ambient: Vec3::ZERO, environment_diffuse_scale: 0.0, environment_specular_scale: 0.0, global_shadows: false, ..Default::default() };
 		// the colours at the view's upper left, upper right, lower left and lower right of the face's middle
 		let expected = ["rgby", "ybgr", "rgby", "rgby", "ybgr", "rgby"];
@@ -13081,25 +12745,20 @@ mod decal_uv_tests {
 				assert_eq!(got, *want, "{} on face {face} (Enum.NormalId order)", if tiled { "a Texture" } else { "a Decal" });
 			}
 		}
-		drop(texture);
-		drop(renderer);
 	}
 }
 
 #[cfg(test)]
 mod joint_and_fallback_tests {
 	use super::*;
-	use crate::render::fixture_state::FixtureState;
+	use crate::render::fixture_state::offline_renderer;
 
 	/// What a Roblox client draws for joint surfaces and for meshes that are not there: a Motor's yellow
 	/// pin and dark disc on its face (a Hinge's pin alone, nothing on an invisible part), a MeshPart
 	/// without a mesh as its box at 0.64 of a block's albedo, and nothing for a union whose data fails.
 	#[test]
 	fn joints_draw_and_missing_meshes_fall_back_as_a_client_does() {
-		let state = FixtureState::new("joint");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("joint");
 		let environment = crate::scene::Environment { brightness: 0.0, ambient: Vec3::splat(0.7), outdoor_ambient: Vec3::ZERO, environment_diffuse_scale: 0.0, environment_specular_scale: 0.0, global_shadows: false, ..Default::default() };
 		// straight down onto a 4-stud block's top from 20 studs: 64 pixels across 7.05 studs
 		let size = 64u32;
@@ -13144,7 +12803,6 @@ mod joint_and_fallback_tests {
 		// a union whose asset cannot be loaded draws nothing
 		let union = draw("Part", &|part| part.geometry = Geometry::Union { asset: Some("rbxassetid://1".into()), mesh_data: None, initial_size: Vec3::splat(4.0), use_part_color: true, fidelity: 0, smoothing: 0.0 });
 		assert_eq!(at(&union, 1.2), [0, 0, 0], "a union whose data fails");
-		drop(renderer);
 	}
 
 	/// A joint's pin and disc are lit as their colour as shown times the light, with no specular, and cast no
@@ -13152,10 +12810,7 @@ mod joint_and_fallback_tests {
 	/// from above, where SmoothPlastic of their colours reads 125 and 44 (fixtures/joint-surfaces.luau "east").
 	#[test]
 	fn joints_take_their_own_light_and_cast_no_shadow() {
-		let state = FixtureState::new("joint-light");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("joint-light");
 		let size = 64u32;
 		let request = ViewRequest { width: size, height: size, camera: CameraSpec::LookAt { eye: [0.0, 22.0, -0.01], target: [0.0, 2.0, 0.0], fov: 20.0 }, background: Background::Color([0.0; 3]), bloom: false, ..Default::default() };
 		let draw = |shadows: bool| -> Vec<[u8; 3]> {
@@ -13175,17 +12830,13 @@ mod joint_and_fallback_tests {
 		let shadowed = draw(true);
 		let most = lit.iter().zip(&shadowed).map(|(a, b)| (0..3).map(|channel| a[channel].abs_diff(b[channel])).max().unwrap()).max().unwrap();
 		assert!(most <= 2, "the joint shades nothing: {most} of 255 between the sun's shadows off and on");
-		drop(renderer);
 	}
 
 	/// A SpecialMesh Cylinder draws the Part Cylinder of its mesh's box (Size times Scale): along X, round at the
 	/// smaller of that box's Y and Z, not stretched to it (fixtures/special-cylinders.luau in a Roblox client).
 	#[test]
 	fn a_cylinder_special_mesh_is_round_at_its_boxs_smaller_side() {
-		let state = FixtureState::new("special-cylinder");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("special-cylinder");
 		let environment = crate::scene::Environment { brightness: 0.0, ambient: Vec3::splat(0.7), outdoor_ambient: Vec3::ZERO, environment_diffuse_scale: 0.0, environment_specular_scale: 0.0, global_shadows: false, ..Default::default() };
 		// 64 pixels across 14.1 studs at the part's centre, 40 studs off along `axis`
 		let size = 64u32;
@@ -13209,17 +12860,13 @@ mod joint_and_fallback_tests {
 		let round = draw(Vec3::new(4.0, 2.0, 6.0), Vec3::new(1.0, 2.0, 0.5), [40.0, 0.0, 0.0]);
 		assert!(above(&round, 1.2) > 100, "inside the circle 3 across: {}", above(&round, 1.2));
 		assert_eq!(above(&round, 1.8), 0, "past the circle 3 across, inside the box's Y of 4");
-		drop(renderer);
 	}
 
 	/// A CylinderMesh stands along the part's Y, where a SpecialMesh Cylinder lies along X (board meshes/cylindermesh,
 	/// a 2-stud part at Scale (1, 1.5, 1): the Roblox client draws a cylinder 3 tall and 2 across, r-object drew it lying down).
 	#[test]
 	fn a_cylinder_mesh_stands_along_y() {
-		let state = FixtureState::new("cylinder-mesh");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("cylinder-mesh");
 		let environment = crate::scene::Environment { brightness: 0.0, ambient: Vec3::splat(0.7), outdoor_ambient: Vec3::ZERO, environment_diffuse_scale: 0.0, environment_specular_scale: 0.0, global_shadows: false, ..Default::default() };
 		// 64 pixels across 14.1 studs at the part's centre, seen from the front
 		let size = 64u32;
@@ -13247,17 +12894,13 @@ mod joint_and_fallback_tests {
 		assert!(at(&wide, 0.0, 0.0) > 100, "the cylinder's middle: {}", at(&wide, 0.0, 0.0));
 		assert_eq!(at(&wide, 1.5, 0.0), 0, "1.5 studs beside a cylinder 2 across");
 		assert_eq!(at(&wide, -1.5, 0.0), 0, "1.5 studs beside a cylinder 2 across");
-		drop(renderer);
 	}
 
 	/// A SpecialMesh flattened by a Scale of 0 on an axis draws a plate lit as a face turned along that axis, as a Roblox
 	/// client draws it (`thin_mesh_scale`; board meshes/*-zero-scale), where r-object drew NaN light.
 	#[test]
 	fn a_special_mesh_scaled_to_zero_draws_a_plate_lit_as_its_face() {
-		let state = FixtureState::new("special-zero");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("special-zero");
 		let environment = crate::scene::Environment { brightness: 2.0, ambient: Vec3::splat(0.2), outdoor_ambient: Vec3::ZERO, environment_diffuse_scale: 0.0, environment_specular_scale: 0.0, global_shadows: false, ..Default::default() };
 		// the pixel at the view's centre, on a 4-stud part at the origin seen from above and in front
 		let size = 32u32;
@@ -13279,24 +12922,25 @@ mod joint_and_fallback_tests {
 			let plate = draw(kind, Vec3::new(1.0, 0.0, 1.0));
 			assert!(plate.iter().zip(top).all(|(a, b)| a.abs_diff(b) <= 3), "mesh type {kind} at Scale (1, 0, 1): {plate:?}, lit as the block's top face {top:?}");
 		}
-		drop(renderer);
 	}
 }
 
 #[cfg(test)]
 mod tint_mask_tests {
 	use super::*;
-	use crate::render::fixture_state::{FixtureState, file_uri};
+	use crate::render::fixture_state::{file_uri, offline_renderer};
+
+	/// `Ambient` alone, the same everywhere: no sun, sky or shadows.
+	pub(super) fn flat_light(ambient: f32) -> crate::scene::Environment {
+		crate::scene::Environment { brightness: 0.0, ambient: Vec3::splat(ambient), outdoor_ambient: Vec3::ZERO, environment_diffuse_scale: 0.0, environment_specular_scale: 0.0, global_shadows: false, ..Default::default() }
+	}
 
 	/// A SurfaceAppearance in AlphaMode TintMask multiplies its texel by Color mixed from white by the
 	/// texel's alpha, both as stored, and decodes the product as it decodes the map (Studio, tintmask-ramp):
 	/// each cell draws as an untinted map holding that product does, the texel itself at alpha 0.
 	#[test]
 	fn a_tint_mask_mixes_color_into_the_stored_texel() {
-		let state = FixtureState::new("tint-mask");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (state, renderer) = offline_renderer("tint-mask");
 		let (texel, color) = ([204u8, 128, 77], Vec3::new(0.3, 0.6, 0.9));
 		let size = 32u32;
 		let request = ViewRequest { width: size, height: size, camera: CameraSpec::LookAt { eye: [0.0, 0.0, -10.0], target: [0.0; 3], fov: 20.0 }, background: Background::Color([0.0; 3]), bloom: false, ..Default::default() };
@@ -13306,25 +12950,8 @@ mod tint_mask_tests {
 			let mut model = crate::scene::build::ModelBuilder::new("Plate");
 			model.part(&crate::scene::build::PartSpec { name: "Plate".into(), size: Vec3::new(4.0, 4.0, 1.0), cast_shadow: false, ..Default::default() });
 			let mut scene = crate::scene::extract::extract(&model.into_document());
-			scene.environment.brightness = 0.0;
-			scene.environment.ambient = Vec3::splat(0.7);
-			scene.environment.outdoor_ambient = Vec3::ZERO;
-			scene.environment.environment_diffuse_scale = 0.0;
-			scene.environment.environment_specular_scale = 0.0;
-			scene.environment.global_shadows = false;
-			Arc::make_mut(&mut scene.parts[0]).surface_appearance = Some(crate::scene::SurfaceAppearance {
-				pixelated: false,
-				color_map: Some(file_uri(&path)),
-				normal_map: None,
-				metalness_map: None,
-				roughness_map: None,
-				texture_pack: None,
-				alpha_mode: 2,
-				color,
-				emissive_mask: None,
-				emissive_strength: 1.0,
-				emissive_tint: Vec3::ONE,
-			});
+			scene.environment = flat_light(0.7);
+			Arc::make_mut(&mut scene.parts[0]).surface_appearance = Some(crate::scene::SurfaceAppearance { color_map: Some(file_uri(&path)), alpha_mode: 2, color, ..Default::default() });
 			let (images, stats) = renderer.render(&scene, std::slice::from_ref(&request)).unwrap();
 			// the colour map loaded: nothing can be missing here but a file an rbxasset:// name reads from a
 			// Studio install
@@ -13340,7 +12967,6 @@ mod tint_mask_tests {
 			assert!(tinted.iter().zip(reference).all(|(tinted, reference)| (tinted - reference).abs() <= 2), "alpha {alpha}: tinted {tinted:?}, an untinted map of {stored:?} {reference:?}");
 			assert!(reference.iter().all(|value| (12..240).contains(value)), "alpha {alpha}: the plate lit within range {reference:?}");
 		}
-		drop(renderer);
 	}
 
 	/// Under TintMask the glow takes the tinted colour, not the stored texel, and the mask by its red
@@ -13349,10 +12975,7 @@ mod tint_mask_tests {
 	/// EmissiveTint is C's red.
 	#[test]
 	fn a_tint_mask_glows_in_the_tinted_colour() {
-		let state = FixtureState::new("tint-mask-emission");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (state, renderer) = offline_renderer("tint-mask-emission");
 		let size = 32u32;
 		let request = ViewRequest { width: size, height: size, camera: CameraSpec::LookAt { eye: [0.0, 0.0, -10.0], target: [0.0; 3], fov: 20.0 }, background: Background::Color([0.0; 3]), bloom: false, ..Default::default() };
 		let uri = |name: &str, rgba: [u8; 4]| -> String {
@@ -13364,24 +12987,15 @@ mod tint_mask_tests {
 			let mut model = crate::scene::build::ModelBuilder::new("Plate");
 			model.part(&crate::scene::build::PartSpec { name: "Plate".into(), size: Vec3::new(4.0, 4.0, 1.0), cast_shadow: false, ..Default::default() });
 			let mut scene = crate::scene::extract::extract(&model.into_document());
-			scene.environment.brightness = 0.0;
-			scene.environment.ambient = Vec3::splat(0.3);
-			scene.environment.outdoor_ambient = Vec3::ZERO;
-			scene.environment.environment_diffuse_scale = 0.0;
-			scene.environment.environment_specular_scale = 0.0;
-			scene.environment.global_shadows = false;
+			scene.environment = flat_light(0.3);
 			Arc::make_mut(&mut scene.parts[0]).surface_appearance = Some(crate::scene::SurfaceAppearance {
-				pixelated: false,
 				color_map: Some(uri(&format!("{name}-map"), texel)),
-				normal_map: None,
-				metalness_map: None,
-				roughness_map: None,
-				texture_pack: None,
 				alpha_mode: 2,
 				color,
 				emissive_mask: Some(uri(&format!("{name}-mask"), [mask[0], mask[1], mask[2], 255])),
 				emissive_strength: strength,
 				emissive_tint: tint,
+				..Default::default()
 			});
 			let (images, stats) = renderer.render(&scene, std::slice::from_ref(&request)).unwrap();
 			assert!(stats.missing.iter().all(|reason| reason.contains("rbxasset://")), "{name}: missing {:?}", stats.missing);
@@ -13403,14 +13017,13 @@ mod tint_mask_tests {
 				assert!(masked.iter().zip(own).all(|(masked, own)| (masked - own).abs() <= 2), "{label}: its stored mask under EmissiveTint {} glows {masked:?}, {original:?}'s own {own:?}", color.x);
 			}
 		}
-		drop(renderer);
 	}
 }
 
 #[cfg(test)]
 mod vertex_colour_tests {
 	use super::*;
-	use crate::render::fixture_state::{FixtureState, file_uri};
+	use crate::render::fixture_state::{file_uri, offline_renderer};
 	use rbx_dom_weak::types::{Content, Vector3};
 
 	/// A 4 x 4 stud quad facing -Z (both sides) as a FileMesh 2.00 whose every vertex has `color`.
@@ -13438,14 +13051,10 @@ mod vertex_colour_tests {
 	/// A flat mesh draws flat however deep its part (MESH_FLAT_EXTENT): in a Roblox client (mesh-flat-axis)
 	/// a game's quad mesh, its corners 1.3e-6 studs either side of its plane, on a part 100 studs deep
 	/// draws as on a thin plate. Here a 4-stud quad whose top edge sits 6.5e-7 studs nearer than its
-	/// bottom one, on a part 4 studs deep, seen head-on, is as wide at its top as at its bottom; before,
-	/// Size / InitialSize stretched that 1.3e-6 to the part's 4 studs and tipped the quad 45 degrees.
+	/// bottom one, on a part 4 studs deep, seen head-on, is as wide at its top as at its bottom.
 	#[test]
 	fn a_flat_meshs_noise_is_not_stretched_to_its_parts_depth() {
-		let state = FixtureState::new("flat-mesh");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (state, renderer) = offline_renderer("flat-mesh");
 		let noise = 6.5e-7f32;
 		let mut bytes = b"version 2.00\n".to_vec();
 		bytes.extend_from_slice(&12u16.to_le_bytes());
@@ -13479,21 +13088,16 @@ mod vertex_colour_tests {
 		let rows: Vec<u32> = (0..size).filter(|&row| lit(row) > 0).collect();
 		let (top, bottom) = (lit(rows[1]), lit(rows[rows.len() - 2]));
 		assert!(rows.len() > 20 && top.abs_diff(bottom) <= 1, "the quad's top row {top} px wide, its bottom {bottom} ({} rows)", rows.len());
-		drop(renderer);
 	}
 
 	/// A MeshPart's FileMesh vertex colours multiply its TextureID / TextureContent as they multiply its
 	/// colour, whatever its Color; under a SurfaceAppearance in AlphaMode Overlay they tint the part
 	/// colour its map reveals and not the map, and in AlphaMode Transparency they do nothing
 	/// (fixtures/vertex-colour-maps.luau in a Roblox 0.747 client). Each case draws as a quad without
-	/// vertex colours whose colour or texture holds that product does: before, a textured quad drew its
-	/// texture alone.
+	/// vertex colours whose colour or texture holds that product does.
 	#[test]
 	fn vertex_colours_tint_a_mesh_parts_colour_map() {
-		let state = FixtureState::new("vertex-colour-map");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (state, renderer) = offline_renderer("vertex-colour-map");
 		let file = |name: &str, bytes: &[u8]| -> String {
 			let path = state.path().join(name);
 			std::fs::write(&path, bytes).unwrap();
@@ -13520,26 +13124,9 @@ mod vertex_colour_tests {
 				model.set(part, "TextureContent", Content::from_uri(texture.as_str()));
 			}
 			let mut scene = crate::scene::extract::extract(&model.into_document());
-			scene.environment.brightness = 0.0;
-			scene.environment.ambient = Vec3::splat(0.7);
-			scene.environment.outdoor_ambient = Vec3::ZERO;
-			scene.environment.environment_diffuse_scale = 0.0;
-			scene.environment.environment_specular_scale = 0.0;
-			scene.environment.global_shadows = false;
+			scene.environment = super::tint_mask_tests::flat_light(0.7);
 			if let Some((map, alpha_mode)) = appearance {
-				Arc::make_mut(&mut scene.parts[0]).surface_appearance = Some(crate::scene::SurfaceAppearance {
-					pixelated: false,
-					color_map: Some(map),
-					normal_map: None,
-					metalness_map: None,
-					roughness_map: None,
-					texture_pack: None,
-					alpha_mode,
-					color: Vec3::ONE,
-					emissive_mask: None,
-					emissive_strength: 1.0,
-					emissive_tint: Vec3::ONE,
-				});
+				Arc::make_mut(&mut scene.parts[0]).surface_appearance = Some(crate::scene::SurfaceAppearance { color_map: Some(map), alpha_mode, ..Default::default() });
 			}
 			let (images, stats) = renderer.render(&scene, std::slice::from_ref(&request)).unwrap();
 			assert!(stats.missing.iter().all(|reason| reason.contains("rbxasset://")), "{name}: missing {:?}", stats.missing);
@@ -13578,14 +13165,13 @@ mod vertex_colour_tests {
 		let srgb_sa = draw("srgb-sa", &white_mesh, [255; 3], None, Some((opaque, 0)));
 		same("EditableImage SurfaceAppearance ColorMap decodes with the square", editable_sa, tex_ref);
 		assert!(editable_sa[1] - srgb_sa[1] >= 6, "ordinary ColorMap stays sRGB-decoded ({srgb_sa:?}) below square-decoded EditableImage ({editable_sa:?})");
-		drop(renderer);
 	}
 }
 
 #[cfg(test)]
 mod reflectance_tests {
 	use super::*;
-	use crate::render::fixture_state::{FixtureState, file_uri};
+	use crate::render::fixture_state::{file_uri, offline_renderer};
 	use crate::scene::build::{ModelBuilder, PartSpec};
 	use rbx_dom_weak::InstanceBuilder;
 
@@ -13594,10 +13180,7 @@ mod reflectance_tests {
 	/// sky diffuse by (1 - Reflectance) so a reflective Glass part at T < 0.5 does not darken.
 	#[test]
 	fn reflectance_weights_diffuse_evenly_keeps_direct_specular_and_scales_glass_sky_diffuse() {
-		let state = FixtureState::new("reflectance");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (state, renderer) = offline_renderer("reflectance");
 		let sky_uri = |name: &str, rgb: [u8; 3]| -> String {
 			let path = state.path().join(format!("{name}.png"));
 			crate::output::write_png(&path, 8, 8, &[rgb[0], rgb[1], rgb[2], 255].repeat(64), false).unwrap();
@@ -13709,14 +13292,13 @@ mod reflectance_tests {
 		assert_eq!(shown(848, 0.5), shown(848, 0.0), "Brick at Reflectance 0.5 is Brick at 0");
 		assert!((shown(272, 0.5)[0] - shown(272, 0.0)[0]).abs() > 10.0, "SmoothPlastic still shows its Reflectance");
 
-		drop(renderer);
 	}
 }
 
 #[cfg(test)]
 mod viewport_frame_tests {
 	use super::*;
-	use crate::render::fixture_state::FixtureState;
+	use crate::render::fixture_state::{FixtureState, offline_renderer};
 
 	/// Surface types without a material texture (the pre-2022 Plastic) still take the face's frame.
 	#[test]
@@ -13747,7 +13329,6 @@ mod viewport_frame_tests {
 		framed.in_viewport_frame(crate::scene::environment::ViewportLighting { ambient: Vec3::ONE, light_color: Vec3::ZERO, light_direction: Vec3::NEG_Z, sky: None });
 		let (_, stats) = renderer.render(&framed, std::slice::from_ref(&request)).unwrap();
 		assert!(stats.missing.is_empty(), "a ViewportFrame without a Sky misses nothing: {:?}", stats.missing);
-		drop(renderer);
 	}
 
 	/// A ViewportFrame's target (`Background::Frame`) is cleared to the frame's background colour at its
@@ -13756,10 +13337,7 @@ mod viewport_frame_tests {
 	/// mean of white and that colour at the mean opacity).
 	#[test]
 	fn a_viewport_frames_target_is_cleared_to_its_background() {
-		let state = FixtureState::new("viewport-frame");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("viewport-frame");
 		let mut model = crate::scene::build::ModelBuilder::new("Plate");
 		model.part(&crate::scene::build::PartSpec { name: "Plate".into(), size: Vec3::new(4.0, 4.0, 1.0), material: 272, color: [255, 255, 255], ..Default::default() });
 		let mut scene = crate::scene::extract::extract(&model.into_document());
@@ -13788,7 +13366,7 @@ mod viewport_frame_tests {
 #[cfg(test)]
 mod shadow_caster_tests {
 	use super::*;
-	use crate::render::fixture_state::FixtureState;
+	use crate::render::fixture_state::{mean_level, offline_renderer};
 	use crate::scene::build::{ModelBuilder, PartSpec};
 	use rbx_dom_weak::types::{Attributes, Variant};
 
@@ -13830,10 +13408,7 @@ mod shadow_caster_tests {
 	/// not in the picture from below; without CastShadow it does nothing.
 	#[test]
 	fn transparency_cuts_a_parts_shadows_and_a_shadow_only_part_casts_unseen() {
-		let state = FixtureState::new("shadow-caster");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("shadow-caster");
 		// (Material, Transparency, CastShadow, the shadow-only attribute)
 		type Roof = (u32, f32, bool, bool);
 		let scene = |roof: Option<Roof>, lamp: bool| {
@@ -13862,8 +13437,7 @@ mod shadow_caster_tests {
 		let views = [view([0.0, 12.0, -3.0], [0.0; 3]), view([0.0, 2.0, -1.0], [0.0, 20.0, 0.0])];
 		let draw = |roof: Option<Roof>, lamp: bool| {
 			let (images, _) = renderer.render(&scene(roof, lamp), &views).unwrap();
-			let level = |image: &ViewImage| image.rgba.chunks(4).map(|pixel| pixel[..3].iter().map(|&channel| channel as f32).sum::<f32>() / 3.0).sum::<f32>() / (image.rgba.len() / 4) as f32;
-			(level(&images[0]), images[1].rgba.clone())
+			(mean_level(&images[0]), images[1].rgba.clone())
 		};
 		const SMOOTH_PLASTIC: u32 = 272;
 		const GLASS: u32 = 1568;
@@ -13894,7 +13468,6 @@ mod shadow_caster_tests {
 				assert!(seen.is_none_or(|seen| seen == (below != sky)), "{by}, roof {roof:?}: in the picture from below, {}", below != sky);
 			}
 		}
-		drop(renderer);
 	}
 
 	/// A floor lit by the sun alone under a roof of blocks. With the sun's shadow maps (the default) any
@@ -13903,10 +13476,7 @@ mod shadow_caster_tests {
 	/// up lies under the voxel the floor reads and leaves it lit, and an open floor is lit as before.
 	#[test]
 	fn without_the_suns_shadow_maps_only_the_light_grid_stops_the_sun() {
-		let state = FixtureState::new("no-sun-shadow-maps");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("no-sun-shadow-maps");
 		let scene = |roof: Option<f32>, maps: bool| {
 			let mut model = ModelBuilder::new("Shade");
 			model.part(&PartSpec { name: "Floor".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, -0.5, 0.0)), size: Vec3::new(160.0, 1.0, 160.0), color: [255; 3], ..Default::default() });
@@ -13929,7 +13499,7 @@ mod shadow_caster_tests {
 		let views = [ViewRequest { width: 64, height: 64, camera: CameraSpec::LookAt { eye: [0.0, 2.0, -3.0], target: [0.0; 3], fov: 40.0 }, background: Background::Color([0.0, 0.0, 1.0]), bloom: false, ..Default::default() }];
 		let draw = |roof: Option<f32>, maps: bool| {
 			let (images, _) = renderer.render(&scene(roof, maps), &views).unwrap();
-			images[0].rgba.chunks(4).map(|pixel| pixel[..3].iter().map(|&channel| channel as f32).sum::<f32>() / 3.0).sum::<f32>() / (images[0].rgba.len() / 4) as f32
+			mean_level(&images[0])
 		};
 		// (the high roof within one layer of the grid, 21.5-22.5: one across a grid line fills each layer by its share)
 		let (lit, dark) = (draw(None, true), draw(Some(22.0), true));
@@ -13939,14 +13509,13 @@ mod shadow_caster_tests {
 			let share = (lit - draw(roof, maps)) / (lit - dark);
 			assert!(if shades { share > 0.9 } else { share < 0.1 }, "roof {roof:?}, shadow maps {maps}: {share} of a roof's shadow on the floor");
 		}
-		drop(renderer);
 	}
 }
 
 #[cfg(test)]
 mod lighting_style_tests {
 	use super::*;
-	use crate::render::fixture_state::FixtureState;
+	use crate::render::fixture_state::{mean_level, offline_renderer};
 	use crate::scene::build::{ModelBuilder, PartSpec};
 
 	/// A shadowed PointLight (Range 16, Brightness 2) 8 studs over a white floor with an opaque 6 x 0.4
@@ -13958,10 +13527,7 @@ mod lighting_style_tests {
 	/// with a playback lights the floor near the camera too.
 	#[test]
 	fn soft_lighting_style_lights_surfaces_from_the_voxels() {
-		let state = FixtureState::new("lighting-style");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("lighting-style");
 		let scene = |soft: bool, shadows: bool, placed: bool| {
 			let mut model = ModelBuilder::new("Style");
 			model.part(&PartSpec { name: "Floor".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, -0.5, 0.0)), size: Vec3::new(60.0, 1.0, 60.0), color: [255; 3], material: 272, ..Default::default() });
@@ -13982,8 +13548,7 @@ mod lighting_style_tests {
 		let views = [view(10.0, 0.0), view(-10.0, 0.0), view(0.0, 17.5)];
 		let draw = |soft: bool, shadows: bool, placed: bool| -> [f32; 3] {
 			let (images, _) = renderer.render(&scene(soft, shadows, placed), &views).unwrap();
-			let level = |image: &ViewImage| image.rgba.chunks(4).map(|pixel| pixel[..3].iter().map(|&channel| channel as f32).sum::<f32>() / 3.0).sum::<f32>() / (image.rgba.len() / 4) as f32;
-			[level(&images[0]), level(&images[1]), level(&images[2])]
+			[mean_level(&images[0]), mean_level(&images[1]), mean_level(&images[2])]
 		};
 		let [shade, open, past] = draw(false, true, false);
 		assert!(open > 150.0 && shade < 0.15 * open, "Realistic: the plate shadows the floor ({shade} in its shadow, {open} on the other side)");
@@ -13998,7 +13563,6 @@ mod lighting_style_tests {
 		assert!((other - open).abs() < 3.0 && (far - past).abs() < 3.0, "Soft, Shadows: the other side and past the Range as without ({other}, {far})");
 		let placed = draw(true, true, true);
 		assert!(placed.iter().zip([dimmed, other, far]).all(|(a, b)| (a - b).abs() < 1.0), "Soft, placed with a playback: {placed:?} as {:?}", [dimmed, other, far]);
-		drop(renderer);
 	}
 
 	/// Under Soft, a shadowed PointLight (Brightness 0.5, Range 16) at the centre of the voxel (0..4, 8..12, 0..4), a
@@ -14009,10 +13573,7 @@ mod lighting_style_tests {
 	/// in the middle of a chunk the blur's light is on the floor (studio-automation 3d-light/lane-voxel-faces, face4-180).
 	#[test]
 	fn soft_lighting_style_dims_shadowed_voxels_and_ends_them_at_a_chunk_behind_a_face() {
-		let state = FixtureState::new("soft-visibility");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("soft-visibility");
 		let floor = |model: &mut ModelBuilder| {
 			model.part(&PartSpec { name: "Floor".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, -0.5, 0.0)), size: Vec3::new(80.0, 1.0, 80.0), color: [255; 3], material: 272, cast_shadow: false, ..Default::default() });
 		};
@@ -14034,11 +13595,10 @@ mod lighting_style_tests {
 			soft(model)
 		};
 		let view = |x: f32, z: f32| ViewRequest { width: 16, height: 16, camera: CameraSpec::LookAt { eye: [x, 40.0, z - 0.05], target: [x, 0.0, z], fov: 4.0 }, background: Background::Color([0.0, 0.0, 1.0]), bloom: false, ..Default::default() };
-		let level = |image: &ViewImage| image.rgba.chunks(4).map(|pixel| pixel[..3].iter().map(|&channel| channel as f32).sum::<f32>() / 3.0).sum::<f32>() / (image.rgba.len() / 4) as f32;
 		// the floor behind each block (8 and 12 studs out from the light)
 		let draw = |scene: &crate::scene::Scene| -> [f32; 2] {
 			let (images, _) = renderer.render(scene, &[view(-8.0, 2.0), view(12.0, 2.0)]).unwrap();
-			[level(&images[0]), level(&images[1])]
+			[mean_level(&images[0]), mean_level(&images[1])]
 		};
 		let [minus, plus] = draw(&point(None));
 		assert!(minus > 100.0 && (minus - plus).abs() < 2.0, "the open floor either side ({minus}, {plus})");
@@ -14052,7 +13612,7 @@ mod lighting_style_tests {
 		let carrier = model.part(&PartSpec { name: "Lamp".into(), cframe: Affine3A::from_translation(Vec3::new(-0.5, 4.0, 0.0)), size: Vec3::new(1.0, 4.0, 4.0), transparency: 1.0, cast_shadow: false, ..Default::default() });
 		model.child(carrier, rbx_dom_weak::InstanceBuilder::new("SurfaceLight").with_property("Face", rbx_dom_weak::types::Enum::from_u32(0)).with_property("Angle", 90.0f32).with_property("Range", 16.0f32).with_property("Brightness", 2.0f32));
 		let (images, _) = renderer.render(&soft(model), &[view(-4.0, 0.0), view(2.0, 0.0)]).unwrap();
-		let (back, front) = (level(&images[0]), level(&images[1]));
+		let (back, front) = (mean_level(&images[0]), mean_level(&images[1]));
 		assert!(front > 150.0 && back < 3.0, "behind the face's plane dark ({back}), in front lit ({front})");
 		// another in the middle of a chunk, 6 studs over a grey floor: 6 studs behind its plane, 2 behind and 2 in front
 		let mut model = ModelBuilder::new("Middle");
@@ -14061,11 +13621,10 @@ mod lighting_style_tests {
 		model.child(carrier, rbx_dom_weak::InstanceBuilder::new("SurfaceLight").with_property("Face", rbx_dom_weak::types::Enum::from_u32(0)).with_property("Angle", 180.0f32).with_property("Range", 16.0f32).with_property("Brightness", 4.5f32));
 		let over = |x: f32| ViewRequest { camera: CameraSpec::LookAt { eye: [x, 68.0, 33.95], target: [x, 28.0, 34.0], fov: 0.5 }, ..view(0.0, 0.0) };
 		let (images, _) = renderer.render(&soft(model), &[over(30.0), over(34.0), over(38.0)]).unwrap();
-		let levels: Vec<f32> = images.iter().map(level).collect();
+		let levels: Vec<f32> = images.iter().map(mean_level).collect();
 		// (studio-automation 3d-light/lane-voxel-faces, "face4-180", read where these views look, 0.35 studs wide. At the first the
 		// light runs out, 4 levels to a stud)
 		assert!(levels.iter().zip([(3.7f32, 3.0f32), (66.9, 1.5), (121.2, 1.5)]).all(|(level, (recorded, within))| (level - recorded).abs() < within), "6 and 2 studs behind a face in the middle of a chunk and 2 in front: {levels:?}, recorded 3.7, 66.9 and 121.2");
-		drop(renderer);
 	}
 
 	/// Under LightingStyle Soft a floor takes the whole of a lamp's voxel light, whatever EnvironmentSpecularScale is (common.wgsl
@@ -14073,10 +13632,7 @@ mod lighting_style_tests {
 	/// other light, below it and 8 and 12 studs beside (studio-automation 3d-light/lane-voxel-colors, "grey1").
 	#[test]
 	fn a_soft_lamp_lights_a_floor_in_full_whatever_the_environment_scales() {
-		let state = FixtureState::new("soft-strength");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("soft-strength");
 		let scene = |color: u8, specular_scale: f32| {
 			let mut model = ModelBuilder::new("Strength");
 			model.part(&PartSpec { name: "Floor".into(), cframe: Affine3A::from_translation(Vec3::new(2.0, 27.0, 2.0)), size: Vec3::new(60.0, 2.0, 60.0), color: [color; 3], material: 272, cast_shadow: false, ..Default::default() });
@@ -14108,10 +13664,7 @@ mod lighting_style_tests {
 	/// radiance.
 	#[test]
 	fn soft_lighting_style_lights_a_metal_from_the_voxels_as_its_colour() {
-		let state = FixtureState::new("soft-metal");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("soft-metal");
 		let scene = |material: u32, light: bool| {
 			let mut model = ModelBuilder::new("Metal");
 			model.part(&PartSpec { name: "Floor".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, -0.5, 0.0)), size: Vec3::new(20.0, 1.0, 20.0), color: [230, 77, 51], material, cast_shadow: false, ..Default::default() });
@@ -14137,7 +13690,6 @@ mod lighting_style_tests {
 		let metal = radiance(1088, true) - radiance(1088, false);
 		assert!(plastic > 0.05, "the voxels light the plastic floor ({plastic})");
 		assert!(metal > 0.9 * plastic && metal < 1.15 * plastic, "the voxels light the metal floor as the plastic one ({metal} against {plastic})");
-		drop(renderer);
 	}
 
 	/// A graphics quality level's per-pixel reach for local lights (crate::quality::Quality::light_reach; the
@@ -14147,10 +13699,7 @@ mod lighting_style_tests {
 	/// per pixel) every surface does, as under Soft.
 	#[test]
 	fn a_quality_level_lights_per_pixel_only_to_its_reach() {
-		let state = FixtureState::new("quality-lights");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("quality-lights");
 		let mut model = ModelBuilder::new("Reach");
 		model.part(&PartSpec { name: "Floor".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, -0.5, 0.0)), size: Vec3::new(60.0, 1.0, 60.0), color: [255; 3], material: 272, ..Default::default() });
 		model.part(&PartSpec { name: "Plate".into(), cframe: Affine3A::from_translation(Vec3::new(5.0, 4.0, 0.0)), size: Vec3::new(6.0, 0.4, 6.0), color: [255; 3], material: 272, ..Default::default() });
@@ -14163,8 +13712,7 @@ mod lighting_style_tests {
 		let view = |x: f32, quality: Option<u32>| ViewRequest { width: 16, height: 16, camera: CameraSpec::LookAt { eye: [x, 100.0, -0.05], target: [x, 0.0, 0.0], fov: 1.6 }, background: Background::Color([0.0, 0.0, 1.0]), bloom: false, quality, ..Default::default() };
 		for (quality, shadowed) in [(None, true), (Some(17), true), (Some(14), false), (Some(13), false)] {
 			let (images, _) = renderer.render(&scene, &[view(10.0, quality), view(-10.0, quality)]).unwrap();
-			let level = |image: &ViewImage| image.rgba.chunks(4).map(|pixel| pixel[..3].iter().map(|&channel| channel as f32).sum::<f32>() / 3.0).sum::<f32>() / (image.rgba.len() / 4) as f32;
-			let (shade, open) = (level(&images[0]), level(&images[1]));
+			let (shade, open) = (mean_level(&images[0]), mean_level(&images[1]));
 			assert!(open > 40.0, "level {quality:?}: the floor beside the light is lit ({open})");
 			if shadowed {
 				assert!(shade < 0.15 * open, "level {quality:?}: per pixel, the plate shadows the floor ({shade} in its shadow, {open} on the other side)");
@@ -14172,7 +13720,6 @@ mod lighting_style_tests {
 				assert!(shade > 0.9 * open, "level {quality:?}: from the voxels, the plate's shadow is lit like the other side ({shade} and {open})");
 			}
 		}
-		drop(renderer);
 	}
 
 	/// A SurfaceLight lights its own face, as a Roblox client does (lights.wgsl `local_light_share`; the scene board's
@@ -14182,10 +13729,7 @@ mod lighting_style_tests {
 	/// camera 12 studs up, 16 back and 9, -9 and 0 studs beside the plate). Its unlit side stays dark.
 	#[test]
 	fn a_surface_light_lights_its_own_face() {
-		let state = FixtureState::new("surface-own-face");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("surface-own-face");
 		// NormalId: Top 1, Bottom 4
 		let light = |face: u32| rbx_dom_weak::InstanceBuilder::new("SurfaceLight").with_property("Face", rbx_dom_weak::types::Enum::from_u32(face)).with_property("Angle", 90.0f32).with_property("Range", 10.0f32).with_property("Brightness", 1.0f32);
 		let scene = |own: bool, color: u8| {
@@ -14204,25 +13748,20 @@ mod lighting_style_tests {
 		};
 		// the top face's middle and the side facing the camera, from above and in front, the camera `x` studs beside the plate
 		let view = |x: f32, target: [f32; 3]| ViewRequest { width: 16, height: 16, camera: CameraSpec::LookAt { eye: [x, 12.0, -16.0], target, fov: 0.5 }, background: Background::Color([0.0, 0.0, 1.0]), bloom: false, ..Default::default() };
-		let level = |image: &ViewImage| image.rgba.chunks(4).map(|pixel| pixel[..3].iter().map(|&channel| channel as f32).sum::<f32>() / 3.0).sum::<f32>() / (image.rgba.len() / 4) as f32;
 		let (own, _) = renderer.render(&scene(true, 160), &[view(9.0, [0.0, 0.2, 0.0]), view(9.0, [0.0, 0.0, -2.0])]).unwrap();
-		let [lit, shine] = [(160, -9.0), (0, 0.0)].map(|(color, x)| level(&renderer.render(&scene(false, color), &[view(x, [0.0, 0.2, 0.0])]).unwrap().0[0]));
-		for (found, recorded, what) in [(level(&own[0]), 167.5f32, "the plate's face under its own light"), (lit, 168.0, "the plate lit from a stud above"), (shine, 9.0, "a black plate's highlight there")] {
+		let [lit, shine] = [(160, -9.0), (0, 0.0)].map(|(color, x)| mean_level(&renderer.render(&scene(false, color), &[view(x, [0.0, 0.2, 0.0])]).unwrap().0[0]));
+		for (found, recorded, what) in [(mean_level(&own[0]), 167.5f32, "the plate's face under its own light"), (lit, 168.0, "the plate lit from a stud above"), (shine, 9.0, "a black plate's highlight there")] {
 			assert!((found - recorded).abs() < 2.0, "{what}: {found}, recorded {recorded}");
 		}
-		let side = level(&own[1]);
+		let side = mean_level(&own[1]);
 		assert!(side < 3.0, "its side, behind the face's plane: {side}");
-		drop(renderer);
 	}
 
 	/// A white cube on a white floor under Ambient alone, seen straight down. The light-grid
 	/// fixture's "contacts" in the engine (0.747): LightingStyle Soft darkens it by 0.874 of Realistic's darkening.
 	#[test]
 	fn soft_lighting_style_darkens_contacts_less() {
-		let state = FixtureState::new("soft-occlusion");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("soft-occlusion");
 		let scene = |soft: bool, cube: bool| {
 			let mut model = ModelBuilder::new("Contact");
 			model.part(&PartSpec { name: "Floor".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, -0.5, 0.0)), size: Vec3::new(40.0, 1.0, 40.0), color: [255; 3], material: 272, ..Default::default() });
@@ -14264,19 +13803,14 @@ mod lighting_style_tests {
 		assert!(darkened > 20, "Realistic darkens the cube's foot ({darkened} pixels)");
 		let ratio = by_soft / by_realistic;
 		assert!((0.8..0.95).contains(&ratio), "Soft darkens it {ratio} as much");
-		drop(renderer);
 	}
 
 	/// A white floor under a 48-stud roof whose bottom is 8 studs up, lit by the sky's specular light alone at EV +2,
 	/// seen straight down from under the roof's middle. The light-grid fixture's "sky" in the engine (0.747): it reflects
-	/// the closed grid's warm grey ((9.6, 9.6, 8.8) of 255 against the open floor's blue sky (16, 37, 59)), where r-object kept
-	/// 0.12 of the blue sky ((2, 5, 9)).
+	/// the closed grid's warm grey ((9.6, 9.6, 8.8) of 255 against the open floor's blue sky (16, 37, 59)).
 	#[test]
 	fn the_closed_grid_reflects_a_grey_sky() {
-		let state = FixtureState::new("closed-specular");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("closed-specular");
 		let mut model = ModelBuilder::new("Roofed");
 		model.part(&PartSpec { name: "Floor".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, -0.5, 0.0)), size: Vec3::new(64.0, 1.0, 64.0), color: [255; 3], material: 272, ..Default::default() });
 		model.part(&PartSpec { name: "Roof".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, 10.0, 0.0)), size: Vec3::new(48.0, 4.0, 48.0), color: [255; 3], material: 272, ..Default::default() });
@@ -14288,24 +13822,22 @@ mod lighting_style_tests {
 		let mean = |channel: usize| images[0].rgba.chunks(4).map(|pixel| pixel[channel] as f32).sum::<f32>() / (images[0].rgba.len() / 4) as f32;
 		let [red, green, blue] = [mean(0), mean(1), mean(2)];
 		assert!(green > 5.0 && red >= blue - 0.5 && green >= blue - 0.5, "a grey under the roof, not the blue sky: ({red}, {green}, {blue})");
-		drop(renderer);
 	}
 }
 
 #[cfg(test)]
 mod point_light_shadow_tests {
 	use super::*;
-	use crate::render::fixture_state::FixtureState;
+	use crate::render::fixture_state::offline_renderer;
 	use crate::scene::build::{ModelBuilder, PartSpec};
 
-	/// One setup: a PointLight (Range 120, Brightness 8) on an invisible carrier `up` studs over a white floor
+	/// One setup: a PointLight (Range 120, Brightness 8) on an invisible carrier 3 studs over a white floor
 	/// `half` studs each way (none at 0) round `origin`, the floor casting shadows or not, the light shadowed or not
 	struct Setup {
 		origin: Vec3,
 		half: f32,
 		floor_casts: bool,
 		shadows: bool,
-		up: f32,
 	}
 
 	fn scene(setups: &[Setup], blocks: &[(Vec3, Vec3)]) -> Scene {
@@ -14315,7 +13847,7 @@ mod point_light_shadow_tests {
 				let cframe = Affine3A::from_translation(setup.origin + Vec3::new(0.0, -0.5, 0.0));
 				model.part(&PartSpec { name: format!("Floor{index}"), cframe, size: Vec3::new(setup.half * 2.0, 1.0, setup.half * 2.0), color: [255; 3], material: 272, cast_shadow: setup.floor_casts, ..Default::default() });
 			}
-			let cframe = Affine3A::from_translation(setup.origin + Vec3::new(0.0, setup.up, 0.0));
+			let cframe = Affine3A::from_translation(setup.origin + Vec3::new(0.0, 3.0, 0.0));
 			let carrier = model.part(&PartSpec { name: format!("Lamp{index}"), cframe, size: Vec3::ONE, color: [255; 3], material: 272, transparency: 1.0, cast_shadow: false, ..Default::default() });
 			model.child(carrier, rbx_dom_weak::InstanceBuilder::new("PointLight").with_property("Shadows", setup.shadows).with_property("Range", 120.0f32).with_property("Brightness", 8.0f32));
 		}
@@ -14343,12 +13875,9 @@ mod point_light_shadow_tests {
 	/// and nothing passes a board 0.02 studs thick
 	#[test]
 	fn point_light_shadows() {
-		let state = FixtureState::new("point-shadow");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("point-shadow");
 		let at = |x: f32| Vec3::new(x, 0.0, 0.0);
-		let setup = |origin: Vec3, half: f32, floor_casts: bool, shadows: bool| Setup { origin, half, floor_casts, shadows, up: 3.0 };
+		let setup = |origin: Vec3, half: f32, floor_casts: bool, shadows: bool| Setup { origin, half, floor_casts, shadows };
 		let setups = [
 			setup(at(0.0), 90.0, true, false),
 			setup(at(500.0), 90.0, true, true),
@@ -14358,8 +13887,8 @@ mod point_light_shadow_tests {
 			setup(at(20000.0), 90.0, true, true),
 			setup(at(20500.0), 90.0, true, false),
 			// a board 0.02 thick between a light and a wall, without and with Shadows
-			Setup { origin: at(3000.0), half: 0.0, floor_casts: true, shadows: false, up: 3.0 },
-			Setup { origin: at(3500.0), half: 0.0, floor_casts: true, shadows: true, up: 3.0 },
+			setup(at(3000.0), 0.0, true, false),
+			setup(at(3500.0), 0.0, true, true),
 		];
 		let blocks: Vec<(Vec3, Vec3)> = [3000.0, 3500.0].iter().flat_map(|&x| [(Vec3::new(x + 5.0, 3.0, 0.0), Vec3::new(0.02, 4.0, 4.0)), (Vec3::new(x + 10.5, 3.0, 0.0), Vec3::new(1.0, 8.0, 8.0))]).collect();
 		let scene = scene(&setups, &blocks);
@@ -14407,10 +13936,7 @@ mod point_light_shadow_tests {
 	/// at 3.9 and 4.2 (before 0.02 and 1.00)
 	#[test]
 	fn point_light_knife_edges() {
-		let state = FixtureState::new("point-knife");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("point-knife");
 		// (the light: a SpotLight's Angle or none, over x = 0 or over the edge), each shadowed and not
 		let lamps: [(Option<f32>, f32); 3] = [(None, 0.0), (Some(30.0), 4.0), (Some(120.0), 4.0)];
 		let mut model = ModelBuilder::new("PointKnifeEdges");
@@ -14454,10 +13980,7 @@ mod point_light_shadow_tests {
 	/// light the floor sees the wall alone, the pillar's edge at 22.
 	#[test]
 	fn no_light_leaks_behind_two_casters() {
-		let state = FixtureState::new("two-casters");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("two-casters");
 		let mut model = ModelBuilder::new("TwoCasters");
 		let origin = |shadows: bool| Vec3::new(if shadows { 0.0 } else { 200.0 }, 0.0, 0.0);
 		for shadows in [true, false] {
@@ -14486,7 +14009,7 @@ mod point_light_shadow_tests {
 #[cfg(test)]
 mod surface_light_shadow_tests {
 	use super::*;
-	use crate::render::fixture_state::FixtureState;
+	use crate::render::fixture_state::{mean_level, offline_renderer};
 	use crate::scene::build::{ModelBuilder, PartSpec};
 	use rbx_dom_weak::types::Enum;
 
@@ -14532,16 +14055,12 @@ mod surface_light_shadow_tests {
 	fn level(renderer: &Renderer, scene: &Scene, eye: [f32; 3], target: [f32; 3]) -> f32 {
 		let view = ViewRequest { width: 16, height: 16, camera: CameraSpec::LookAt { eye, target, fov: 3.0 }, background: Background::Color([0.0, 0.0, 1.0]), bloom: false, ..Default::default() };
 		let (images, _) = renderer.render(scene, &[view]).unwrap();
-		let image = &images[0];
-		image.rgba.chunks(4).map(|pixel| pixel[..3].iter().map(|&channel| channel as f32).sum::<f32>() / 3.0).sum::<f32>() / (image.rgba.len() / 4) as f32
+		mean_level(&images[0])
 	}
 
 	#[test]
 	fn surface_light_shadows() {
-		let state = FixtureState::new("surface-shadow");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("surface-shadow");
 		// nothing behind the face casts: a face down from the underside of a carrier 8 studs up (Bottom),
 		// opaque or with a plate between the face and its shadow's point (Angle 60: one aimed face, its
 		// near plane on the face; 180: six faces, cut at the face), lights the floor under it as an
@@ -14583,7 +14102,6 @@ mod surface_light_shadow_tests {
 		// of Angle 0 lights the side of a board 1.28 studs thick 2 studs before it whole (r-object's filter had
 		// dimmed it to 0.6 at its far edge), and a 25-stud face the side of a 7.5-stud block 6.25 studs before
 		// it from the edge facing the light only: 0.3 studs from that edge most of the light, 6 studs in none
-		// (r-object had lit it whole, its shadow's point 1,400 studs back)
 		let side = |face: f32, block: f32, out: f32, along: f32, shadows: bool| {
 			let lamp = Lamp { at: Vec3::new(0.0, 20.0, -0.5), size: Vec3::new(face, face, 1.0), opaque: false, face: 2, angle: 0.0, range: 60.0, shadows };
 			let width = 0.3 * face;
@@ -14623,15 +14141,15 @@ mod surface_light_shadow_tests {
 		};
 		let (lit, shadowed) = (graze(false), graze(true));
 		assert!(lit > 30.0 && shadowed < 0.985 * lit && shadowed > 0.9 * lit, "the grazed floor 13 studs out: {shadowed} with Shadows, {lit} without");
-		drop(renderer);
 	}
 }
 
 #[cfg(test)]
 mod shadow_cutout_tests {
 	use super::*;
-	use crate::render::fixture_state::{FixtureState, file_uri};
+	use crate::render::fixture_state::{file_uri, offline_renderer};
 	use crate::render::resources::TextureUse;
+	use crate::render::texture_alpha_tests::split;
 	use crate::render::{content_key, texture_files};
 	use crate::scene::build::{ModelBuilder, PartSpec};
 	use rbx_dom_weak::types::{Content, Vector3};
@@ -14660,19 +14178,7 @@ mod shadow_cutout_tests {
 		let mut scene = crate::scene::extract::extract(&model.into_document());
 		if let Some((Some((map, alpha_mode)), _)) = card {
 			let part = scene.parts.iter_mut().find(|part| matches!(part.geometry, crate::scene::Geometry::MeshPart { .. })).unwrap();
-			Arc::make_mut(part).surface_appearance = Some(crate::scene::SurfaceAppearance {
-				pixelated: false,
-				color_map: Some(map),
-				normal_map: None,
-				metalness_map: None,
-				roughness_map: None,
-				texture_pack: None,
-				alpha_mode,
-				color: Vec3::ONE,
-				emissive_mask: None,
-				emissive_strength: 1.0,
-				emissive_tint: Vec3::ONE,
-			});
+			Arc::make_mut(part).surface_appearance = Some(crate::scene::SurfaceAppearance { color_map: Some(map), alpha_mode, ..Default::default() });
 		}
 		let environment = &mut scene.environment;
 		(environment.ambient, environment.outdoor_ambient, environment.environment_diffuse_scale, environment.environment_specular_scale) = (Vec3::ZERO, Vec3::ZERO, 0.0, 0.0);
@@ -14686,25 +14192,14 @@ mod shadow_cutout_tests {
 
 	/// The floor where the sun puts the shadow of a card `height` studs over `at`, from between them (the
 	/// card out of view, above the camera).
-	fn view(at: Vec3, height: f32) -> ViewRequest {
+	pub(super) fn view(at: Vec3, height: f32) -> ViewRequest {
 		let sun = environment::sun_direction(12.0, 30.0);
 		let target = at - Vec3::new(sun.x, 0.0, sun.z) * (height / sun.y);
 		ViewRequest { width: 96, height: 96, camera: CameraSpec::LookAt { eye: (target + Vec3::new(0.0, 2.5, -0.5)).into(), target: target.into(), fov: 110.0 }, background: Background::Color([0.0, 0.0, 1.0]), bloom: false, ..Default::default() }
 	}
 
 	fn levels(images: &[ViewImage]) -> Vec<f32> {
-		images[0].rgba.chunks(4).map(|pixel| pixel[..3].iter().map(|&channel| channel as f32).sum::<f32>() / 3.0).collect()
-	}
-
-	/// Of the floor an opaque card shades (`none` lit, `opaque` under it), the shares a case leaves dark
-	/// (over 0.8 of the opaque card's shadow) and lit (under 0.2).
-	fn split(none: &[f32], opaque: &[f32], case: &[f32]) -> (f32, f32) {
-		let footprint: Vec<usize> = (0..none.len()).filter(|&index| none[index] - opaque[index] > 30.0).collect();
-		assert!(footprint.len() > 400, "the opaque card's shadow covers {} pixels", footprint.len());
-		let share = |index: usize| (none[index] - case[index]) / (none[index] - opaque[index]);
-		let dark = footprint.iter().filter(|&&index| share(index) > 0.8).count() as f32 / footprint.len() as f32;
-		let lit = footprint.iter().filter(|&&index| share(index) < 0.2).count() as f32 / footprint.len() as f32;
-		(dark, lit)
+		images[0].rgba.chunks(4).flat_map(|pixel| [pixel[0] as f32, pixel[1] as f32, pixel[2] as f32]).collect()
 	}
 
 	/// A SurfaceAppearance in AlphaMode Transparency casts the sun's and a shadowed light's shadow where its
@@ -14717,10 +14212,7 @@ mod shadow_cutout_tests {
 	/// map's texels pick (render::residency), not whole, and cuts the shadow as the whole map does.
 	#[test]
 	fn a_surface_appearances_alpha_cuts_its_shadow_in_view_and_out() {
-		let state = FixtureState::new("shadow-cutout");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (state, renderer) = offline_renderer("shadow-cutout");
 		let mesh_path = state.path().join("card.mesh");
 		std::fs::write(&mesh_path, super::vertex_colour_tests::quad_mesh([255; 4])).unwrap();
 		let mesh = file_uri(&mesh_path);
@@ -14773,8 +14265,6 @@ mod shadow_cutout_tests {
 		let held = texture.held().expect("its levels read for the shadow");
 		assert!(held.base > 0 && held.base <= texture.max_base(), "held from level {} of {}", held.base, texture.max_base());
 		assert!((0.35..0.65).contains(&dark) && (0.35..0.65).contains(&lit), "out of view: {dark} of the card's shadow dark, {lit} lit; half of it each expected");
-		drop(texture);
-		drop(renderer);
 	}
 
 	/// A 4 x 4 stud plate `height` studs over a white floor at `transparency`, with a Top Decal of `image` at
@@ -14807,14 +14297,10 @@ mod shadow_cutout_tests {
 	/// (`fs_decal_shadow`; Studio Edit takes of the tricks board's caster-t-1-with-texture and -decal: a floating
 	/// block at Transparency 1 casts a full square under a Top Texture of an opaque image, a face Decal's strokes),
 	/// and nothing through a Decal at Transparency 1 (caster-t-1-with-decal-t-1). A shadowed PointLight's and
-	/// SurfaceLight's the same (the scene board's pairs/row09 and row25: a face Decal's eyes and mouth on the floor). r-object cast nothing from such a
-	/// part's decals.
+	/// SurfaceLight's the same (the scene board's pairs/row09 and row25: a face Decal's eyes and mouth on the floor).
 	#[test]
 	fn a_hidden_parts_decal_casts_shadows_through_its_alpha() {
-		let state = FixtureState::new("decal-shadow");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (state, renderer) = offline_renderer("decal-shadow");
 		let image = |left: u8, right: u8| {
 			let path = state.path().join(format!("decal-{left}-{right}.png"));
 			crate::output::write_png(&path, 64, 64, &halves(64, left, right), false).unwrap();
@@ -14841,14 +14327,13 @@ mod shadow_cutout_tests {
 			let (_, lit) = split(&none, &opaque, &draw(1.0, Some((whole.as_str(), 1.0))));
 			assert!(lit > 0.95, "{lamp:?}, a Decal at Transparency 1: {lit} of the plate's shadow lit; all of it expected");
 		}
-		drop(renderer);
 	}
 }
 
 #[cfg(test)]
 mod ungenerated_appearance_tests {
 	use super::*;
-	use crate::render::fixture_state::{FixtureState, file_uri};
+	use crate::render::fixture_state::{file_uri, offline_renderer};
 	use crate::scene::build::{ModelBuilder, PartSpec};
 	use rbx_dom_weak::types::{Content, Vector3};
 
@@ -14864,19 +14349,7 @@ mod ungenerated_appearance_tests {
 		scene.play = true;
 		if let Some((map, tint)) = appearance {
 			let part = scene.parts.iter_mut().find(|part| matches!(part.geometry, crate::scene::Geometry::MeshPart { .. })).unwrap();
-			Arc::make_mut(part).surface_appearance = Some(crate::scene::SurfaceAppearance {
-				pixelated: false,
-				color_map: Some(map),
-				normal_map: None,
-				metalness_map: None,
-				roughness_map: None,
-				texture_pack: None,
-				alpha_mode: 1,
-				color: tint,
-				emissive_mask: None,
-				emissive_strength: 1.0,
-				emissive_tint: Vec3::ONE,
-			});
+			Arc::make_mut(part).surface_appearance = Some(crate::scene::SurfaceAppearance { color_map: Some(map), alpha_mode: 1, color: tint, ..Default::default() });
 		}
 		let environment = &mut scene.environment;
 		(environment.ambient, environment.outdoor_ambient, environment.brightness) = (Vec3::splat(0.7), Vec3::ZERO, 0.0);
@@ -14897,12 +14370,10 @@ mod ungenerated_appearance_tests {
 	/// Color of 0.49, times the appearance's Color, whatever the part's own Color and material, Neon's glow
 	/// included (cards of the game's foliage mesh in a Roblox 0.747 client: grey, red, white and dark parts
 	/// alike under flat light and the sun, a green tint, Plastic, SmoothPlastic, Brick, Wood and Neon; a
-	/// refused MetalnessMap or a missing ColorMap). r-object drew the part's own Color and material, a red Neon
-	/// card glowing red where the client's is a dim grey.
+	/// refused MetalnessMap or a missing ColorMap).
 	#[test]
 	fn a_part_whose_appearance_cannot_be_generated_draws_flat_grey_under_its_tint() {
-		let state = FixtureState::new("ungenerated-appearance");
-		let renderer = Renderer::new(crate::render::test_gpu(), r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) })).expect("a renderer");
+		let (state, renderer) = offline_renderer("ungenerated-appearance");
 		let mesh_path = state.path().join("card.mesh");
 		std::fs::write(&mesh_path, super::vertex_colour_tests::quad_mesh([255; 4])).unwrap();
 		let mesh = file_uri(&mesh_path);
@@ -14914,7 +14385,6 @@ mod ungenerated_appearance_tests {
 			let (plain, _) = middle(&renderer, &scene(&mesh, [grey.x as u8, grey.y as u8, grey.z as u8], 272, None));
 			assert!(drawn.iter().zip(plain).all(|(&a, b)| a.abs_diff(b) <= 1), "{label}: {drawn:?}, where a SmoothPlastic card of Color {grey} draws {plain:?}");
 		}
-		drop(renderer);
 	}
 }
 
@@ -14977,9 +14447,7 @@ mod camera_reuse_tests {
 	/// A live view's frame the GPU has no room for (past R_OBJECT_GPU_ROOM_PERCENT of its budget) draws what fits, as a
 	/// Roblox client goes on drawing: the mesh it could not load is left out, said among the frame's missing assets and
 	/// counted, and the frames after it draw too. A render of the same scene, a batch's, still fails (the guard against
-	/// a job taking the machine's memory), and so does a live frame under `R_OBJECT_LIVE_GPU_ROOM=fail`. Before, every live
-	/// frame meeting the limit failed whole, and r-interface play's window showed its last frame, world and GUI, until one
-	/// fitted.
+	/// a job taking the machine's memory), and so does a live frame under `R_OBJECT_LIVE_GPU_ROOM=fail`.
 	#[test]
 	fn a_live_frame_the_gpu_has_no_room_for_draws_what_fits() {
 		let state = FixtureState::new("live-room");
@@ -15027,8 +14495,7 @@ mod camera_reuse_tests {
 	/// A scene drawn again from another camera takes its preparation from the render before, also when
 	/// some of its loads failed (reported again, as a fresh preparation reports them; until they are
 	/// retried: prepared::retry_tests), and an edited one from its second preparation on; every render
-	/// draws and reports what a fresh renderer does. Before, a scene with one asset that could not load
-	/// was prepared anew for every camera.
+	/// draws and reports what a fresh renderer does.
 	///
 	/// The renders follow each other and are compared with fresh renderers' after: the preparation stands
 	/// for a fresh one only until the failed loads are retried, 30 s after the first render met them, and a
@@ -15069,13 +14536,10 @@ mod camera_reuse_tests {
 		for (scene, views, (images, missing), label) in &drawn {
 			assert_fresh(state.path(), scene, views, (images, missing), label);
 		}
-		drop(renderer);
 	}
 
 	/// A render reports each failed load once, however many views it draws. Each view loads the sun's
-	/// texture for itself, and a render of three views of a sky whose sun's image cannot be had
-	/// reported it missing three times: a scene drawn again from two cameras reported more
-	/// failures than its first render from one.
+	/// texture for itself.
 	#[test]
 	fn a_render_reports_each_failure_once_however_many_views_it_draws() {
 		let state = FixtureState::new("failures-once");
@@ -15088,12 +14552,10 @@ mod camera_reuse_tests {
 		assert_eq!(sun, 1, "the sun's texture reported missing once: {:?}", three.missing);
 		let (_, one) = renderer.render(&scene, &views[..1]).unwrap();
 		assert_eq!(three.missing, one.missing, "three views report what one does");
-		drop(renderer);
 	}
 
 	/// Shadowed local lights' maps take their layers in the scene's order, so cameras that reach the
 	/// same lights draw with the same maps whichever is nearest; they draw what a fresh renderer draws.
-	/// Before, each camera's nearest-first order made maps of their own, kept for none.
 	///
 	/// The renders follow each other and are compared with fresh renderers' after: maps are kept once seen
 	/// twice within 30 s, which a renderer started between the two renders outlasted on CI.
@@ -15130,7 +14592,6 @@ mod camera_reuse_tests {
 		for (round, (request, (images, missing))) in drawn.iter().enumerate() {
 			assert_fresh(state.path(), &scene, std::slice::from_ref(*request), (images, missing), &format!("render {round}"));
 		}
-		drop(renderer);
 	}
 
 	/// Direct renderer wiring: `load_mesh` on an offline view must isolate its failure from the shared online cache.
@@ -15143,9 +14604,8 @@ mod camera_reuse_tests {
 		let online = Renderer::new(gpu, online_assets.clone()).expect("a renderer");
 		let offline = online.with_assets(online_assets.with_offline(true));
 		assert!(offline.load_mesh("rbxassetid://8080808").is_err());
-		assert_eq!(online.meshes.failures(), (None, 0), "offline load_mesh miss poisoned online failure cache");
+		assert_eq!(online.meshes.failures_for(false), (None, 0), "offline load_mesh miss poisoned online failure cache");
 		assert!(online.meshes.failures_for(true).0.is_some(), "offline load_mesh miss should be remembered for offline callers");
-		drop((offline, online));
 	}
 
 	/// An offline fallback (a `SurfaceAppearance.TexturePack` that isn't cached, reported in `stats.missing`) must neither publish shared `PreparedPart`s nor cache a
@@ -15161,19 +14621,7 @@ mod camera_reuse_tests {
 		let mut model = ModelBuilder::new("SilentPack");
 		model.part(&PartSpec { name: "Block".into(), size: Vec3::splat(4.0), ..Default::default() });
 		let mut scene = crate::scene::extract::extract(&model.into_document());
-		Arc::make_mut(&mut scene.parts[0]).surface_appearance = Some(crate::scene::SurfaceAppearance {
-			pixelated: false,
-			color_map: None,
-			normal_map: None,
-			metalness_map: None,
-			roughness_map: None,
-			texture_pack: Some("rbxassetid://9090909".into()),
-			alpha_mode: 0,
-			color: Vec3::ONE,
-			emissive_mask: None,
-			emissive_strength: 0.0,
-			emissive_tint: Vec3::ONE,
-		});
+		Arc::make_mut(&mut scene.parts[0]).surface_appearance = Some(crate::scene::SurfaceAppearance { texture_pack: Some("rbxassetid://9090909".into()), emissive_strength: 0.0, ..Default::default() });
 		let request = view([8.0, 6.0, -10.0]);
 		let (_, first) = offline.render(&scene, std::slice::from_ref(&request)).unwrap();
 		assert!(first.missing.iter().any(|m| m.contains("9090909")), "the pack reported: {:?}", first.missing);
@@ -15182,7 +14630,6 @@ mod camera_reuse_tests {
 		assert_eq!(online.preparations.part_stats().0, 0, "silent offline pack fallback published shared PreparedParts");
 		let (_, second) = offline.render(&scene, std::slice::from_ref(&request)).unwrap();
 		assert!(second.geometry_reused, "offline view should still reuse its isolated offline_only preparation");
-		drop((offline, online));
 	}
 
 	/// A clip frame prepared on an offline view that hit a fallback (an uncached `TexturePack`, reported) must NOT mark its parts reusable in `ClipKept`, so
@@ -15200,19 +14647,7 @@ mod camera_reuse_tests {
 			model.part(&PartSpec { name: "Block".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, 2.0, 0.0)), size: Vec3::splat(4.0), ..Default::default() });
 			model.part(&PartSpec { name: "Mover".into(), cframe: Affine3A::from_translation(Vec3::new(mover_x, 2.0, 0.0)), size: Vec3::splat(2.0), ..Default::default() });
 			let mut scene = crate::scene::extract::extract(&model.into_document());
-			Arc::make_mut(&mut scene.parts[0]).surface_appearance = Some(crate::scene::SurfaceAppearance {
-				pixelated: false,
-				color_map: None,
-				normal_map: None,
-				metalness_map: None,
-				roughness_map: None,
-				texture_pack: Some("rbxassetid://9090910".into()),
-				alpha_mode: 0,
-				color: Vec3::ONE,
-				emissive_mask: None,
-				emissive_strength: 0.0,
-				emissive_tint: Vec3::ONE,
-			});
+			Arc::make_mut(&mut scene.parts[0]).surface_appearance = Some(crate::scene::SurfaceAppearance { texture_pack: Some("rbxassetid://9090910".into()), emissive_strength: 0.0, ..Default::default() });
 			scene
 		};
 		let request = view([8.0, 6.0, -14.0]);
@@ -15238,7 +14673,6 @@ mod camera_reuse_tests {
 			!kept.geometry.last.lock().as_ref().expect("clip keeps last frame").moving,
 			"frame 1 reused silent-fallback part 0 from ClipKept instead of re-preparing it"
 		);
-		drop((offline, online));
 	}
 
 	/// Many parts sharing an unavailable offline SurfaceAppearance texture check that texture once per
@@ -15261,17 +14695,11 @@ mod camera_reuse_tests {
 				let p = Arc::make_mut(part);
 				p.surfaces = [0; 6];
 				p.surface_appearance = Some(crate::scene::SurfaceAppearance {
-					pixelated: false,
 					color_map: Some("rbxassetid://86255662727309".into()),
-					normal_map: None,
 					metalness_map: Some("rbxassetid://86255662727310".into()),
-					roughness_map: None,
-					texture_pack: None,
-					alpha_mode: 0,
 					color: Vec3::new(0.4, 0.8, 0.3),
-					emissive_mask: None,
 					emissive_strength: 0.0,
-					emissive_tint: Vec3::ONE,
+					..Default::default()
 				});
 			}
 			scene
@@ -15293,7 +14721,6 @@ mod camera_reuse_tests {
 		let fallback_msgs: Vec<&String> = stats40.missing.iter().filter(|m| m.contains("SurfaceAppearance cannot be generated")).collect();
 		assert_eq!(fallback_msgs.len(), 40, "every card must still report its fallback");
 		assert!(fallback_msgs[0].contains("Card0") && fallback_msgs[39].contains("Card39"));
-		drop((renderer, online));
 	}
 
 	/// `fit_vram_with` relieves idle caches whenever measured adapter-wide free VRAM falls below
@@ -15345,7 +14772,6 @@ mod camera_reuse_tests {
 		assert_eq!(renderer.fit_vram_with(high_vram, None), high_vram);
 		assert_eq!(renderer.preparations.stats().0, 0, "process budget over 85% must still relieve idle caches");
 
-		drop(renderer);
 	}
 
 	/// Deterministic A -> B -> A race tests (zero sleeps):
@@ -15373,19 +14799,7 @@ mod camera_reuse_tests {
 		let mut model = ModelBuilder::new("RacePanel");
 		model.part(&PartSpec { name: "Panel".into(), size: Vec3::new(6.0, 6.0, 1.0), color: [255, 255, 255], ..Default::default() });
 		let mut scene = crate::scene::extract::extract(&model.into_document());
-		Arc::make_mut(&mut scene.parts[0]).surface_appearance = Some(crate::scene::SurfaceAppearance {
-			pixelated: false,
-			color_map: Some(tex_uri),
-			normal_map: None,
-			metalness_map: None,
-			roughness_map: None,
-			texture_pack: None,
-			alpha_mode: 0,
-			color: Vec3::ONE,
-			emissive_mask: None,
-			emissive_strength: 0.0,
-			emissive_tint: Vec3::ONE,
-		});
+		Arc::make_mut(&mut scene.parts[0]).surface_appearance = Some(crate::scene::SurfaceAppearance { color_map: Some(tex_uri), emissive_strength: 0.0, ..Default::default() });
 		let request = ViewRequest { width: 64, height: 64, camera: CameraSpec::LookAt { eye: [0.0, 0.0, -8.0], target: [0.0; 3], fov: 50.0 }, ..Default::default() };
 
 		// Capture clean reference renders for A (red) and B (blue).
@@ -15424,8 +14838,6 @@ mod camera_reuse_tests {
 		let (after2, stats2) = r2.render(&scene, std::slice::from_ref(&request)).unwrap();
 		assert!(!stats2.geometry_reused, "case 2: mismatched SceneKey(A) + texture(B) must not be kept in Preparations");
 		assert_eq!(after2[0].rgba, want_red[0].rgba, "case 2: returning to A must draw A, not cached B");
-		drop(r2);
-
 	}
 
 	/// Deterministic A -> B -> A race test on `load_mesh` (zero sleeps): a local mesh that moves
@@ -15455,48 +14867,13 @@ mod camera_reuse_tests {
 		let after = r.load_mesh(&uri).unwrap();
 		assert!((after.bounds.1.x - 1.0).abs() < 1e-3, "returning to A must load A (bounds.x=1), not cached B");
 		assert!(matches!(after.proof, super::resources::StampProof::Proven(_)), "settled load of A must be Proven");
-		drop(r);
 	}
 
 	/// Guards stamping the local asset URI in `Renderer::load_union`: rewriting a local CSGMDL union
 	/// under the same path must reload it instead of serving the cached earlier union geometry.
 	#[test]
 	fn rewriting_local_union_reloads_union_mesh() {
-		fn csgmdl_v2(extent_x: f32) -> Vec<u8> {
-			const CSG_KEY: [u8; 31] = [86, 46, 110, 88, 49, 32, 48, 4, 52, 105, 12, 119, 12, 1, 94, 0, 26, 96, 55, 105, 29, 82, 43, 7, 79, 36, 89, 101, 83, 4, 122];
-			let mut b = Vec::new();
-			b.extend_from_slice(b"CSGMDL");
-			b.extend_from_slice(&2u32.to_le_bytes());
-			b.extend_from_slice(&[0xAB; 32]);
-			b.extend_from_slice(&4u32.to_le_bytes());
-			b.extend_from_slice(&84u32.to_le_bytes());
-			for (i, pos) in [[0.0f32, 0.0, 0.0], [extent_x, 0.0, 0.0], [extent_x, 1.0, 0.0], [0.0, 1.0, 0.0]].iter().enumerate() {
-				for v in pos {
-					b.extend_from_slice(&v.to_le_bytes());
-				}
-				for v in [0.0f32, 0.0, 1.0] {
-					b.extend_from_slice(&v.to_le_bytes());
-				}
-				b.extend_from_slice(&[200, 100, 50, 255]);
-				b.extend_from_slice(&((i as u32 % 6) + 1).to_le_bytes());
-				b.extend_from_slice(&0.0f32.to_le_bytes());
-				b.extend_from_slice(&0.0f32.to_le_bytes());
-				b.extend_from_slice(&[0u8; 16]);
-				for v in [1.0f32, 0.0, 0.0] {
-					b.extend_from_slice(&v.to_le_bytes());
-				}
-				b.extend_from_slice(&[0u8; 16]);
-			}
-			b.extend_from_slice(&6u32.to_le_bytes());
-			for idx in [0u32, 1, 2, 0, 2, 3] {
-				b.extend_from_slice(&idx.to_le_bytes());
-			}
-			for (offset, byte) in b.iter_mut().enumerate() {
-				*byte ^= CSG_KEY[offset % CSG_KEY.len()];
-			}
-			b
-		}
-
+		let csgmdl_v2 = |extent_x: f32| super::documented_tests::one_face_union([Vec3::ZERO, Vec3::new(extent_x, 0.0, 0.0), Vec3::new(extent_x, 1.0, 0.0), Vec3::new(0.0, 1.0, 0.0)], Vec3::Z);
 		let state = FixtureState::new("union-stamp");
 		let path = state.path().join("part.csg");
 		let uri = file_uri(&path);
@@ -15509,8 +14886,6 @@ mod camera_reuse_tests {
 		std::fs::write(&path, csgmdl_v2(5.0)).unwrap();
 		let second = r.load_union(Some(&uri), None, 0.0).unwrap();
 		assert!((second.bounds.1.x - 5.0).abs() < 1e-3, "rewriting local union must reload geometry, got {:?}", second.bounds);
-
-		drop(r);
 	}
 
 	/// Guards stamping the local URI in `Renderer::texture_pack`: rewriting a local texture-pack XML
@@ -15529,8 +14904,6 @@ mod camera_reuse_tests {
 		std::fs::write(&path, b"<roblox><texturepack_version>2</texturepack_version><color>222222</color></roblox>").unwrap();
 		let second = r.texture_pack(&uri).unwrap();
 		assert_eq!(second.color.as_deref(), Some("rbxassetid://222222"), "rewriting local texture pack must reload it");
-
-		drop(r);
 	}
 
 	/// Guards stamping local skybox face URIs in `Renderer::environment`: rewriting a local skybox face
@@ -15569,15 +14942,13 @@ mod camera_reuse_tests {
 		let (second, _) = r.render(&scene, std::slice::from_ref(&request)).unwrap();
 		let (r2, _, b2) = mid(&second[0].rgba);
 		assert!(b2 > r2 + 40, "rewritten local skybox faces must redraw blue, got {r2},{b2}");
-
-		drop(r);
 	}
 }
 
 #[cfg(test)]
 mod blend_order_tests {
 	use super::*;
-	use crate::render::fixture_state::{FixtureState, file_uri};
+	use crate::render::fixture_state::{file_uri, offline_renderer};
 	use crate::scene::build::{ModelBuilder, PartSpec};
 	use rbx_dom_weak::InstanceBuilder;
 	use rbx_dom_weak::types::{Color3, ColorSequence, ColorSequenceKeypoint, ContentId, NumberRange, NumberSequence, NumberSequenceKeypoint, Variant};
@@ -15590,10 +14961,7 @@ mod blend_order_tests {
 	/// with the beams and once with an emitter's still particles in their place: both take the one key.
 	#[test]
 	fn a_see_through_part_and_effects_order_by_depth_along_the_cameras_forward_axis() {
-		let state = FixtureState::new("blend-order");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (state, renderer) = offline_renderer("blend-order");
 		const ROWS: [f32; 4] = [-15.0, -5.0, 5.0, 15.0];
 		// each row a little further across, so that from a low eye no beam stands before the next row's
 		const STAGGER: f32 = 0.6;
@@ -15670,7 +15038,6 @@ mod blend_order_tests {
 				.collect();
 			assert_eq!(drawn, over, "{effects}, part {height} studs tall, eye {eye:?} looking at {target:?}: the rows drawn over the face (read {read:?})");
 		}
-		drop(renderer);
 	}
 
 	#[test]
@@ -15687,10 +15054,7 @@ mod blend_order_tests {
 	/// block it draws.
 	#[test]
 	fn an_effect_behind_an_occluder_is_culled_before_its_zoffset() {
-		let state = FixtureState::new("zoffset-cull");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (state, renderer) = offline_renderer("zoffset-cull");
 		let white = state.path().join("white.png");
 		crate::output::write_png(&white, 8, 8, &[255u8; 4].repeat(64), false).unwrap();
 		let white = file_uri(&white);
@@ -15731,7 +15095,6 @@ mod blend_order_tests {
 		assert!(red_at(0.0, false), "the square in the open");
 		assert!(!red_at(0.0, true), "the square wholly behind the block");
 		assert!(red_at(5.0, true), "the square reaching past the block's edge, over it");
-		drop(renderer);
 	}
 
 	/// A half-transparent Brick SpecialMesh plate drawn 5 studs nearer than its part by its Offset, with a red square
@@ -15740,9 +15103,7 @@ mod blend_order_tests {
 	/// the plate shows over it, pure red.
 	#[test]
 	fn a_special_mesh_sorts_where_its_offset_draws_it() {
-		let state = FixtureState::new("special-sort");
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(crate::render::test_gpu(), assets).expect("a renderer");
+		let (state, renderer) = offline_renderer("special-sort");
 		let white = state.path().join("white.png");
 		crate::output::write_png(&white, 8, 8, &[255u8; 4].repeat(64), false).unwrap();
 		let white = file_uri(&white);
@@ -15778,15 +15139,11 @@ mod blend_order_tests {
 		let (behind, before) = (centre(16.0), centre(14.95));
 		assert!(behind[0] > 100 && behind[1] > 15, "the square behind the plate drawn under it: {behind:?}");
 		assert!(before[0] > 150 && before[1] < 8, "the square before the plate drawn over it: {before:?}");
-		drop(renderer);
 	}
 
 	#[test]
 	fn id_pipelines_build_lazily_on_first_id_or_highlight_render() {
-		let state = FixtureState::new("lazy-ids");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("lazy-ids");
 		assert!(renderer.ids.get().is_none(), "IdPipelines should not compile before first use");
 
 		let mut model = ModelBuilder::new("Box");
@@ -15801,7 +15158,6 @@ mod blend_order_tests {
 		assert!(images[0].ids.is_some());
 		assert!(renderer.ids.get().is_some(), "--ids render must lazily initialize IdPipelines");
 
-		drop(renderer);
 	}
 }
 
@@ -15858,7 +15214,6 @@ mod star_tests {
 		// at dawn twilight's, fewer and dimmer: fewer pixels over 2 of 255
 		let dawn = count(&lit(5.5, true, 3000));
 		assert!(dawn > 0 && dawn < shown, "{dawn} star pixels at 5.5 against {shown}");
-		drop(renderer);
 	}
 
 	#[test]
@@ -15982,7 +15337,7 @@ mod pipeline_tests {
 		let mut live_scene = crate::scene::extract::extract(&model.into_document());
 		live_scene.live = true;
 		assert!(live_serial(&live_scene, FRAME1_PARALLEL_MIN - 1), "steady-state < 16 stays serial");
-		assert_eq!(live_serial(&live_scene, FRAME1_PARALLEL_MIN), !frame1_parallel(), ">= 16 follows R_OBJECT_FRAME1_PARALLEL");
+		assert!(!live_serial(&live_scene, FRAME1_PARALLEL_MIN), ">= 16 goes parallel");
 
 		let mut serial_scene = live_scene.clone();
 		serial_scene.live = false;
@@ -15998,7 +15353,7 @@ mod pipeline_tests {
 #[cfg(test)]
 mod coplanar_tests {
 	use super::*;
-	use crate::render::fixture_state::FixtureState;
+	use crate::render::fixture_state::offline_renderer;
 
 	/// In audit-materials the underside of a ForceField shows where it touches the floor.
 	/// Look square on at the same contact, against a black wall.
@@ -16037,10 +15392,7 @@ mod coplanar_tests {
 	/// a part of any other material over a SmoothPlastic or Plastic one wherever they stand.
 	#[test]
 	fn coplanar_faces_show_the_part_in_the_cell_further_along_x_or_the_one_made_last() {
-		let state = FixtureState::new("coplanar");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("coplanar");
 		let environment = crate::scene::Environment { brightness: 0.0, ambient: Vec3::splat(0.7), outdoor_ambient: Vec3::ZERO, environment_diffuse_scale: 0.0, environment_specular_scale: 0.0, global_shadows: false, ..Default::default() };
 		// straight at two 4-stud panels whose front faces lie at z = 0, overlapping from x = -1 to 1
 		let size = 64u32;
@@ -16096,14 +15448,13 @@ mod coplanar_tests {
 			let (blue_later, red_later) = (middle(&[r.clone(), b.clone()]), middle(&[b, r]));
 			assert!(blue_later[2] > red_later[2] + 20 && red_later[0] > blue_later[0] + 20, "see-through, red of material {red_material}, blue of {blue_material}: {blue_later:?} with the blue made later, {red_later:?} with the red");
 		}
-		drop(renderer);
 	}
 }
 
 #[cfg(test)]
 mod adornment_tests {
 	use super::*;
-	use crate::render::fixture_state::FixtureState;
+	use crate::render::fixture_state::offline_renderer;
 
 	/// A line across a wide view has a narrower fade than one standing upright (line-widths,
 	/// audit-adornments). Check the core, partial edge and backdrop on a new pair of axes.
@@ -16235,10 +15586,7 @@ mod adornment_tests {
 		use rbx_dom_weak::InstanceBuilder;
 		use rbx_dom_weak::types::{Color3, Vector3};
 
-		let state = FixtureState::new("adornment");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("adornment");
 		let size = 32u32;
 		let request = ViewRequest { width: size, height: size, camera: CameraSpec::LookAt { eye: [0.0, 0.0, 12.0], target: [0.0, 0.0, 0.0], fov: 20.0 }, background: Background::Color([0.0; 3]), bloom: false, ..Default::default() };
 		let middle = |grey: f32, lit: bool| -> [u8; 3] {
@@ -16263,14 +15611,13 @@ mod adornment_tests {
 			let white = middle(1.0, lit);
 			assert!(white.iter().all(|&channel| (220..=226).contains(&channel)), "white, lit {lit}: {white:?}");
 		}
-		drop(renderer);
 	}
 }
 
 #[cfg(test)]
 mod composited_body_part_tests {
 	use super::*;
-	use crate::render::fixture_state::FixtureState;
+	use crate::render::fixture_state::offline_renderer;
 
 	/// Under flat Ambient a Part-built R15 torso draws as bright as a Plastic block beside it, as a Roblox client draws it
 	/// (no composited texture), while an R6 torso stays COMPOSITED_ALBEDO darker (drawn_composited).
@@ -16279,10 +15626,7 @@ mod composited_body_part_tests {
 		use rbx_dom_weak::InstanceBuilder;
 		use rbx_dom_weak::types::Enum;
 
-		let state = FixtureState::new("composited");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (_state, renderer) = offline_renderer("composited");
 		let size = 32u32;
 		let request = ViewRequest { width: size, height: size, camera: CameraSpec::LookAt { eye: [0.0, 0.0, -12.0], target: [0.0, 0.0, 0.0], fov: 12.0 }, background: Background::Color([0.0; 3]), bloom: false, ..Default::default() };
 		// the middle of a white 2 x 2 x 1 face: a Plastic block, or the named limb of a rig of `rig_type`
@@ -16302,7 +15646,6 @@ mod composited_body_part_tests {
 		let block = middle(None);
 		let r15 = middle(Some(("UpperTorso", 1)));
 		assert!((r15 - block).abs() <= 0.5, "an R15 Part torso {r15} against the block's {block}");
-		drop(renderer);
 	}
 
 	fn classic_head(rig: Option<u32>, colour: Vec3, face: Option<String>) -> Scene {
@@ -16341,9 +15684,7 @@ mod composited_body_part_tests {
 	fn classic_face_blends_with_skin_before_lighting() {
 		use crate::render::fixture_state::file_uri;
 
-		let state = FixtureState::new("face-overlay");
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(test_gpu(), assets).unwrap();
+		let (state, renderer) = offline_renderer("face-overlay");
 		let image = state.path().join("face.png");
 		// The image's 2/3 alpha times 3/4 opacity covers half the white skin.
 		crate::output::write_png(&image, 8, 8, &[255, 255, 255, 170].repeat(64), false).unwrap();
@@ -16370,9 +15711,7 @@ mod composited_body_part_tests {
 	fn a_composited_neon_head_keeps_the_lit_face() {
 		use crate::render::fixture_state::file_uri;
 
-		let state = FixtureState::new("face-neon");
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(test_gpu(), assets).unwrap();
+		let (state, renderer) = offline_renderer("face-neon");
 		let image = state.path().join("split.png");
 		let row: Vec<u8> = (0..32).flat_map(|x| [0, 0, 0, if x < 16 { 255 } else { 0 }]).collect();
 		crate::output::write_png(&image, 32, 32, &row.repeat(32), false).unwrap();
@@ -16407,9 +15746,7 @@ mod composited_body_part_tests {
 	fn only_the_r6_composited_face_offsets_the_image() {
 		use crate::render::fixture_state::file_uri;
 
-		let state = FixtureState::new("face-offset");
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(test_gpu(), assets).unwrap();
+		let (state, renderer) = offline_renderer("face-offset");
 		let request = ViewRequest { width: 256, height: 128, camera: CameraSpec::LookAt { eye: [0.0, 0.0, -3.0], target: [0.0; 3], fov: 18.0 }, background: Background::Color([0.0; 3]), bloom: false, ..Default::default() };
 		let scan = |rig, edge| {
 			let path = state.path().join(format!("edge-{rig}-{edge}.png"));
@@ -16441,9 +15778,7 @@ mod composited_body_part_tests {
 	fn clear_classic_face_preserves_the_skin_sun_highlight() {
 		use crate::render::fixture_state::file_uri;
 
-		let state = FixtureState::new("face-sun");
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(test_gpu(), assets).unwrap();
+		let (state, renderer) = offline_renderer("face-sun");
 		let image = state.path().join("clear-face.png");
 		crate::output::write_png(&image, 8, 8, &[255, 255, 255, 0].repeat(64), false).unwrap();
 		let request = ViewRequest { width: 48, height: 48, camera: CameraSpec::LookAt { eye: [0.0, 0.0, -4.0], target: [0.0; 3], fov: 24.0 }, background: Background::Color([0.0; 3]), bloom: false, ..Default::default() };
@@ -16480,9 +15815,7 @@ mod composited_body_part_tests {
 	fn a_live_neon_head_recovers_its_glow_when_the_face_stops_compositing() {
 		use crate::render::fixture_state::file_uri;
 
-		let state = FixtureState::new("face-live-neon");
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(test_gpu(), assets).unwrap();
+		let (state, renderer) = offline_renderer("face-live-neon");
 		let image = state.path().join("ink.png");
 		crate::output::write_png(&image, 8, 8, &[0, 0, 0, 128].repeat(64), false).unwrap();
 		let kept = ClipKept::live();
@@ -16568,9 +15901,7 @@ mod composited_body_part_tests {
 
 	#[test]
 	fn wide_classic_heads_keep_their_rounded_ends() {
-		let state = FixtureState::new("wide-head");
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(test_gpu(), assets).unwrap();
+		let (_state, renderer) = offline_renderer("wide-head");
 		let original = renderer.load_mesh(HEAD_MESH).unwrap();
 		let height = |mesh: &GpuMesh| mesh.bounds.1.y - mesh.bounds.0.y;
 		for rig in [Some(0), Some(1), None] {
@@ -16614,27 +15945,9 @@ mod composited_body_part_tests {
 			cframe: Affine3A::IDENTITY,
 			size: Vec3::new(2.0, 2.0, 1.0),
 			geometry,
-			color: Vec3::ONE,
-			material: 256,
-			material_variant: String::new(),
-			transparency: 0.0,
-			reflectance: 0.0,
-			cast_shadow: true,
-			shadow_only: false,
-			double_sided: false,
-			texture: None,
-			vertex_color: Vec3::ONE,
-			surface_appearance: None,
-			decals: Vec::new(),
-			surfaces: [0; 6],
-			skeleton: None,
 			body_part: rig,
 			in_character: rig.is_some(),
-			composite: None,
-			seed: 0,
-			collision: None,
-			adorned: None,
-			referent: None,
+			..lightgrid::tests::block(Vec3::ZERO, Vec3::ONE)
 		};
 		let mesh = || Geometry::MeshPart { mesh: "rbxasset://avatar/meshes/torso.mesh".into(), initial_size: Vec3::new(2.0, 2.0, 1.0), fidelity: 0 };
 		let head_mesh = || Geometry::Special { mesh_type: crate::scene::extract::mesh_type::HEAD, mesh: None, scale: Vec3::ONE, offset: Vec3::ZERO };
@@ -16654,22 +15967,14 @@ mod composited_body_part_tests {
 #[cfg(test)]
 mod variant_refusal_tests {
 	use super::*;
-	use crate::render::fixture_state::FixtureState;
+	use crate::render::fixture_state::{FixtureState, cached_file};
 
 	const ID: &str = "rbxassetid://999999999999999";
 
-	/// Remembers the refusal the asset store keeps for `uri` after Roblox answered that it does not exist (r-object-assets'
-	/// file: `<state>/assets/<2 hex>/<FNV-1a 128 hex>.refused`), and checks that the store answers with it.
+	/// Remembers the refusal the asset store keeps for `uri` after Roblox answered that it does not exist, and checks that the
+	/// store answers with it.
 	fn remember_not_found(state: &std::path::Path, uri: &str) {
-		let mut hash: u128 = 0x6c62272e07bb014262b821756295c58d;
-		for byte in uri.as_bytes() {
-			hash ^= *byte as u128;
-			hash = hash.wrapping_mul(0x0000000001000000000000000000013b);
-		}
-		let hash = format!("{hash:032x}");
-		let dir = state.join("assets").join(&hash[..2]);
-		std::fs::create_dir_all(&dir).unwrap();
-		std::fs::write(dir.join(format!("{hash}.refused")), br#"{"status":404,"until":4102444800}"#).unwrap();
+		std::fs::write(cached_file(state, uri, "refused"), br#"{"status":404,"until":4102444800}"#).unwrap();
 		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig::new(state));
 		assert!(matches!(assets.local_only().fetch(uri), Err(r_object_assets::AssetError::NotFound(_))), "the store answers with the remembered refusal");
 	}
@@ -16677,34 +15982,7 @@ mod variant_refusal_tests {
 	/// A white Plastic block whose MaterialVariant's ColorMap is `ID`, drawn by `renderer`: its material, what it reported
 	/// missing.
 	fn variant_block(renderer: &Renderer) -> (PartMaterial, Vec<String>) {
-		let part = crate::scene::Part {
-			path: "Block".into(),
-			class: "Part".into(),
-			cframe: Affine3A::IDENTITY,
-			size: Vec3::splat(4.0),
-			geometry: Geometry::Block,
-			color: Vec3::ONE,
-			material: 256,
-			material_variant: "Bad".into(),
-			transparency: 0.0,
-			reflectance: 0.0,
-			cast_shadow: true,
-			shadow_only: false,
-			double_sided: false,
-			texture: None,
-			vertex_color: Vec3::ONE,
-			surface_appearance: None,
-			decals: Vec::new(),
-			surfaces: [0; 6],
-			skeleton: None,
-			body_part: None,
-			in_character: false,
-			composite: None,
-			seed: 0,
-			collision: None,
-			adorned: None,
-			referent: None,
-		};
+		let part = crate::scene::Part { path: "Block".into(), material_variant: "Bad".into(), ..super::lightgrid::tests::block(Vec3::splat(-2.0), Vec3::splat(2.0)) };
 		let variant = crate::scene::MaterialVariant {
 			name: "Bad".into(),
 			base_material: 256,

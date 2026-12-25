@@ -137,10 +137,7 @@ return function(Context)
 			end
 		end
 	elseif Phase == "extent" then
-		-- what sets how far a shadowed PointLight's grazing darkening reaches: floors of several sizes under
-		-- Range 120 and 60, and floors 80 across with a 2-stud cube 100 or 130 studs out or 100 up, with a
-		-- ring of floor past a 6-stud gap, a floor 180 across in 3 x 3 tiles, 4 thick or turned 45 degrees,
-		-- the light 1.5 or 6 studs up, or 30 studs off the floor's middle
+		-- what sets how far a shadowed PointLight's grazing darkening reaches
 		local CASES: { any } = {
 			{ Name = "r120-h90", Range = 120, Half = 90 },
 			{ Name = "r120-h72", Range = 120, Half = 72 },
@@ -204,10 +201,6 @@ return function(Context)
 			end
 		end
 	elseif Phase == "parts" then
-		-- the same darkening on floors made of several parts: tiles of 4, 8, 16 and 30 studs (corners on the
-		-- light and half a tile off), a floor in two halves, a centre 80 across with a ring of strips round
-		-- it, strips 10 wide along and across the view, a floor 80 across over a plate reaching 90 out, the
-		-- floor 0.05, 0.2 and 16 thick, one casting no shadow, and full floors at Range 16 and 30
 		local CASES: { any } = {
 			{ Name = "full", Range = 120 },
 			{ Name = "tile4", Range = 120, Tile = 4, Half = 88 },
@@ -236,9 +229,8 @@ return function(Context)
 				local Origin = Vector3.new(Index * 500, 0, 7000)
 				Index += 1
 				local Half, Thick = Case.Half or 90, Case.Thick or 1
-				local function Piece(Suffix, X0, X1, Z0, Z1, Y)
-					local Part = Block(`Floor-{Name}{Suffix}`, Origin + Vector3.new((X0 + X1) / 2, (Y or 0) - Thick / 2, (Z0 + Z1) / 2), Vector3.new(X1 - X0, Thick, Z1 - Z0), { CastShadow = not Case.NoCast })
-					return Part
+				local function Piece(Suffix, X0, X1, Z0, Z1)
+					Block(`Floor-{Name}{Suffix}`, Origin + Vector3.new((X0 + X1) / 2, -Thick / 2, (Z0 + Z1) / 2), Vector3.new(X1 - X0, Thick, Z1 - Z0), { CastShadow = not Case.NoCast })
 				end
 				if Case.Tile then
 					local Shift = Case.Shift or 0

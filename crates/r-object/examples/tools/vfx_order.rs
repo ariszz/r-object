@@ -1,7 +1,7 @@
 // The draw order of a sweep batch's emitters at a moment (CPU only: the batch's model, playback,
 // camera and Studio's frame times, simulated, nothing drawn): each emitter's depth (its position's,
 // moved by ZOffset), largest Size, how far the eye is from its box (ParticleEmitter::reach), and where it
-// falls in r-object's order and in the order by Size alone:
+// falls in r-object's order:
 //   cargo run -p r-object --release --example tools -- vfx_order <batch dir> <moment label, e.g. t0.1> [path filter]
 pub fn main() -> anyhow::Result<()> {
 	use anyhow::Context;
@@ -52,14 +52,10 @@ pub fn main() -> anyhow::Result<()> {
 	// back to front: deeper first; at one depth the one whose box is nearest to the eye first (r-object's rule)
 	let mut r_object_order: Vec<usize> = (0..rows.len()).collect();
 	r_object_order.sort_by(|&a, &b| rows[b].depth.total_cmp(&rows[a].depth).then(rows[a].reach.total_cmp(&rows[b].reach)));
-	// the same by Size
-	let mut mirrored: Vec<usize> = (0..rows.len()).collect();
-	mirrored.sort_by(|&a, &b| rows[b].depth.total_cmp(&rows[a].depth).then(rows[b].largest.total_cmp(&rows[a].largest)));
-	println!("{:>3} {:>3}  {:60} {:>8} {:>7} {:>7} {:>5} {:>5} {:>5}", "r-object", "old", "emitter", "depth", "largest", "reach", "count", "LE", "B");
+	println!("{:>3}  {:60} {:>8} {:>7} {:>7} {:>5} {:>5} {:>5}", "r-object", "emitter", "depth", "largest", "reach", "count", "LE", "B");
 	for (place, &index) in r_object_order.iter().enumerate() {
 		let row = &rows[index];
-		let mirrored_place = mirrored.iter().position(|&other| other == index).unwrap_or_default();
-		println!("{place:3} {mirrored_place:3}  {:60} {:8.3} {:7.3} {:7.3} {:5} {:5.1} {:5.1}", row.path.chars().rev().take(60).collect::<String>().chars().rev().collect::<String>(), row.depth, row.largest, row.reach, row.count, row.emission, row.brightness);
+		println!("{place:3}  {:60} {:8.3} {:7.3} {:7.3} {:5} {:5.1} {:5.1}", row.path.chars().rev().take(60).collect::<String>().chars().rev().collect::<String>(), row.depth, row.largest, row.reach, row.count, row.emission, row.brightness);
 	}
 	Ok(())
 }

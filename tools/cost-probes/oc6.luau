@@ -1,7 +1,5 @@
 P.look(Vector3.new(0, 5, 80), Vector3.new(0, 5, 0))
 P.base()
-local RS = game:GetService("RunService")
-local Stats = game:GetService("Stats")
 local M = Enum.Material:GetEnumItems()
 local function count(build)
 	local f = P.reset()

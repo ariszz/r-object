@@ -28,6 +28,7 @@ use crate::output;
 use crate::render::camera::CameraSpec;
 use crate::render::chrome::ClipGuis;
 use crate::render::guis::FrameGuis;
+use crate::render::r_interface::no_window;
 use crate::render::{Background, PartsKey, PendingView, PreparedSky, RenderStats, Renderer, VideoReadback, ViewRequest};
 use crate::scene::load::Document;
 use crate::scene::{self, Playback, Scene};
@@ -301,13 +302,12 @@ fn watched(job: &VideoJob) -> Result<Playback> {
 	watched_with(job, track.as_deref())
 }
 
+/// [`watched`] through `track`, as [`normalize_camera_track`] orders it.
 fn watched_with(job: &VideoJob, track: Option<&[CameraKey]>) -> Result<Playback> {
 	let mut playback = Playback::resolve_source(job.playback.as_ref(), job.playback_file.as_deref(), job.playback_overlay.as_ref(), None)?.unwrap_or_default();
 	if let Some(track) = track.filter(|track| !track.is_empty() && playback.viewer.is_empty()) {
 		let aspect = job.view.width.max(1) as f32 / job.view.height.max(1) as f32;
-		let mut keys: Vec<scene::playback::ViewerKey> = track.iter().map(|key| scene::playback::ViewerKey { at: key.at, cframe: key.cframe, fov: key.fov, aspect }).collect();
-		keys.sort_by(|a, b| a.at.total_cmp(&b.at));
-		playback.viewer = keys;
+		playback.viewer = track.iter().map(|key| scene::playback::ViewerKey { at: key.at, cframe: key.cframe, fov: key.fov, aspect }).collect();
 	}
 	// a clip from one camera: its trails space their points by the distance from it
 	if playback.viewer.is_empty() && playback.trail_eye.is_none() {
@@ -527,7 +527,6 @@ pub(crate) fn nv12_brightness(nv12: &[u8], width: usize, height: usize) -> Brigh
 	if width == 0 || !width.is_multiple_of(2) || !height.is_multiple_of(2) || nv12.len() < pixels + pixels / 2 {
 		return Brightness::default();
 	}
-	use rayon::prelude::*;
 	let (luma, chroma) = nv12.split_at(pixels);
 	// bands of rows, on the thread pool unless a clip's own thread measures: whole-number sums, so the same
 	// however the rows are split
@@ -770,7 +769,7 @@ pub struct OutputProfile {
 	pub repeated: usize,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VideoResult {
 	/// A sheet-first result sent ahead of its clip ([`run_with`]): this file stands in the output folder
@@ -878,7 +877,7 @@ pub(crate) fn ffmpeg_encoders(ffmpeg: &Path) -> Result<Arc<String>> {
 	let mut command = Command::new(ffmpeg);
 	r_object_assets::hide_api_key(&mut command);
 	command.args(["-hide_banner", "-encoders"]).stdin(Stdio::null());
-	hide_console(&mut command);
+	no_window(&mut command);
 	let output = command.output().with_context(|| format!("running {}", ffmpeg.display()))?;
 	let listed = Arc::new(String::from_utf8_lossy(&output.stdout).into_owned());
 	if output.status.success()
@@ -906,9 +905,8 @@ fn ffmpeg_list_file(ffmpeg: &Path) -> Option<PathBuf> {
 /// Readies the ffmpeg clips would use, off the caller's thread: its encoder list (from disk, else
 /// asked), and one short run of it, so the first clip's encoder starts from an executable already
 /// read in. Once a process: the render service does this when it is told a clip is coming
-/// (`r-object service warm`). As every service started, and every dormant copy's successor, it was a
-/// thread, a search of PATH and an ffmpeg started for services that never encoded a clip; a clip that
-/// comes unannounced starts its encoder while its input loads, as before.
+/// (`r-object service warm`), not as it starts, since many a service never encodes a clip; a clip that
+/// comes unannounced starts its encoder while its input loads.
 pub fn warm_ffmpeg() {
 	static ONCE: std::sync::Once = std::sync::Once::new();
 	ONCE.call_once(|| {
@@ -920,7 +918,7 @@ pub fn warm_ffmpeg() {
 				let mut command = Command::new(&ffmpeg);
 				r_object_assets::hide_api_key(&mut command);
 				command.args(["-hide_banner", "-version"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-				hide_console(&mut command);
+				no_window(&mut command);
 				let _ = command.status();
 			})
 			.ok();
@@ -968,7 +966,7 @@ fn nvenc_available(ffmpeg: &Path, width: u32, height: u32) -> bool {
 	command.args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", &format!("color=c=black:s={width}x{height}:r=1"), "-frames:v", "1"]);
 	nvenc_options(&mut command);
 	command.args(["-f", "null", "-"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-	hide_console(&mut command);
+	no_window(&mut command);
 	let works = command.status().is_ok_and(|status| status.success());
 	known.lock().insert(key, works);
 	works
@@ -1027,14 +1025,13 @@ fn x264_in_process(format: VideoFormat) -> Result<bool> {
 	}
 }
 
-fn video_encoder(format: VideoFormat, ffmpeg: &Path, listed: &str, width: u32, height: u32, frames: usize, choice: &str) -> Result<&'static str> {
+fn video_encoder(format: VideoFormat, ffmpeg: &Path, listed: &str, width: u32, height: u32, choice: &str) -> Result<&'static str> {
 	let preferred = pick_encoder(format, listed).with_context(|| format!("{} has no encoder for {format:?}", ffmpeg.display()))?;
 	if format != VideoFormat::Mp4 {
 		return Ok(preferred);
 	}
 	// libx264's fast preset beats NVENC here at every size measured (4K, 240 frames: 968 against 1,324
 	// ms; 1080p clips 122-153 against 296-341 ms): hardware only when asked for
-	let _ = frames;
 	let hardware = match choice {
 		"auto" | "x264" => false,
 		"libx264" => return listed.lines().any(|line| line.split_whitespace().nth(1) == Some("libx264")).then_some("libx264").context("ffmpeg has no libx264 encoder"),
@@ -1248,7 +1245,7 @@ impl<'a> Builder<'a> {
 
 	/// [`Builder::scene_with`] reusing the untouched roots' entries as `reuse` says (`Check`: and the
 	/// whole extraction compared with it, an error where they differ).
-	fn scene_checked<'s>(&'s self, time: f32, kept: Option<&Mutex<Vec<Kept<'s>>>>, reuse: SceneReuse, with_history: bool) -> Result<(Scene, FrameTiming)> {
+	fn scene_checked<'s>(&'s self, time: f32, kept: Option<&Mutex<Vec<Kept<'s>>>>, reuse: Reuse, with_history: bool) -> Result<(Scene, FrameTiming)> {
 		let started = Instant::now();
 		let taken = kept.and_then(|kept| take_kept(kept, time));
 		let resolved_for = |document: &Document, earlier: Option<scene::playback::Resolved<'s>>| -> Result<scene::playback::Resolved<'s>> {
@@ -1291,7 +1288,7 @@ impl<'a> Builder<'a> {
 		let resolved = resolved_for(&document, earlier)?;
 		// Initialize RootReuse on the unmutated base document before apply_state so every thread
 		// builds the exact same stretch and leaf-part index regardless of which frame it starts on.
-		if self.lit.is_none() && kept.is_some() && reuse != SceneReuse::Off && roots.is_none() {
+		if self.lit.is_none() && kept.is_some() && reuse != Reuse::Off && roots.is_none() {
 			roots = Some(scene::extract::RootReuse::new(&document, &resolved.touched()));
 		}
 		// a document whose state failed half-way is dropped, not reused
@@ -1306,16 +1303,12 @@ impl<'a> Builder<'a> {
 				scene
 			}
 			// the roots no moment changes extracted once for this document (kept with it)
-			None if kept.is_some() && reuse != SceneReuse::Off => {
+			None if kept.is_some() && reuse != Reuse::Off => {
 				let roots = roots.get_or_insert_with(|| scene::extract::RootReuse::new(&document, &resolved.touched()));
 				let scene = scene::extract::extract_reusing(&document, roots, &undo);
-				if reuse == SceneReuse::Check {
+				if reuse == Reuse::Check {
 					let whole = scene::extract::extract(&document);
 					if scene != whole {
-						if let Some(dir) = std::env::var_os("R_OBJECT_SCENE_REUSE_DUMP") {
-							let _ = std::fs::write(Path::new(&dir).join("reused.txt"), format!("{scene:#?}"));
-							let _ = std::fs::write(Path::new(&dir).join("whole.txt"), format!("{whole:#?}"));
-						}
 						bail!("R_OBJECT_SCENE_REUSE=check: the scene at {time} s with {} of {} roots extracted once differs from the whole extraction", roots.count(), document.roots.len());
 					}
 				}
@@ -1527,40 +1520,34 @@ fn take_kept<'s>(kept: &Mutex<Vec<Kept<'s>>>, time: f32) -> Option<Kept<'s>> {
 	Some(list.swap_remove(best))
 }
 
-/// Whether a clip's frames reuse the extraction of the roots its playback never changes
-/// (`R_OBJECT_SCENE_REUSE`: `off`, or `check`: compare every frame's scene with its whole extraction).
+/// What [`scene_reuse`] and [`frame_reuse`] are set to.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum SceneReuse {
+enum Reuse {
 	On,
 	Off,
 	Check,
 }
 
-fn scene_reuse() -> SceneReuse {
-	static REUSE: OnceLock<SceneReuse> = OnceLock::new();
+/// Whether a clip's frames reuse the extraction of the roots its playback never changes
+/// (`R_OBJECT_SCENE_REUSE`: `off`, or `check`: compare every frame's scene with its whole extraction).
+fn scene_reuse() -> Reuse {
+	static REUSE: OnceLock<Reuse> = OnceLock::new();
 	*REUSE.get_or_init(|| match std::env::var("R_OBJECT_SCENE_REUSE").as_deref() {
-		Ok("off") => SceneReuse::Off,
-		Ok("check") => SceneReuse::Check,
-		_ => SceneReuse::On,
+		Ok("off") => Reuse::Off,
+		Ok("check") => Reuse::Check,
+		_ => Reuse::On,
 	})
 }
 
 /// Whether a frame whose scene and camera are the frame before's ([`same_scene`]) is that frame's image
 /// again, not drawn (`R_OBJECT_FRAME_REUSE`: `off`, or `check`: drawn all the same and its pixels compared
 /// with the frame before's, an error where they differ).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum FrameReuse {
-	On,
-	Off,
-	Check,
-}
-
-fn frame_reuse() -> FrameReuse {
-	static REUSE: OnceLock<FrameReuse> = OnceLock::new();
+fn frame_reuse() -> Reuse {
+	static REUSE: OnceLock<Reuse> = OnceLock::new();
 	*REUSE.get_or_init(|| match std::env::var("R_OBJECT_FRAME_REUSE").as_deref() {
-		Ok("off") => FrameReuse::Off,
-		Ok("check") => FrameReuse::Check,
-		_ => FrameReuse::On,
+		Ok("off") => Reuse::Off,
+		Ok("check") => Reuse::Check,
+		_ => Reuse::On,
 	})
 }
 
@@ -1577,12 +1564,12 @@ pub fn check_scene_reuse(job: &VideoJob, scenes: &SceneCache, times: &[f32]) -> 
 	let (mut whole_ms, mut reused_ms) = (0.0, 0.0);
 	for &time in times {
 		let started = Instant::now();
-		let _ = builder.scene_checked(time, Some(&held), SceneReuse::Off, true)?;
+		let _ = builder.scene_checked(time, Some(&held), Reuse::Off, true)?;
 		whole_ms += started.elapsed().as_secs_f64() * 1000.0;
 		let started = Instant::now();
-		let _ = builder.scene_checked(time, Some(&held), SceneReuse::On, true)?;
+		let _ = builder.scene_checked(time, Some(&held), Reuse::On, true)?;
 		reused_ms += started.elapsed().as_secs_f64() * 1000.0;
-		builder.scene_checked(time, Some(&held), SceneReuse::Check, true)?;
+		builder.scene_checked(time, Some(&held), Reuse::Check, true)?;
 	}
 	let kept = held.lock();
 	let (reused, roots) = kept.iter().find_map(|kept| kept.roots.as_ref().zip(kept.document.as_ref()).map(|(roots, document)| (roots.count(), document.roots.len()))).unwrap_or((0, 0));
@@ -1639,9 +1626,7 @@ const EARLY_HELPERS_MIN_REMAINING: usize = 16;
 /// Whether a clip has room for its early helpers: no other clip is making scenes in this process, and more
 /// than [`EARLY_HELPERS_FREE`] of memory is free. Where free memory is not known (`free` none: off Windows,
 /// [`crate::available_memory`]) memory holds them back no more than it holds a job back there (docs/service.md
-/// "Memory admission and concurrency limits": no floors, queues or caps), so a clip there starts them by its frames' times alone;
-/// taken as short of memory, it never started one, and its producer made every scene alone until the draws
-/// ran dry.
+/// "Memory admission and concurrency limits": no floors, queues or caps), so a clip there starts them by its frames' times alone.
 fn early_helpers_roomy(free: Option<u64>, others: usize) -> bool {
 	others == 0 && free.is_none_or(|free| free > EARLY_HELPERS_FREE)
 }
@@ -1833,12 +1818,6 @@ fn spread(frames: usize, count: usize) -> Vec<usize> {
 	let mut indices: Vec<usize> = (0..count).map(|index| ((index as f64 * (frames - 1) as f64) / (count - 1) as f64).round() as usize).collect();
 	indices.dedup();
 	indices
-}
-
-/// Whether two frames' cameras are the same (their specs, as JSON: a camera track's keys and an orbit's
-/// fitted values alike).
-fn same_camera(a: &CameraSpec, b: &CameraSpec) -> bool {
-	serde_json::to_string(a).ok().is_some_and(|a| serde_json::to_string(b).ok().is_some_and(|b| a == b))
 }
 
 /// Every frame's camera, and the box they frame.
@@ -2263,7 +2242,7 @@ impl Encoder {
 				let ffmpeg = ffmpeg.context("no ffmpeg")?;
 				let listed = ffmpeg_encoders(ffmpeg)?;
 				let choice = std::env::var("R_OBJECT_VIDEO_ENCODER").unwrap_or_else(|_| "auto".into());
-				let name = video_encoder(format, ffmpeg, &listed, width, height, frames, &choice)?;
+				let name = video_encoder(format, ffmpeg, &listed, width, height, &choice)?;
 				let target = out.join(format.file_name());
 				let temporary = crate::output::temporary_of(&target);
 				let rate = format!("{}", (fps * 1000.0).round() / 1000.0);
@@ -2418,7 +2397,8 @@ impl Encoder {
 			result
 		};
 		let mut pending_mp4 = None;
-		let name = match self {
+		let name = self.name();
+		match self {
 			#[cfg(r_object_x264)]
 			Encoder::X264 { mut encoder, mut mp4, sei, temporary, target, defer_finish } => {
 				let mut flush_ms = 0.0;
@@ -2463,7 +2443,6 @@ impl Encoder {
 						return Err(error);
 					}
 				}
-				"x264".into()
 			}
 			Encoder::Nvenc { mut encoder, mut mp4, temporary, target, defer_finish } => {
 				let written = (|| -> Result<Option<crate::mp4::Mp4Writer>> {
@@ -2493,13 +2472,11 @@ impl Encoder {
 						return Err(error);
 					}
 				}
-				"nvenc".into()
 			}
 			Encoder::Frames { dir, width, height } => {
 				for (index, frame) in receiver.into_iter().enumerate() {
 					consume(frame, &mut |rgba, _| output::write_png(&dir.join(format!("{index:04}.png")), width, height, rgba, true))?;
 				}
-				"png".into()
 			}
 			Encoder::Apng { mut writer, temporary, target } => {
 				let mut finish_ms = 0.0;
@@ -2523,7 +2500,6 @@ impl Encoder {
 					return Err(error);
 				}
 				std::fs::rename(&temporary, &target).with_context(|| format!("writing {}", target.display()))?;
-				"apng".into()
 			}
 			Encoder::Ffmpeg { mut child, input, errors, temporary, target, name, .. } => {
 				let mut stdin: Box<dyn Write> = match input {
@@ -2551,9 +2527,8 @@ impl Encoder {
 					bail!("ffmpeg ({name}) failed: {}{}", errors.trim().lines().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" / "), broken.map(|error| format!(" / {error:#}")).unwrap_or_default());
 				}
 				std::fs::rename(&temporary, &target).with_context(|| format!("writing {}", target.display()))?;
-				name
 			}
-		};
+		}
 		Ok(EncodedVideo { name, profile, thumbnails: kept, brightness, readback_ms, copies: copies.finish(), pending_mp4 })
 	}
 }
@@ -2579,24 +2554,14 @@ pub(crate) fn encoder_input(_: &mut Command) -> Option<std::fs::File> {
 	None
 }
 
-#[cfg(windows)]
-fn hide_console(command: &mut Command) {
-	use std::os::windows::process::CommandExt;
-	const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-	command.creation_flags(CREATE_NO_WINDOW);
-}
-
-#[cfg(not(windows))]
-fn hide_console(_: &mut Command) {}
-
 /// The encoder below the draws: libx264's threads otherwise took the cores the draws' threads needed
 /// (eight clips at once: every frame's recording 2.3 -> 4.8 ms). Its output is the same whatever
-/// gets the CPU first. Without a window too, as [`hide_console`] (one call sets both).
+/// gets the CPU first. Without a window too, as [`no_window`] (one call sets both).
 #[cfg(windows)]
 pub(crate) fn below_normal(command: &mut Command) {
 	use std::os::windows::process::CommandExt;
-	const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-	command.creation_flags(CREATE_NO_WINDOW | windows_sys::Win32::System::Threading::BELOW_NORMAL_PRIORITY_CLASS);
+	use windows_sys::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW};
+	command.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
 }
 
 #[cfg(not(windows))]
@@ -2840,6 +2805,24 @@ fn run_admitted(
 
 	let encoder = encoder.take();
 
+	// what the sheet's early answer and the clip's own say alike
+	let common = || VideoResult {
+		input: if Path::new(&job.input).is_file() { std::path::absolute(&job.input).map_or_else(|_| job.input.clone(), |path| path.display().to_string()) } else { job.input.clone() },
+		playback: job.playback_file.as_deref().map(|file| std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf())),
+		video: out.join(format.file_name()),
+		out: out.clone(),
+		format,
+		width: view.width,
+		height: view.height,
+		frames: count,
+		fps: job.fps,
+		start: job.start,
+		duration: job.duration,
+		speed: job.speed,
+		seconds: count as f32 / job.fps,
+		framed: framed.map(|(min, max)| [min.into(), max.into()]),
+		..Default::default()
+	};
 	let sheet_frames = spread(count, job.sheet);
 	let mut warned_r_interface = std::collections::HashSet::new();
 	let mut sent = false;
@@ -2869,44 +2852,22 @@ fn run_admitted(
 		let mut early_warnings = warnings.clone();
 		let mut early_warnings_seen: std::collections::HashSet<String, foldhash::fast::RandomState> = early_warnings.iter().cloned().collect();
 		for warning in &first.warnings {
-			if !early_warnings_seen.contains(warning) {
-				early_warnings_seen.insert(warning.clone());
-				early_warnings.push(warning.clone());
-			}
+			push_unseen(&mut early_warnings_seen, &mut early_warnings, warning);
 		}
 		let early_timings = VideoTimings { load_ms: timings.load_ms, framing_ms: timings.framing_ms, sheet_ms: ahead.elapsed().as_secs_f64() * 1000.0, total_ms: started.elapsed().as_secs_f64() * 1000.0, ..Default::default() };
 		early(&VideoResult {
 			pending: Some(pending.clone()),
 			output_profile: None,
-			input: if Path::new(&job.input).is_file() { std::path::absolute(&job.input).map_or_else(|_| job.input.clone(), |path| path.display().to_string()) } else { job.input.clone() },
-			playback: job.playback_file.as_deref().map(|file| std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf())),
-			video: out.join(format.file_name()),
-			out: out.clone(),
-			format,
 			encoder: encoder.name(),
 			sheet: Some(sheet),
-			width: view.width,
-			height: view.height,
-			frames: count,
-			fps: job.fps,
-			start: job.start,
-			duration: job.duration,
-			speed: job.speed,
-			seconds: count as f32 / job.fps,
 			moments: sheet_frames.iter().zip(&first.particles).map(|(&frame, &particles)| Moment { time: times[frame], frame, particles }).collect(),
-			framed: framed.map(|(min, max)| [min.into(), max.into()]),
 			views: first.view.iter().map(|image| ViewResult { name: job.name.clone(), ..image.clone() }).collect(),
 			stats: early_stats,
 			guis: first.guis.clone(),
-			weightless: Default::default(),
-			lint: Default::default(),
-			counts: Default::default(),
-			frame_stats: Vec::new(),
 			lines: vec![format!("sheet first: the clip, every frame's brightness, the lints and the counts over every frame follow in summary.json; {} stands in the folder until then", PENDING_FILE)],
 			warnings: early_warnings,
 			timings: early_timings,
-			copies: Vec::new(),
-			audio: None,
+			..common()
 		});
 		sent = true;
 	}
@@ -2993,23 +2954,20 @@ fn run_admitted(
 					profile.gui_upload_ms += upload_ms;
 					let mut request = view.clone();
 					request.camera = cameras[index].clone();
-					for warning in gui_warnings {
-						if !warnings_seen.contains(&warning) {
-							warnings_seen.insert(warning.clone());
-							warnings.push(warning);
-						}
+					for warning in &gui_warnings {
+						push_unseen(&mut warnings_seen, &mut warnings, warning);
 					}
 					// the frame before's image again: the same scene under the same camera (a sheet frame drawn
 					// for its thumbnail)
 					let sheet = sheet_frames.contains(&index);
-					let repeats = reuse != FrameReuse::Off && !sheet && index > 0 && same_camera(&cameras[index], &cameras[index - 1]) && last.as_ref().is_some_and(|(last, kept)| *kept && same_scene(last, &scene));
+					let repeats = reuse != Reuse::Off && !sheet && index > 0 && cameras[index].key() == cameras[index - 1].key() && last.as_ref().is_some_and(|(last, kept)| *kept && same_scene(last, &scene));
 					if let Some((earlier, _)) = last.take()
 						&& lint_sender.send(earlier).is_err()
 					{
 						bail!("the lint thread stopped");
 					}
 					profile.repeated += usize::from(repeats);
-					if repeats && reuse == FrameReuse::On {
+					if repeats && reuse == Reuse::On {
 						drop((sky, guis, gui_skipped));
 						particles_per_frame[index] = particles_per_frame[index - 1];
 						timing.prepare_ms = 0.0;
@@ -3018,10 +2976,7 @@ fn run_admitted(
 						timing.repeated = true;
 						frame_timings.push(timing);
 						for warning in &scene.warnings {
-							if !warnings_seen.contains(warning) {
-								warnings_seen.insert(warning.clone());
-								warnings.push(warning.clone());
-							}
+							push_unseen(&mut warnings_seen, &mut warnings, warning);
 						}
 						last = Some((scene, true));
 						let encoder_start = Instant::now();
@@ -3037,7 +2992,7 @@ fn run_admitted(
 					// admitted within the GPU's free memory until submitted (a count of draws at once made clips
 					// wait: four slots held through eight clips' CPU work cost each ~1 s)
 					// what the clip keeps from frame to frame while the camera holds still (render::ClipKept)
-					let keep = cameras.get(index + 1).is_some_and(|next| same_camera(next, &cameras[index]));
+					let keep = cameras.get(index + 1).is_some_and(|next| next.key() == cameras[index].key());
 					// prepared apart (the next frame's preparation beside this one's commands): drawn in this process
 					// without a GPU gate, a scene drawn as it is (not a ViewportFrame's copy, not a live one)
 					let apart = |scene: &Scene| gpu.is_none() && !crate::render::Renderer::draws_apart(scene) && !scene.live;
@@ -3056,7 +3011,7 @@ fn run_admitted(
 							let Ok(built) = scene_receiver.try_recv() else { return };
 							// a frame that may be this one again is left to the draws' repeat (same scene, same camera)
 							let ready = match &built {
-								Ok(((next_scene, ..), _)) => apart(next_scene) && !(reuse != FrameReuse::Off && same_camera(next_camera, &cameras[index]) && same_scene(&scene, next_scene)),
+								Ok(((next_scene, ..), _)) => apart(next_scene) && !(reuse != Reuse::Off && next_camera.key() == cameras[index].key() && same_scene(&scene, next_scene)),
 								Err(_) => false,
 							};
 							if !ready {
@@ -3097,21 +3052,15 @@ fn run_admitted(
 						stats.particles_max_at = times[index];
 					}
 					let complete = frame_stats.missing.is_empty() && !frame_stats.any_missing;
-					for missing in frame_stats.missing {
-						if !missing_seen.contains(&missing) {
-							missing_seen.insert(missing.clone());
-							stats.missing.push(missing);
-						}
+					for missing in &frame_stats.missing {
+						push_unseen(&mut missing_seen, &mut stats.missing, missing);
 					}
 					for warning in frame_stats.warnings.iter().chain(scene.warnings.iter()) {
-						if !warnings_seen.contains(warning) {
-							warnings_seen.insert(warning.clone());
-							warnings.push(warning.clone());
-						}
+						push_unseen(&mut warnings_seen, &mut warnings, warning);
 					}
 					// a frame drawn with an asset missing is not repeated: the asset may be there for the next
-					let keep = reuse != FrameReuse::Off && complete;
-					if reuse == FrameReuse::Off {
+					let keep = reuse != Reuse::Off && complete;
+					if reuse == Reuse::Off {
 						if lint_sender.send(scene).is_err() {
 							bail!("the lint thread stopped");
 						}
@@ -3224,23 +3173,9 @@ fn run_admitted(
 	let result = VideoResult {
 		pending: None,
 		output_profile: std::env::var_os("R_OBJECT_VIDEO_PROFILE").map(|_| profile),
-		input: if Path::new(&job.input).is_file() { std::path::absolute(&job.input).map_or_else(|_| job.input.clone(), |path| path.display().to_string()) } else { job.input.clone() },
-		playback: job.playback_file.as_deref().map(|file| std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf())),
-		video: out.join(format.file_name()),
-		out: out.clone(),
-		format,
 		encoder: encoded,
 		sheet,
-		width: view.width,
-		height: view.height,
-		frames: count,
-		fps: job.fps,
-		start: job.start,
-		duration: job.duration,
-		speed: job.speed,
-		seconds: count as f32 / job.fps,
 		moments,
-		framed: framed.map(|(min, max)| [min.into(), max.into()]),
 		views: first_view.into_iter().collect(),
 		stats,
 		guis: gui_report,
@@ -3253,12 +3188,21 @@ fn run_admitted(
 		timings,
 		copies,
 		audio,
+		..common()
 	};
 	output::write_json_atomic(&out.join("summary.json"), &result, true)?;
 	if sent {
 		std::fs::remove_file(&pending).with_context(|| format!("removing {}", pending.display()))?;
 	}
 	Ok(result)
+}
+
+/// Adds `text` to `list` unless `seen` has it (asked for every frame: only a new one is copied).
+fn push_unseen(seen: &mut std::collections::HashSet<String, foldhash::fast::RandomState>, list: &mut Vec<String>, text: &str) {
+	if !seen.contains(text) {
+		seen.insert(text.to_string());
+		list.push(text.to_string());
+	}
 }
 
 /// What the sheet's moments drew ahead of the clip ([`run_with`]).
@@ -3346,13 +3290,12 @@ fn thumbnail_size(width: u32, height: u32) -> (u32, u32) {
 	(tile_width, tile_height)
 }
 
-/// The frames on one image, each under its label, at most 480 pixels wide each.
-fn contact_sheet(tiles: &[(String, &[u8])], width: u32, height: u32, transparent: bool) -> (Vec<u8>, u32, u32) {
+/// The frames on one image, each under its label, all `tile_width` x `tile_height` pixels ([`thumbnail_size`]).
+fn contact_sheet(tiles: &[(String, &[u8])], tile_width: u32, tile_height: u32, transparent: bool) -> (Vec<u8>, u32, u32) {
 	const LABEL: u32 = 24;
 	const GAP: u32 = 4;
 	let columns = sheet_columns(tiles.len()) as u32;
 	let rows = (tiles.len() as u32).div_ceil(columns);
-	let (tile_width, tile_height) = thumbnail_size(width, height);
 	let (sheet_width, sheet_height) = (columns * tile_width + (columns + 1) * GAP, rows * (tile_height + LABEL) + (rows + 1) * GAP);
 	let mut sheet = vec![0u8; (sheet_width * sheet_height * 4) as usize];
 	for pixel in sheet.chunks_exact_mut(4) {
@@ -3364,13 +3307,10 @@ fn contact_sheet(tiles: &[(String, &[u8])], width: u32, height: u32, transparent
 		let top = GAP + row * (tile_height + LABEL + GAP);
 		fill(&mut sheet, sheet_width, left, top, tile_width, LABEL, [29, 32, 39]);
 		draw_text(&mut sheet, sheet_width, left + 6, top + 5, label, [230, 230, 230]);
-		// the clip's thumbnails are of the tiles' size already: taken as they are (downscaling one to its
-		// own size changes only the colour of pixels of alpha 0, which the tile does not show)
-		let thumbnail = if (width, height) == (tile_width, tile_height) { std::borrow::Cow::Borrowed(*rgba) } else { std::borrow::Cow::Owned(downscale(rgba, width, height, tile_width, tile_height)) };
 		for y in 0..tile_height {
 			for x in 0..tile_width {
 				let source = ((y * tile_width + x) * 4) as usize;
-				let pixel = &thumbnail[source..source + 4];
+				let pixel = &rgba[source..source + 4];
 				// a transparent frame over a checkerboard
 				let under = if transparent && ((x / 8 + y / 8) % 2 == 0) { [42u32, 45, 53] } else { [33, 36, 43] };
 				let alpha = pixel[3] as u32;
@@ -3479,6 +3419,41 @@ fn draw_text(image: &mut [u8], image_width: u32, left: u32, top: u32, text: &str
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::render::fixture_state::offline_renderer;
+
+	/// A second of `input` as ten PNG frames, without a sheet or a playback.
+	fn clip(input: &str) -> VideoJob {
+		VideoJob {
+			input: input.into(),
+			select: None,
+			out: None,
+			view: ViewRequest::default(),
+			name: default_name(),
+			playback: None,
+			playback_file: None,
+			playback_overlay: None,
+			start: 0.0,
+			duration: 1.0,
+			fps: 10.0,
+			speed: 1.0,
+			times: None,
+			orbit: 0.0,
+			format: VideoFormat::Png,
+			sheet: 0,
+			materials_from: None,
+			lighting_from: None,
+			map: None,
+			frame: None,
+			focus: None,
+			ffmpeg: None,
+			camera_track: None,
+			keep_default_camera: false,
+			sheet_first: false,
+			copies: Vec::new(),
+			relative_to: None,
+			nvenc: None,
+		}
+	}
 
 	/// A clip's early helpers wait for memory only where free memory is known: where it is not (off
 	/// Windows) the frames' times and the other clips decide, so a clip there gets its helpers too.
@@ -3504,36 +3479,7 @@ mod tests {
 		model.child(attachment, InstanceBuilder::new("ParticleEmitter").with_property("Rate", 30.0f32));
 		let bytes = model.to_rbxm().unwrap();
 		let playback = crate::scene::Playback { tweens: vec![crate::scene::playback::spec::tween("Lighting.ExposureCompensation=-2@0+1").unwrap()], ..Default::default() };
-		let job = VideoJob {
-			input: "glow.rbxm".into(),
-			select: None,
-			out: None,
-			view: ViewRequest::default(),
-			name: default_name(),
-			playback: Some(playback),
-			playback_file: None,
-			playback_overlay: None,
-			start: 0.0,
-			duration: 1.0,
-			fps: 10.0,
-			speed: 1.0,
-			times: None,
-			orbit: 0.0,
-			format: VideoFormat::Png,
-			sheet: 0,
-			materials_from: None,
-			lighting_from: None,
-			map: None,
-			frame: None,
-			focus: None,
-			ffmpeg: None,
-			camera_track: None,
-			keep_default_camera: false,
-			sheet_first: false,
-			copies: Vec::new(),
-			relative_to: None,
-			nvenc: None,
-		};
+		let job = VideoJob { playback: Some(playback), ..clip("glow.rbxm") };
 		let scenes = SceneCache::default();
 		let builder = Builder::new(|| Ok(bytes.clone()), &job, &scenes).unwrap();
 		assert!(builder.lit.is_some(), "only the Lighting changes: one scene for the clip");
@@ -3573,34 +3519,9 @@ mod tests {
 		model.part(&PartSpec::default());
 		let bytes = model.to_rbxm().unwrap();
 		let job = |playback: serde_json::Value, lighting_from: Option<&str>| VideoJob {
-			input: "model.rbxm".into(),
-			select: None,
-			out: None,
-			view: ViewRequest::default(),
-			name: default_name(),
 			playback: Some(serde_json::from_value(playback).unwrap()),
-			playback_file: None,
-			playback_overlay: None,
-			start: 0.0,
-			duration: 1.0,
-			fps: 10.0,
-			speed: 1.0,
-			times: None,
-			orbit: 0.0,
-			format: VideoFormat::Png,
-			sheet: 0,
-			materials_from: None,
 			lighting_from: lighting_from.map(str::to_string),
-			map: None,
-			frame: None,
-			focus: None,
-			ffmpeg: None,
-			camera_track: None,
-			keep_default_camera: false,
-			sheet_first: false,
-			copies: Vec::new(),
-			relative_to: None,
-			nvenc: None,
+			..clip("model.rbxm")
 		};
 		let scenes = SceneCache::default();
 		let clouds_at = |job: &VideoJob, times: &[f32]| -> Vec<Option<crate::scene::environment::Clouds>> {
@@ -3654,36 +3575,7 @@ mod tests {
 			actions: vec![crate::scene::playback::spec::parent("Link.Effect=@0").unwrap(), crate::scene::playback::spec::parent("Link.Effect=Link@0.5").unwrap()],
 			..Default::default()
 		};
-		let job = VideoJob {
-			input: "link.rbxm".into(),
-			select: None,
-			out: None,
-			view: ViewRequest::default(),
-			name: default_name(),
-			playback: Some(playback),
-			playback_file: None,
-			playback_overlay: None,
-			start: 0.0,
-			duration: 1.0,
-			fps: 10.0,
-			speed: 1.0,
-			times: None,
-			orbit: 0.0,
-			format: VideoFormat::Png,
-			sheet: 0,
-			materials_from: None,
-			lighting_from: None,
-			map: None,
-			frame: None,
-			focus: None,
-			ffmpeg: None,
-			camera_track: None,
-			keep_default_camera: false,
-			sheet_first: false,
-			copies: Vec::new(),
-			relative_to: None,
-			nvenc: None,
-		};
+		let job = VideoJob { playback: Some(playback), ..clip("link.rbxm") };
 		let scenes = SceneCache::default();
 		let builder = Builder::new(|| Ok(bytes.clone()), &job, &scenes).unwrap();
 		let first = builder.scene_at(0.0).unwrap();
@@ -3710,11 +3602,8 @@ mod tests {
 	fn a_sheet_first_clip_answers_with_its_sheet_and_draws_the_same_files() {
 		use crate::scene::build::{ModelBuilder, PartSpec};
 		use rbx_dom_weak::InstanceBuilder;
-		let state = std::env::temp_dir().join(format!("r-object-sheet-first-test-{}", std::process::id()));
-		std::fs::create_dir_all(&state).unwrap();
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(&state) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (fixture, renderer) = offline_renderer("sheet-first");
+		let state = fixture.path();
 		let mut model = ModelBuilder::new("Glow");
 		let part = model.part(&PartSpec::default());
 		let attachment = model.child(part, InstanceBuilder::new("Attachment"));
@@ -3722,34 +3611,13 @@ mod tests {
 		let input = state.join("glow.rbxm");
 		std::fs::write(&input, model.to_rbxm().unwrap()).unwrap();
 		let job = |out: &str, sheet_first: bool| VideoJob {
-			input: input.display().to_string(),
-			select: None,
 			out: Some(state.join(out)),
 			view: ViewRequest { width: 96, height: 64, ..Default::default() },
-			name: default_name(),
-			playback: None,
-			playback_file: None,
-			playback_overlay: None,
-			start: 0.0,
-			duration: 1.0,
 			fps: 8.0,
-			speed: 1.0,
-			times: None,
 			orbit: 90.0,
-			format: VideoFormat::Png,
 			sheet: 4,
-			materials_from: None,
-			lighting_from: None,
-			map: None,
-			frame: None,
-			focus: None,
-			ffmpeg: None,
-			camera_track: None,
-			keep_default_camera: false,
 			sheet_first,
-			copies: Vec::new(),
-			relative_to: None,
-			nvenc: None,
+			..clip(&input.display().to_string())
 		};
 		let scenes = SceneCache::default();
 		let plain = run(&renderer, &scenes, &job("plain", true), None).unwrap();
@@ -3771,8 +3639,6 @@ mod tests {
 			assert!(read("plain", &name) == read("first", &name), "{name}");
 		}
 		assert_eq!(plain.frame_stats, first.frame_stats);
-		drop(renderer);
-		let _ = std::fs::remove_dir_all(&state);
 	}
 
 	#[test]
@@ -3782,48 +3648,25 @@ mod tests {
 			eprintln!("skipped: no ffmpeg");
 			return;
 		};
-		let state = std::env::temp_dir().join(format!("r-object-copy-test-{}", std::process::id()));
-		std::fs::create_dir_all(&state).unwrap();
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(&state) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (fixture, renderer) = offline_renderer("copy");
+		let state = fixture.path();
 		let mut model = ModelBuilder::new("Block");
 		model.part(&PartSpec::default());
 		let input = state.join("block.rbxm");
 		std::fs::write(&input, model.to_rbxm().unwrap()).unwrap();
 		let (good, bad) = (state.join("copy").join("small.mp4"), state.join("bad.mp4"));
 		let job = VideoJob {
-			input: input.display().to_string(),
-			select: None,
 			out: Some(state.join("clip")),
 			view: ViewRequest { width: 96, height: 64, ..Default::default() },
-			name: default_name(),
-			playback: None,
-			playback_file: None,
-			playback_overlay: None,
-			start: 0.0,
-			duration: 1.0,
 			fps: 9.0,
-			speed: 1.0,
-			times: None,
 			orbit: 90.0,
 			format: VideoFormat::Mp4,
-			sheet: 0,
-			materials_from: None,
-			lighting_from: None,
-			map: None,
-			frame: None,
-			focus: None,
 			ffmpeg: Some(ffmpeg.clone()),
-			camera_track: None,
-			keep_default_camera: false,
-			sheet_first: false,
 			copies: vec![
 				VideoCopy { file: good.clone(), args: ["-vf", "scale=48:32", "-c:v", "mpeg4", "-q:v", "5"].map(String::from).to_vec() },
 				VideoCopy { file: bad.clone(), args: ["-c:v", "no_such_encoder"].map(String::from).to_vec() },
 			],
-			relative_to: None,
-			nvenc: None,
+			..clip(&input.display().to_string())
 		};
 		let result = run(&renderer, &SceneCache::default(), &job, None).unwrap();
 		assert!(result.video.is_file(), "the clip is written whatever its copies do");
@@ -3831,15 +3674,13 @@ mod tests {
 		assert!(result.copies[0].written && good.is_file(), "{:?}", result.copies[0]);
 		assert!(!result.copies[1].written && !bad.exists() && result.copies[1].error.as_deref().is_some_and(|error| error.contains("no_such_encoder")), "{:?}", result.copies[1]);
 		assert!(result.warnings.iter().any(|warning| warning.contains("bad.mp4 not written")));
-		let leftovers: Vec<_> = std::fs::read_dir(&state).unwrap().chain(std::fs::read_dir(state.join("copy")).unwrap()).flatten().filter(|entry| entry.file_name().to_string_lossy().contains(".tmp")).collect();
+		let leftovers: Vec<_> = std::fs::read_dir(state).unwrap().chain(std::fs::read_dir(state.join("copy")).unwrap()).flatten().filter(|entry| entry.file_name().to_string_lossy().contains(".tmp")).collect();
 		assert!(leftovers.is_empty(), "no partial file left: {leftovers:?}");
 		let probe = ffmpeg.with_file_name(if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" });
 		if probe.is_file() {
 			let output = Command::new(&probe).args(["-v", "error", "-count_frames", "-select_streams", "v", "-show_entries", "stream=nb_read_frames,width,height", "-of", "csv=p=0"]).arg(&good).output().unwrap();
 			assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), format!("48,32,{}", result.frames));
 		}
-		drop(renderer);
-		let _ = std::fs::remove_dir_all(&state);
 	}
 
 	/// A ForceField's texture moves with the moment alone: no frame of one is the frame before again.
@@ -3869,11 +3710,8 @@ mod tests {
 		// emitter, each frame its own
 		use crate::scene::build::{ModelBuilder, PartSpec};
 		use rbx_dom_weak::{InstanceBuilder, types::Content};
-		let state = std::env::temp_dir().join(format!("r-object-frame-reuse-test-{}", std::process::id()));
-		std::fs::create_dir_all(&state).unwrap();
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(&state) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (fixture, renderer) = offline_renderer("frame-reuse");
+		let state = fixture.path();
 		// the emitter's own texture: the default one is Studio's, which a machine without Studio lacks
 		let sprite = state.join("sprite.png");
 		crate::output::write_png(&sprite, 4, 4, &[255; 64], true).unwrap();
@@ -3890,34 +3728,11 @@ mod tests {
 			input
 		};
 		let job = |input: &Path, out: &str| VideoJob {
-			input: input.display().to_string(),
-			select: None,
 			out: Some(state.join(out)),
 			view: ViewRequest { width: 128, height: 64, ..Default::default() },
-			name: default_name(),
-			playback: None,
-			playback_file: None,
-			playback_overlay: None,
-			start: 0.0,
-			duration: 1.0,
 			fps: 12.0,
-			speed: 1.0,
-			times: None,
-			orbit: 0.0,
-			format: VideoFormat::Png,
 			sheet: 3,
-			materials_from: None,
-			lighting_from: None,
-			map: None,
-			frame: None,
-			focus: None,
-			ffmpeg: None,
-			camera_track: None,
-			keep_default_camera: false,
-			sheet_first: false,
-			copies: Vec::new(),
-			relative_to: None,
-			nvenc: None,
+			..clip(&input.display().to_string())
 		};
 		let scenes = SceneCache::default();
 		let read = |dir: &str, frame: usize| std::fs::read(state.join(dir).join(format!("frames/{frame:04}.png"))).unwrap();
@@ -3930,8 +3745,6 @@ mod tests {
 		let glowing = run(&renderer, &scenes, &job(&write("glow.rbxm", true), "glow"), None).unwrap();
 		let distinct: std::collections::HashSet<Vec<u8>> = (0..glowing.frames).map(|frame| read("glow", frame)).collect();
 		assert!(distinct.len() > glowing.frames / 2, "an emitting clip's frames are drawn: {} distinct of {}", distinct.len(), glowing.frames);
-		drop(renderer);
-		let _ = std::fs::remove_dir_all(&state);
 	}
 
 	/// A terrain's water and grass move with no playback: a clip draws them anew in every frame, and land alone but once.
@@ -4113,11 +3926,8 @@ mod tests {
 	fn a_camera_riding_a_moving_part_draws_none_of_it_between_recorded_frames() {
 		use crate::scene::build::{ModelBuilder, PartSpec};
 		use glam::{Affine3A, Quat};
-		let state = std::env::temp_dir().join(format!("r-object-camera-rides-part-{}", std::process::id()));
-		std::fs::create_dir_all(&state).unwrap();
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(&state) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (fixture, renderer) = offline_renderer("camera-rides-part");
+		let state = fixture.path();
 		let mut model = ModelBuilder::new("Scene");
 		// the rig's camera part, and a wall of tiles ahead of where it goes
 		model.part(&PartSpec { name: "Rig".into(), size: Vec3::ONE, cast_shadow: false, ..Default::default() });
@@ -4134,39 +3944,19 @@ mod tests {
 		let motion = serde_json::json!([{ "target": "Scene.Rig", "keys": keys.iter().map(|(at, cframe)| serde_json::json!({ "at": at, "cframe": cframe })).collect::<Vec<_>>() }]);
 		let track: Vec<CameraKey> = keys.iter().map(|&(at, cframe)| CameraKey { at, cframe, fov: 30.45 }).collect();
 		let job = |out: &str, hidden: bool| VideoJob {
-			input: input.display().to_string(),
-			select: None,
 			out: Some(state.join(out)),
 			view: ViewRequest { width: 96, height: 64, ..Default::default() },
-			name: default_name(),
 			playback: Some(serde_json::from_value(serde_json::json!({
 				"motion": motion,
 				"actions": if hidden { serde_json::json!([{ "at": 0, "target": "Scene.Rig", "set": { "Transparency": 1 } }]) } else { serde_json::json!([]) },
 			})).unwrap()),
-			playback_file: None,
-			playback_overlay: None,
-			start: 0.0,
 			duration: 0.0,
 			fps: 60.0,
-			speed: 1.0,
 			// a recorded frame, moments 0.33 ms and half a frame before the next ones, 0.33 ms before the cut
 			// and the recorded frame before it
 			times: Some(vec![5.0 / 60.0, 7.0 / 60.0 - 0.00033, 9.5 / 60.0, 13.0 / 60.0 - 0.00033, 12.0 / 60.0]),
-			orbit: 0.0,
-			format: VideoFormat::Png,
-			sheet: 0,
-			materials_from: None,
-			lighting_from: None,
-			map: None,
-			frame: None,
-			focus: None,
-			ffmpeg: None,
 			camera_track: Some(track.clone()),
-			keep_default_camera: false,
-			sheet_first: false,
-			copies: Vec::new(),
-			relative_to: None,
-			nvenc: None,
+			..clip(&input.display().to_string())
 		};
 		let scenes = SceneCache::default();
 		let (with, without) = (run(&renderer, &scenes, &job("with", false), None).unwrap(), run(&renderer, &scenes, &job("without", true), None).unwrap());
@@ -4178,8 +3968,6 @@ mod tests {
 			assert_eq!(differ(&shown, &bare), 0, "frame {frame}: {} of {} pixels show the part the camera is in", differ(&shown, &bare), shown.len() / 4);
 		}
 		assert_eq!(differ(&read("with", 3), &read("with", 4)), 0, "just before the cut: the frame before it as recorded");
-		drop(renderer);
-		let _ = std::fs::remove_dir_all(&state);
 	}
 
 	/// A camera track key's `fov` is the vertical field of view, Roblox's Camera.FieldOfView, which r-engine's camera.json records
@@ -4191,11 +3979,8 @@ mod tests {
 	fn a_camera_tracks_field_of_view_is_vertical() {
 		use crate::scene::build::{ModelBuilder, PartSpec};
 		use glam::Affine3A;
-		let state = std::env::temp_dir().join(format!("r-object-track-fov-{}", std::process::id()));
-		std::fs::create_dir_all(&state).unwrap();
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(&state) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (fixture, renderer) = offline_renderer("track-fov");
+		let state = fixture.path();
 		let mut model = ModelBuilder::new("Scene");
 		model.part(&PartSpec { name: "Marker".into(), size: Vec3::ONE, cframe: Affine3A::from_translation(Vec3::new(0.0, 4.0, -20.0)), color: [255, 0, 0], material: 288, cast_shadow: false, ..Default::default() });
 		let input = state.join("scene.rbxm");
@@ -4203,34 +3988,13 @@ mod tests {
 		let level = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 		let (width, height) = (320u32, 180u32);
 		let job = |out: &str, camera: CameraSpec, track: Option<Vec<CameraKey>>, times: Vec<f32>| VideoJob {
-			input: input.display().to_string(),
-			select: None,
 			out: Some(state.join(out)),
 			view: ViewRequest { width, height, camera, background: crate::render::Background::Color([0.0; 3]), bloom: false, ..Default::default() },
-			name: default_name(),
-			playback: None,
-			playback_file: None,
-			playback_overlay: None,
-			start: 0.0,
 			duration: 0.0,
 			fps: 60.0,
-			speed: 1.0,
 			times: Some(times),
-			orbit: 0.0,
-			format: VideoFormat::Png,
-			sheet: 0,
-			materials_from: None,
-			lighting_from: None,
-			map: None,
-			frame: None,
-			focus: None,
-			ffmpeg: None,
 			camera_track: track,
-			keep_default_camera: false,
-			sheet_first: false,
-			copies: Vec::new(),
-			relative_to: None,
-			nvenc: None,
+			..clip(&input.display().to_string())
 		};
 		let scenes = SceneCache::default();
 		let centre = |dir: &str, frame: usize| {
@@ -4251,8 +4015,6 @@ mod tests {
 			let fixed = centre(&format!("fixed{fov}"), 0);
 			assert!((fixed.1 - y).abs() < 0.25 / height as f32, "a fixed camera at {fov} degrees: down {:.4}, the track {y:.4}", fixed.1);
 		}
-		drop(renderer);
-		let _ = std::fs::remove_dir_all(&state);
 	}
 
 	#[test]
@@ -4317,36 +4079,7 @@ mod tests {
 		}
 
 		// 6) VideoJob's watched() viewer uses the normalized track (respects keep_default_camera and the 1-frame window).
-		let make_job = |track: Vec<CameraKey>, keep_default_camera: bool| VideoJob {
-			input: "x.rbxm".into(),
-			select: None,
-			out: None,
-			view: ViewRequest::default(),
-			name: default_name(),
-			playback: None,
-			playback_file: None,
-			playback_overlay: None,
-			start: 0.0,
-			duration: 1.0,
-			fps: 10.0,
-			speed: 1.0,
-			times: None,
-			orbit: 0.0,
-			format: VideoFormat::Png,
-			sheet: 0,
-			materials_from: None,
-			lighting_from: None,
-			map: None,
-			frame: None,
-			focus: None,
-			ffmpeg: None,
-			camera_track: Some(track),
-			keep_default_camera,
-			sheet_first: false,
-			copies: Vec::new(),
-			relative_to: None,
-			nvenc: None,
-		};
+		let make_job = |track: Vec<CameraKey>, keep_default_camera: bool| VideoJob { camera_track: Some(track), keep_default_camera, ..clip("x.rbxm") };
 		let pb_stripped = watched(&make_job(vec![default_key.clone(), real_key.clone()], false)).unwrap();
 		assert_eq!(pb_stripped.viewer.len(), 1);
 		assert_eq!(pb_stripped.viewer[0].cframe, real_key.cframe);
@@ -4360,28 +4093,12 @@ mod tests {
 
 		// 7) JSON/service VideoJob running through run_with logs via crate::say when it drops a
 		//    frame-0 engine-default key, and does NOT log when the next key is late.
-		struct NoteSink(parking_lot::Mutex<Vec<String>>);
-		impl crate::Caller for NoteSink {
-			fn hear(&self, text: &str) {
-				self.0.lock().push(text.to_string());
-			}
-			fn gone(&self) -> bool {
-				false
-			}
-			fn setting(&self, _name: &str) -> Option<String> {
-				None
-			}
-		}
-		let dir = std::env::temp_dir().join(format!("r-object-cam-track-say-{}", std::process::id()));
-		let _ = std::fs::remove_dir_all(&dir);
-		std::fs::create_dir_all(&dir).unwrap();
+		let (fixture, renderer) = offline_renderer("cam-track-say");
+		let dir = fixture.path();
 		let mut model = crate::scene::build::ModelBuilder::new("CamBox");
 		model.part(&crate::scene::build::PartSpec { name: "Box".into(), size: Vec3::splat(2.0), ..Default::default() });
 		let rbxm = dir.join("box.rbxm");
 		std::fs::write(&rbxm, model.to_rbxm().unwrap()).unwrap();
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(&dir) });
-		let renderer = crate::render::Renderer::new(gpu, assets).expect("a renderer");
 		let scenes = crate::job::SceneCache::default();
 
 		let mut job_short = make_job(vec![default_key.clone(), real_key.clone()], false);
@@ -4389,7 +4106,7 @@ mod tests {
 		job_short.out = Some(dir.join("short"));
 		job_short.view = ViewRequest { width: 32, height: 32, msaa: 1, bloom: false, ..Default::default() };
 		job_short.times = Some(vec![0.0]);
-		let sink = std::rc::Rc::new(NoteSink(parking_lot::Mutex::new(Vec::new())));
+		let sink = std::rc::Rc::new(crate::NoteSink::default());
 		let res = crate::for_caller(sink.clone(), || run_with(&renderer, &scenes, &job_short, None, None)).unwrap();
 		assert_eq!(res.views[0].camera, real_key.cframe, "frame 0 must use the frame-1 scripted camera");
 		let notes = sink.0.lock().clone();
@@ -4400,11 +4117,10 @@ mod tests {
 		job_late.out = Some(dir.join("late"));
 		job_late.view = ViewRequest { width: 32, height: 32, msaa: 1, bloom: false, ..Default::default() };
 		job_late.times = Some(vec![0.0]);
-		let sink_late = std::rc::Rc::new(NoteSink(parking_lot::Mutex::new(Vec::new())));
+		let sink_late = std::rc::Rc::new(crate::NoteSink::default());
 		let res_late = crate::for_caller(sink_late.clone(), || run_with(&renderer, &scenes, &job_late, None, None)).unwrap();
 		assert_eq!(res_late.views[0].camera, default_key.cframe, "frame 0 must keep the default camera when scripted key is at 3.0s");
 		assert!(sink_late.0.lock().iter().all(|n| !n.contains("skipped leading engine-default")), "late switch must not log a skip");
-		let _ = std::fs::remove_dir_all(&dir);
 	}
 
 	#[test]
@@ -4431,10 +4147,9 @@ mod tests {
 	fn unavailable_hardware_falls_back_before_the_clip_starts() {
 		let listed = " V....D libx264 H.264\n V....D h264_nvenc NVIDIA";
 		let missing = Path::new("missing-ffmpeg-for-video-output-test.exe");
-		assert_eq!(video_encoder(VideoFormat::Mp4, missing, listed, 3840, 2160, 120, "h264_nvenc").unwrap(), "libx264");
-		assert_eq!(video_encoder(VideoFormat::Mp4, missing, listed, 1920, 1080, 60, "auto").unwrap(), "libx264");
-		assert_eq!(video_encoder(VideoFormat::Mp4, missing, listed, 3840, 2160, 240, "auto").unwrap(), "libx264");
-		assert!(video_encoder(VideoFormat::Mp4, missing, listed, 1920, 1080, 60, "unknown").is_err());
+		assert_eq!(video_encoder(VideoFormat::Mp4, missing, listed, 3840, 2160, "h264_nvenc").unwrap(), "libx264");
+		assert_eq!(video_encoder(VideoFormat::Mp4, missing, listed, 1920, 1080, "auto").unwrap(), "libx264");
+		assert!(video_encoder(VideoFormat::Mp4, missing, listed, 1920, 1080, "unknown").is_err());
 	}
 
 	#[test]
@@ -4531,12 +4246,8 @@ mod tests {
 	fn sparse_times_matches_dense_pixels_and_records_per_frame_timings() {
 		use crate::scene::build::{ModelBuilder, PartSpec};
 		use rbx_dom_weak::{InstanceBuilder, types::NumberRange};
-		let state = std::env::temp_dir().join(format!("r-object-sparse-frame-stats-{}", std::process::id()));
-		let _ = std::fs::remove_dir_all(&state);
-		std::fs::create_dir_all(&state).unwrap();
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(&state) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let (fixture, renderer) = offline_renderer("sparse-frame-stats");
+		let state = fixture.path();
 
 		let mut model = ModelBuilder::new("Fx");
 		let part = model.part(&PartSpec { name: "Mover".into(), ..Default::default() });
@@ -4561,34 +4272,11 @@ mod tests {
 		};
 		let fixed_cam = CameraSpec::LookAt { eye: [0.0, 4.0, 12.0], target: [0.0, 0.0, 0.0], fov: 60.0 };
 		let make_job = |out: &str, times: Option<Vec<f32>>| VideoJob {
-			input: input.display().to_string(),
-			select: None,
 			out: Some(state.join(out)),
 			view: ViewRequest { width: 96, height: 64, camera: fixed_cam.clone(), msaa: 1, bloom: false, ..Default::default() },
-			name: default_name(),
 			playback: Some(playback.clone()),
-			playback_file: None,
-			playback_overlay: None,
-			start: 0.0,
-			duration: 1.0,
-			fps: 10.0,
-			speed: 1.0,
 			times,
-			orbit: 0.0,
-			format: VideoFormat::Png,
-			sheet: 0,
-			materials_from: None,
-			lighting_from: None,
-			map: None,
-			frame: None,
-			focus: None,
-			ffmpeg: None,
-			camera_track: None,
-			keep_default_camera: false,
-			sheet_first: false,
-			copies: Vec::new(),
-			relative_to: None,
-			nvenc: None,
+			..clip(&input.display().to_string())
 		};
 
 		let scenes = SceneCache::default();
@@ -4627,9 +4315,6 @@ mod tests {
 		}
 		assert_eq!(prof_stats[0]["particleSubsteps"].as_u64().unwrap(), 0, "emitter disabled at t=0 -> 0 substeps");
 		assert!(prof_stats[1]["particleSubsteps"].as_u64().unwrap() > 0, "emitter active between t=0.2 and t=0.5 -> >0 substeps");
-
-		drop(renderer);
-		let _ = std::fs::remove_dir_all(&state);
 	}
 
 	#[test]

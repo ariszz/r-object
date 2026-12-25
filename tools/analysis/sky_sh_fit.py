@@ -15,8 +15,7 @@ import sys
 import numpy as np
 from PIL import Image
 
-sys.path.insert(0, os.path.dirname(__file__))
-from sky_ratio import radiance  # noqa: E402
+from sky_ratio import radiance
 
 BALLS = [(np.array([-5.0, 5.0, 0.0]), 255), (np.array([0.0, 5.0, 0.0]), 160)]
 RADIUS = 1.5

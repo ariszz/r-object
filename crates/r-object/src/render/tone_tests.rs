@@ -108,8 +108,7 @@ fn squares() -> (Scene, Vec<(u8, Vec3)>) {
 /// The client's display of gray tiles without fog (FogColor black) where it crosses a level, with a BloomEffect of
 /// Intensity 0 (no halo): gray 11 at EV -2 (x 0.00092) shows 0 and gray 14 (x 0.00149) 1, gray 22 (x 0.0037) 2; at EV -4
 /// gray 30 shows 1 and gray 128 13; at EV 0 gray 64 shows 47, gray 128 131.6 (dithered between 131 and 132), gray 192 192
-/// and white 224 (views grid-ev-2, grid-ev-4, grid-ev0). The curve before, with its linear toe, showed 1 for gray 11 at
-/// EV -2: one level over the client from black up (its 0.5 at x 0.00072 where the client's is at 0.00136).
+/// and white 224 (views grid-ev-2, grid-ev-4, grid-ev0). The client's curve reaches 0.5 at x 0.00136.
 #[test]
 fn dark_tiles_cross_levels_where_the_client_does() {
 	let mut tone = Tone::new();
@@ -126,8 +125,7 @@ fn dark_tiles_cross_levels_where_the_client_does() {
 
 /// Roblox holds FogEnd to 100000: in the client the black backdrop 66 studs away reads the same under FogEnd 10⁸ as under
 /// 100000 (3 of 255 at EV +3 under FogColor 0.75, the default fog's x 0.00095 there), and black under FogColor black (views
-/// black-fog-1e8, black-fog-1e5, black-fog-1e8-black; Lighting.FogEnd reads 10⁸ back all the same). r-object drew no fog at
-/// FogEnd 10⁸ (0 of 255).
+/// black-fog-1e8, black-fog-1e5, black-fog-1e8-black; Lighting.FogEnd reads 10⁸ back all the same).
 #[test]
 fn fog_end_is_held_to_100000() {
 	let mut tone = Tone::new();
@@ -148,8 +146,7 @@ fn fog_end_is_held_to_100000() {
 
 /// The built-in bloom has no knee: in the client the fixture's 3-stud squares of grays 228 to 252 under an Ambient of 1 at
 /// EV +1 (x up to 3.906) leave no halo 7 px out, and grays 253, 254 and 255 (x 3.938, 3.969, 4.0) glow there: 2.9, 7.3 and
-/// 12.0 of 255 (view threshold-ev1: the mean of 5 x 5 pixels 7 px past each edge's middle, 25.5 px a stud). r-object's soft
-/// knee from 3.825 left 0.0025 under the threshold (1 of 255 over black at EV 0).
+/// 12.0 of 255 (view threshold-ev1: the mean of 5 x 5 pixels 7 px past each edge's middle, 25.5 px a stud).
 #[test]
 #[ignore = "known failing: gray 253 (x 3.938) glows 1.7 of 255 7 px out where the client shows 2.9 (254: 6.9, the client 7.3; 255: 12.6, the client 12.0); grays up to 252 leave no halo in both. For OBJ-NEON (bloom)"]
 fn nothing_under_the_bloom_threshold_glows() {
@@ -175,8 +172,8 @@ fn nothing_under_the_bloom_threshold_glows() {
 }
 
 /// A BloomEffect at Threshold 0 lets a uniform area glow in the client: gray 16 tiles at EV -2 (x 0.0019) under Intensity
-/// 1, Size 24 show 2.1 of 255 (1 without the effect) and gray 32 12.8 (3 without it), where r-object's threshold of 0
-/// made gray 16 4 (view grid-ev-2-bloom1-t0).
+/// 1, Size 24 show 2.1 of 255 (1 without the effect) and gray 32 12.8 (3 without it; view
+/// grid-ev-2-bloom1-t0).
 #[test]
 fn a_bloom_effect_at_threshold_0_spares_faint_areas() {
 	let mut tone = Tone::new();

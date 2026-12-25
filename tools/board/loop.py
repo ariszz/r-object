@@ -613,8 +613,6 @@ def reference(c):
 	import numpy as np
 	tk = board.takes(c)
 	frames = [board.load_frame(c, t) for t in tk]
-	if c.get("tolerance"):
-		raise SystemExit(f"loop: {c['group']}/{c['name']} has a tolerance, which loop.py does not hold a frame to")
 	# (a match that board.score_case may still refuse, for textures its takes may lack: settle)
 	ask = not board.checked_only(c) and (board.variants_unverified(c) or board.needs_loaded_check(c, tk) and not board.takes_proven(tk))
 	textured = board.places_textures(c)

@@ -90,9 +90,6 @@ return function(Context)
 			end
 		end
 	elseif Phase == "organic" then
-		-- the Organic pattern's noise frequency: a white 200-stud slab of each Organic material, 400 studs apart,
-		-- seen straight down from 236 studs (fov 20) under flat ambient light, as `r-object studio calibrate
-		-- organic-builtin` does
 		local MATERIALS = { "Basalt", "Limestone", "Rock", "Sandstone", "LeafyGrass", "Snow", "Mud", "Ground", "Asphalt", "Glacier" }
 		for Index, Name in MATERIALS do
 			local Origin = Vector3.new((Index - 1) * 400, 0, 0)
@@ -100,8 +97,6 @@ return function(Context)
 			table.insert(Layout, { name = Name, x = Origin.X, y = 1, z = Origin.Z })
 		end
 	elseif Phase == "far" then
-		-- how a texture's contrast fades with distance: a white 1000-stud slab of each material, 2000 studs apart,
-		-- seen straight down from several heights (fov 30) under flat ambient light
 		local MATERIALS = { "Slate", "Concrete", "Granite", "CorrodedMetal", "Wood", "Marble" }
 		for Index, Name in MATERIALS do
 			local Origin = Vector3.new((Index - 1) * 2000, 0, 0)
@@ -109,9 +104,7 @@ return function(Context)
 			table.insert(Layout, { name = Name, x = Origin.X, y = 1, z = Origin.Z })
 		end
 	elseif Phase == "detail" then
-		-- the relief a material shows up close: a white 600-stud slab of each material, 1000 studs apart, seen straight
-		-- down from 1.5 to 200 studs (fov 70) under a low sun from two sides and under flat ambient light, and at 45
-		-- degrees; the slabs' tops at Y 1
+		-- (fov 70; seen at 45 degrees too)
 		local MATERIALS = {
 			"Plastic", "SmoothPlastic", "Slate", "Concrete", "Wood", "Ice", "Metal", "Granite", "Marble", "Brick", "Pebble",
 			"DiamondPlate", "Foil", "CorrodedMetal", "Fabric", "Sand", "WoodPlanks", "Cobblestone", "Grass", "Glass",
@@ -123,8 +116,6 @@ return function(Context)
 			table.insert(Layout, { name = Name, x = Origin.X, y = 1, z = Origin.Z })
 		end
 	elseif Phase == "shapes" then
-		-- how a material's texture wraps other shapes: a block, a ball, a cylinder, a wedge and a corner wedge of
-		-- each material in a row 20 studs apart, the rows 100 studs apart, under flat ambient light
 		local MATERIALS = { "Brick", "WoodPlanks", "Wood", "Slate", "Fabric", "Granite" }
 		local SHAPES = {
 			{ "Block", Enum.PartType.Block },

@@ -402,7 +402,6 @@ fn canvas_checked(
 }
 
 /// The composited texture's pixels (before mips).
-#[allow(dead_code)]
 pub fn canvas(assets: &r_object_assets::Assets, composite: &Composite) -> Result<Canvas> {
 	let empty = std::collections::HashMap::new();
 	match canvas_checked(assets, composite, &empty) {
@@ -446,7 +445,7 @@ impl Renderer {
 		} else {
 			StampProof::Moved
 		};
-		Ok(LoadOutcome { value: texture, keep: !has_local || verified, offline_fallback: false })
+		Ok(LoadOutcome { value: texture, keep: !has_local || verified })
 	}
 }
 

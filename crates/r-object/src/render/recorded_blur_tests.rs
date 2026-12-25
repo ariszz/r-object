@@ -26,8 +26,7 @@ fn a_blurred_edge_shows_studio_s_levels_in_a_view_1189_pixels_tall() {
 		([40, 150], 56.0, [23.0, 31.0, 42.0, 53.0, 68.0, 78.0, 89.0, 100.0, 110.0, 124.0, 134.0, 144.0, 153.0]),
 	];
 	let state = FixtureState::new("recorded-blur");
-	let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-	let renderer = Renderer::new(crate::render::test_gpu(), assets).expect("a renderer");
+	let renderer = state.renderer();
 	for (greys, size, levels) in recorded {
 		let mut model = ModelBuilder::new("Edge");
 		for (side, grey) in [-15.0, 15.0].into_iter().zip(greys) {

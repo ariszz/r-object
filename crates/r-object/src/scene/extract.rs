@@ -64,6 +64,8 @@ const FORCEFIELD: u32 = 1584;
 
 /// What marks a layered clothing item's warning in the walk, until [`noted`] sums them up.
 const UNFITTED: &str = " (layered clothing item, unfitted)";
+/// The warning of a place without a MaterialService.
+const NO_MATERIAL_SERVICE: &str = "the place has no MaterialService: its parts draw with the pre-2022 materials, as Roblox loads such a file (a MaterialService with Use2022Materials on draws the 2022 ones)";
 
 pub fn extract(document: &Document) -> Scene {
 	noted(document, extract_roots(document, &document.held_roots()))
@@ -85,12 +87,24 @@ fn noted(document: &Document, mut scene: Scene) -> Scene {
 		None => true,
 	});
 	if let Some(first) = unfitted.first() {
-		let (what, them, they) = match unfitted.len() {
-			1 => (format!("{first}: layered clothing"), "it", "it"),
-			count => (format!("{count} layered clothing items ({first} and {} more)", count - 1), "them", "they"),
-		};
-		scene.warnings.push(format!("{what} not fitted to the body as Roblox fits it: r-object draws {them} as made, so {they} may hide inside the body or stand off it"));
+		scene.warnings.push(unfitted_warning(first, unfitted.len()));
 	}
+	add_starter_guis(document, &mut scene);
+	finish_name_tags(document, &mut scene, || Arc::new(super::guis::occluders(document, &document.held_roots())));
+	scene
+}
+
+/// The warning of a scene's `count` layered clothing items, `first` the first of them.
+fn unfitted_warning(first: &str, count: usize) -> String {
+	let (what, them, they) = match count {
+		1 => (format!("{first}: layered clothing"), "it", "it"),
+		count => (format!("{count} layered clothing items ({first} and {} more)", count - 1), "them", "they"),
+	};
+	format!("{what} not fitted to the body as Roblox fits it: r-object draws {them} as made, so {they} may hide inside the body or stand off it")
+}
+
+/// Adds the StarterGui's ScreenGuis to `scene`'s GUIs.
+fn add_starter_guis(document: &Document, scene: &mut Scene) {
 	for &referent in document.starter_guis() {
 		if let Some(instance) = document.dom.get_by_ref(referent)
 			&& instance.class == "ScreenGui"
@@ -99,20 +113,23 @@ fn noted(document: &Document, mut scene: Scene) -> Scene {
 			scene.guis.push(gui);
 		}
 	}
-	// what can hide a name tag: the parts a ray hits, read once for all of them; and whom the tags are
-	// drawn for: the local player a recording names, its character as the document holds it at this moment
-	if scene.guis.iter().any(|gui| matches!(gui.kind, super::guis::GuiKind::NameTag(_))) {
-		let occluders = Arc::new(super::guis::occluders(document, &document.held_roots()));
-		let viewer = super::guis::viewer(document).map(Arc::new);
-		for gui in &mut scene.guis {
-			super::guis::tag_team(document, gui, &mut scene.warnings);
-			if let super::guis::GuiKind::NameTag(tag) = &mut gui.kind {
-				tag.occluders = occluders.clone();
-				tag.viewer = viewer.clone();
-			}
+}
+
+/// Gives `scene`'s name tags what can hide one: the parts a ray hits, read once for all of them (`occluders`); and whom
+/// they are drawn for: the local player a recording names, its character as the document holds it at this moment.
+fn finish_name_tags(document: &Document, scene: &mut Scene, occluders: impl FnOnce() -> Arc<Vec<super::guis::Occluder>>) {
+	if !scene.guis.iter().any(|gui| matches!(gui.kind, super::guis::GuiKind::NameTag(_))) {
+		return;
+	}
+	let occluders = occluders();
+	let viewer = super::guis::viewer(document).map(Arc::new);
+	for gui in &mut scene.guis {
+		super::guis::tag_team(document, gui, &mut scene.warnings);
+		if let super::guis::GuiKind::NameTag(tag) = &mut gui.kind {
+			tag.occluders = occluders.clone();
+			tag.viewer = viewer.clone();
 		}
 	}
-	scene
 }
 
 /// What a walk through one of the document's roots adds to a scene ([`extract_reusing`]): its
@@ -609,7 +626,7 @@ fn extract_with(document: &Document, roots: &[Ref], reuse: Option<(&mut RootReus
 					let non_leaf = &changes.as_ref().unwrap().non_leaf;
 					walk_order_skipping_leaves(document, root, &r.leaf_parts, non_leaf, &mut order);
 				}
-				Unit::Tree { root, .. } => order.extend(walk_order(document, std::slice::from_ref(&root))),
+				Unit::Tree { root, .. } => order.extend(walk_order(document, root, 0).map(|(referent, _)| referent)),
 			}
 			spans.push((index, plan.len(), start..order.len()));
 		}
@@ -833,9 +850,7 @@ fn walk_one(
 			scene.parts.extend(super::constraints::parts(document, referent, instance).into_iter().map(Arc::new));
 		}
 		// a SelectionBox's, SelectionSphere's or handle adornment's pieces, as a client draws them
-		if super::adornments::is_drawn_class(class) {
-			scene.parts.extend(super::adornments::parts(document, referent, instance).into_iter().map(Arc::new));
-		}
+		scene.parts.extend(super::adornments::parts(document, referent, instance).into_iter().map(Arc::new));
 		// an attachment that shows itself
 		scene.parts.extend(super::adornments::attachment(document, referent, instance).map(Arc::new));
 		if class == "ParticleEmitter"
@@ -879,7 +894,7 @@ fn finish_walk(document: &Document, scene: &mut Scene, mut part_indices: FastMap
 	// (tools that write places from scratch often leave the service out, and their parts then look older than in
 	// a place Studio made)
 	if document.is_place && document.material_service.is_none() && !scene.parts.is_empty() {
-		scene.warnings.push("the place has no MaterialService: its parts draw with the pre-2022 materials, as Roblox loads such a file (a MaterialService with Use2022Materials on draws the 2022 ones)".into());
+		scene.warnings.push(NO_MATERIAL_SERVICE.into());
 	}
 	let highlights: Vec<Ref> = if any_highlights.len() > MAX_HIGHLIGHTS {
 		scene.warnings.push(highlight_overflow(any_highlights.len()));
@@ -959,22 +974,22 @@ fn stands(document: &Document, referent: Ref, roots: &FastSet<Ref>, trees: &Fast
 	held
 }
 
-/// The instances at or under `roots` in the order a walk through them meets them: depth first, each
-/// instance before its children in their order, a GUI's root without what is under it ([`walk_stops`]).
-fn walk_order(document: &Document, roots: &[Ref]) -> Vec<Ref> {
-	let mut order = Vec::new();
-	let mut stack: Vec<Ref> = roots.iter().rev().copied().collect();
-	while let Some(referent) = stack.pop() {
-		let Some(instance) = document.dom.get_by_ref(referent) else {
-			continue;
-		};
-		order.push(referent);
-		if walk_stops(document, referent, instance.class.as_str()) {
-			continue;
+/// The instances at or under `root` in the order a walk through it meets them, each with its depth (`depth` the root's):
+/// depth first, each instance before its children in their order, a GUI's root without what is under it ([`walk_stops`]).
+fn walk_order(document: &Document, root: Ref, depth: u32) -> impl Iterator<Item = (Ref, u32)> {
+	let mut stack = vec![(root, depth)];
+	std::iter::from_fn(move || {
+		loop {
+			let (referent, depth) = stack.pop()?;
+			let Some(instance) = document.dom.get_by_ref(referent) else {
+				continue;
+			};
+			if !walk_stops(document, referent, instance.class.as_str()) {
+				stack.extend(instance.children().iter().rev().map(|&child| (child, depth + 1)));
+			}
+			return Some((referent, depth));
 		}
-		stack.extend(instance.children().iter().rev().copied());
-	}
-	order
+	})
 }
 
 /// The instance a Highlight adorns (its Adornee, else its parent) and everything under it.
@@ -990,16 +1005,7 @@ fn adorned_parts(document: &Document, referent: Ref) -> Vec<Ref> {
 		Some(rbx_dom_weak::types::Variant::Ref(adornee)) if adornee.is_some() => *adornee,
 		_ => instance.parent(),
 	};
-	let mut found = Vec::new();
-	let mut stack = vec![adornee];
-	while let Some(current) = stack.pop() {
-		let Some(node) = document.dom.get_by_ref(current) else {
-			continue;
-		};
-		found.push(current);
-		stack.extend(node.children().iter().copied());
-	}
-	found
+	walk_all(document, adornee)
 }
 
 /// Whether a part takes the Highlight over it (`read_highlight`, and what extract::kept keeps for one). Alone, one that draws
@@ -1155,6 +1161,16 @@ fn decal_surface(decal: &Instance) -> super::DecalSurface {
 /// ResamplerMode.Pixelated, from a Decal's, a Texture's or a SurfaceAppearance's ResampleMode.
 fn pixelated(instance: &Instance) -> bool {
 	props::enum_value(instance, "ResampleMode", 0) == 1
+}
+
+/// What a Texture tiles by; none for a Decal.
+fn decal_tiling(decal: &Instance) -> Option<Tiling> {
+	(decal.class == "Texture").then(|| Tiling {
+		studs_per_tile_u: props::f32(decal, "StudsPerTileU", 2.0),
+		studs_per_tile_v: props::f32(decal, "StudsPerTileV", 2.0),
+		offset_studs_u: props::f32(decal, "OffsetStudsU", 0.0),
+		offset_studs_v: props::f32(decal, "OffsetStudsV", 0.0),
+	})
 }
 
 /// Whether a Decal or Texture draws anything.
@@ -1502,19 +1518,13 @@ fn read_part(document: &Document, referent: Ref, instance: &Instance, skeletons:
 				if !shows(image.as_ref(), &surface) {
 					continue;
 				}
-				let tiling = (child.class.as_str() == "Texture").then(|| Tiling {
-					studs_per_tile_u: props::f32(child, "StudsPerTileU", 2.0),
-					studs_per_tile_v: props::f32(child, "StudsPerTileV", 2.0),
-					offset_studs_u: props::f32(child, "OffsetStudsU", 0.0),
-					offset_studs_v: props::f32(child, "OffsetStudsV", 0.0),
-				});
 				part.decals.push(Decal {
 					face: props::enum_value(child, "Face", 5),
 					texture: image.unwrap_or_default(),
 					color: props::color(child, "Color3", Vec3::ONE),
 					transparency: props::transparency(child),
 					z_index: props::i32(child, "ZIndex", 1),
-					tiling,
+					tiling: decal_tiling(child),
 					uv_offset: props::vec2(child, "UVOffset", [0.0, 0.0]),
 					uv_scale: props::vec2(child, "UVScale", [1.0, 1.0]),
 					surface,

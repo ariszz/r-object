@@ -1,6 +1,5 @@
 //! Writers for synthetic test vectors (every format is built from scratch here; no Roblox data is
 //! committed).
-#![allow(dead_code)]
 
 /// Little-endian byte writer.
 #[derive(Default)]
@@ -521,21 +520,4 @@ pub fn base64(bytes: &[u8]) -> String {
 		}
 	}
 	out
-}
-
-/// Wraps content in an `RBXH` cache record.
-pub fn rbxh(content: &[u8]) -> Vec<u8> {
-	let mut w = Writer::new();
-	w.raw(b"RBXH")
-		.u32(2)
-		.sized(b"")
-		.u8(0)
-		.u32(200)
-		.u32(0)
-		.u32(0)
-		.u32(content.len() as u32)
-		.u32(0x1234)
-		.u32(0)
-		.raw(content);
-	w.bytes
 }

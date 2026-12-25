@@ -12,13 +12,6 @@
 // the u32s of one Highlight's fill or band (highlights::REGION)
 const REGION: u32 = 261u;
 
-@vertex
-fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
-	let x = f32((index & 1u) << 2u) - 1.0;
-	let y = f32((index & 2u) << 1u) - 1.0;
-	return vec4<f32>(x, y, 0.0, 1.0);
-}
-
 // the Highlight owning pixel (x, y): its mask texel's id
 fn owner(x: i32, y: i32, size: vec2<i32>) -> u32 {
 	if x < 0 || y < 0 || x >= size.x || y >= size.y {

@@ -19,7 +19,7 @@
 //! is counted as one mesh of its members' appearance (the cost model batches them as one geometry); the
 //! export lists it for a merge tool to build, it does not build meshes.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, bail};
 use rbx_dom_weak::types::{Color3, Color3uint8, Content, ContentId, Enum, Ref, Variant};
@@ -149,8 +149,6 @@ pub struct Applied {
 	/// Merges: name and member parts.
 	pub merges: Vec<(String, Vec<Ref>)>,
 	pub warnings: Vec<String>,
-	/// Instances the edits touched, for the look check's crops and the findings' checks.
-	pub touched: BTreeSet<String>,
 }
 
 fn steps_of(id: &str) -> Vec<(String, u32)> {
@@ -385,7 +383,6 @@ impl Applier<'_> {
 		change.before = before.map(|(value, _)| value);
 		change.after = after.map(|(value, _)| value);
 		document.dom.get_by_ref_mut(referent).expect("the instance").properties.insert(rbx_dom_weak::ustr(&key), next);
-		self.applied.touched.insert(id);
 		// set twice in one trial: one change, from what the file had to the last value
 		match self.applied.changes.iter_mut().find(|earlier| earlier.key == change.key) {
 			Some(earlier) => earlier.after = change.after,
@@ -409,11 +406,6 @@ pub fn apply(document: &mut Document, ids: &InstanceIds, edits: &[Edit]) -> Resu
 						let id = ids.id(referent).unwrap_or_default().to_string();
 						let change = context.change(document, "remove", referent, format!("remove:{id}"));
 						context.applied.changes.push(change);
-						for below in document.dom.descendants_of(referent).map(|instance| instance.referent()).collect::<Vec<_>>() {
-							if let Some(id) = ids.id(below) {
-								context.applied.touched.insert(id.to_string());
-							}
-						}
 						document.dom.destroy(referent);
 						document.roots.retain(|root| *root != referent);
 					}
@@ -502,7 +494,6 @@ pub fn apply(document: &mut Document, ids: &InstanceIds, edits: &[Edit]) -> Resu
 							let copy = document.dom.clone_within(appearance);
 							document.dom.transfer_within(copy, referent);
 						}
-						context.applied.touched.insert(id);
 						context.applied.changes.push(change);
 					}
 				}
@@ -538,9 +529,6 @@ pub fn apply(document: &mut Document, ids: &InstanceIds, edits: &[Edit]) -> Resu
 					members: members.iter().filter_map(|referent| ids.id(*referent)).map(str::to_string).collect(),
 				};
 				change.members.sort();
-				for member in &change.members {
-					context.applied.touched.insert(member.clone());
-				}
 				context.applied.changes.push(change);
 				context.applied.merges.push((name.clone(), members));
 			}

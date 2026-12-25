@@ -183,11 +183,9 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; }
 	.pairs, .pairs tbody, .pairs tr, .pairs td { display: block; width: auto; margin: 0; }
 	.pairs thead { display: none; }
 	.pairs tr { margin-bottom: 8px; }
-	.pairs td { border-radius: 0; }
 	.pairs td + td { margin-top: 2px; }
 	.pairs td:first-child { border-radius: 6px 6px 0 0; }
 	.pairs td:last-child { border-radius: 0 0 6px 6px; }
 	.pairs td { position: relative; padding-left: calc(20px + 4em); min-height: 1.5em; }
 	.pairs td::before { content: attr(data-side); position: absolute; left: 12px; font-weight: 700; }
-	.pairs tr.cause td { padding-left: 12px; }
 }

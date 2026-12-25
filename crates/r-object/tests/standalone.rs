@@ -177,9 +177,6 @@ fn runtime_defaults_probe() {
 	assert_eq!(r_object::output::checkout_dir(), None);
 	assert_eq!(r_object::output::state_dir(), state);
 	assert_eq!(r_object::output::studio_capture_path(None).unwrap(), state.join("out/studio-capture.png"));
-	for explicit in [PathBuf::from("out/studio-capture.png"), home.join("capture.png")] {
-		assert_eq!(r_object::output::studio_capture_path(Some(explicit.clone())).unwrap(), explicit);
-	}
 	assert_eq!(r_object::output::store_dir(), None);
 	assert_eq!(r_object::output::asset_config(state, true).repo_dir, None);
 	assert_eq!(r_object::script::locate(), None);

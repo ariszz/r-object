@@ -2,7 +2,7 @@
 TextureSpeed 0, FaceCamera, LightEmission, LightInfluence, Transparency and Color sequences, ZOffset); and Trails, which
 draw nothing until their attachments move."""
 
-from kit import camera, case, cf, c3, cs, e, floor, inst, lighting, ns, part, ref, rng, r3, v3
+from kit import camera, case, cf, cs, e, floor, inst, lighting, ns, part, ref, rng, r3, v3
 
 TITLE = "Beams and trails"
 ORDER = 24

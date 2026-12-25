@@ -100,9 +100,9 @@ fn no_occlusion_shows_every_name_through_a_wall() {
 // The health bars' pixels against a client's: three players who joined a play session, the local one's client drawing at
 // 2880 x 1620 and a display scale of 3 (studio-automation, Studio 0.751.0.7511587), the bars' points fixed on r-object's own picture
 // before it ran. The tests' stand-in for r-interface fills a bar's Frames and draws no text, so the names are not compared here.
-static ENEMY: Shot = Shot::installed_at_gui_scale(ENEMY_OCCLUSION, [0.0, 50.0, 0.0], [0.0, 50.0, -40.0], 70.0, 3.0);
-static ALL: Shot = Shot::installed_at_gui_scale(OCCLUDE_ALL, [0.0, 50.0, 0.0], [0.0, 50.0, -40.0], 70.0, 3.0);
-static NONE: Shot = Shot::installed_at_gui_scale(NO_OCCLUSION, [0.0, 50.0, 0.0], [0.0, 50.0, -40.0], 70.0, 3.0);
+static ENEMY: Shot = Shot::installed(ENEMY_OCCLUSION, [0.0, 50.0, 0.0], [0.0, 50.0, -40.0], 70.0).with_gui_scale(3.0);
+static ALL: Shot = Shot::installed(OCCLUDE_ALL, [0.0, 50.0, 0.0], [0.0, 50.0, -40.0], 70.0).with_gui_scale(3.0);
+static NONE: Shot = Shot::installed(NO_OCCLUSION, [0.0, 50.0, 0.0], [0.0, 50.0, -40.0], 70.0).with_gui_scale(3.0);
 
 /// Humanoid.HealthDisplayDistance under Enum.HumanoidDisplayDistanceType.Viewer: the bars of rigs 21 and 51 studs from a local
 /// player who sees bars to 60, and none 68 studs off. Points, for each: two in the bar's inside, two in the strip its health
@@ -245,7 +245,7 @@ fn no_occlusion_draws_as_recorded() {
 	]);
 }
 
-static FADE: Shot = Shot::installed_at_gui_scale("world-name-tags-fade", [0.0, 50.0, 0.0], [0.0, 50.0, -40.0], 70.0, 3.0);
+static FADE: Shot = Shot::installed("world-name-tags-fade", [0.0, 50.0, 0.0], [0.0, 50.0, -40.0], 70.0).with_gui_scale(3.0);
 
 /// Humanoid.HealthDisplayDistance: how far through its fade a bar is goes by the distance from the local player's Head to the point
 /// 1.5 studs over the other's, not to that head nor from the player's root: the player lies on its side and sees bars to 60, and six

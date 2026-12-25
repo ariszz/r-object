@@ -161,6 +161,7 @@ pub fn burst(name: &str) -> Option<(u32, u64)> {
 type Props = Vec<(&'static str, Variant)>;
 
 pub const SQUARE: &str = "rbxasset://textures/particles/SquareParticle.png";
+/// The arrow pointer: asymmetric both ways, so a shift of the pattern shows which way and how far.
 pub const ARROW: &str = "rbxasset://textures/ArrowCursor.png";
 
 pub fn solid(c: [f32; 3]) -> Variant {
@@ -303,15 +304,7 @@ pub fn particle_age() -> Experiment {
 		add_emitter(&mut model, label, Affine3A::from_translation(center), &set);
 		centers.push(center);
 	}
-	model.part(&PartSpec { name: "Wall".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, 0.0, 10.0)), size: Vec3::new(200.0, 100.0, 1.0), color: [0, 0, 0], ..Default::default() });
-	let flat = Environment { brightness: 0.0, ambient: Vec3::splat(0.5), ..dark() };
-	let mut runs = Vec::new();
-	for age in [1.0f32, 2.5, 5.0, 7.5] {
-		let label = format!("age{age}");
-		runs.push(Run { label: label.clone(), environment: flat.clone(), camera: CameraSpec::LookAt { eye: [0.0, 0.0, -60.0], target: [0.0, 0.0, 0.0], fov: 30.0 } });
-		register(name, &label, freeze(age, &[]));
-	}
-	Experiment { name: name.into(), model, probes: Vec::new(), runs }
+	frozen_runs(name, model, &[1.0, 2.5, 5.0, 7.5], 60.0, 30.0)
 }
 
 /// Detail and Warp layers and AlphaErosion (Studio 0.749's beta "Particle Emitter Detail & Warp Effects", which must be
@@ -400,18 +393,18 @@ pub fn particle_layers() -> Experiment {
 	for ((label, set), center) in cases.into_iter().zip(&centers) {
 		add_emitter(&mut model, label, Affine3A::from_translation(*center), &[&[("Size", constant(2.0))][..], &saved[..], &set[..]].concat());
 	}
-	layers_runs(name, model)
+	frozen_runs(name, model, &[0.0, 2.0], 60.0, 30.0)
 }
 
-/// A layers experiment's runs: its particles frozen at ages 0 and 2 before a black wall, seen from the front in flat
-/// light.
-fn layers_runs(name: &str, mut model: ModelBuilder) -> Experiment {
+/// An experiment of particles frozen at these ages before a black wall, seen from the front in flat light, `distance`
+/// studs away.
+fn frozen_runs(name: &str, mut model: ModelBuilder, ages: &[f32], distance: f32, fov: f32) -> Experiment {
 	model.part(&PartSpec { name: "Wall".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, 0.0, 10.0)), size: Vec3::new(200.0, 100.0, 1.0), color: [0, 0, 0], ..Default::default() });
 	let flat = Environment { brightness: 0.0, ambient: Vec3::splat(0.5), ..dark() };
 	let mut runs = Vec::new();
-	for age in [0.0f32, 2.0] {
+	for &age in ages {
 		let label = format!("age{age}");
-		runs.push(Run { label: label.clone(), environment: flat.clone(), camera: CameraSpec::LookAt { eye: [0.0, 0.0, -60.0], target: [0.0, 0.0, 0.0], fov: 30.0 } });
+		runs.push(Run { label: label.clone(), environment: flat.clone(), camera: CameraSpec::LookAt { eye: [0.0, 0.0, -distance], target: [0.0, 0.0, 0.0], fov } });
 		register(name, &label, freeze(age, &[]));
 	}
 	Experiment { name: name.into(), model, probes: Vec::new(), runs }
@@ -438,7 +431,7 @@ pub fn particle_layers_absent() -> Experiment {
 		let center = Vec3::new(index as f32 * 6.0 - 9.0, 0.0, 0.0);
 		add_emitter(&mut model, label, Affine3A::from_translation(center), &[&[("Size", constant(2.0))][..], &set[..]].concat());
 	}
-	layers_runs(name, model)
+	frozen_runs(name, model, &[0.0, 2.0], 60.0, 30.0)
 }
 
 
@@ -484,28 +477,30 @@ pub fn particle_order() -> Experiment {
 	add_emitter(&mut model, "attachment-top", Affine3A::from_translation(d + Vec3::new(-3.0, 0.0, 0.0)) * turned, &[("Size", constant(0.5)), ("Speed", fixed(2.0))]);
 	add_emitter(&mut model, "attachment-right", Affine3A::from_translation(d + Vec3::new(0.0, -3.0, 0.0)) * turned, &[("Size", constant(0.5)), ("Speed", fixed(2.0)), ("EmissionDirection", Enum::from_u32(0).into())]);
 	let part = model.part(&PartSpec { name: "Emitter".into(), cframe: Affine3A::from_translation(d + Vec3::new(3.0, 0.0, 0.0)) * turned, size: Vec3::splat(0.05), transparency: 1.0, cast_shadow: false, ..Default::default() });
-	model.child(
-		part,
-		InstanceBuilder::new("ParticleEmitter")
-			.with_name("part-right")
-			.with_property("Rate", 0.0f32)
-			.with_property("Speed", fixed(2.0))
-			.with_property("Lifetime", NumberRange::new(10.0, 10.0))
-			.with_property("Size", constant(0.5))
-			.with_property("Transparency", constant(0.0))
-			.with_property("Color", solid([1.0, 1.0, 1.0]))
-			.with_property("TextureContent", rbx_dom_weak::types::Content::from_uri(SQUARE))
-			.with_property("LightEmission", 0.0f32)
-			.with_property("LightInfluence", 0.0f32)
-			.with_property("Rotation", fixed(0.0))
-			.with_property("RotSpeed", fixed(0.0))
-			.with_property("SpreadAngle", rbx_dom_weak::types::Vector2::new(0.0, 0.0))
-			.with_property("EmissionDirection", Enum::from_u32(0)),
-	);
+	model.child(part, moving_emitter("part-right").with_property("EmissionDirection", Enum::from_u32(0)));
 	runs.push(Run { label: "direction".into(), environment: flat.clone(), camera: camera(d) });
 	register(name, "direction", freeze(1.0, &[]));
 	model.part(&PartSpec { name: "Wall".into(), cframe: Affine3A::from_translation(Vec3::new(60.0, 0.0, 12.0)), size: Vec3::new(300.0, 100.0, 1.0), color: [0, 0, 0], ..Default::default() });
 	Experiment { name: name.into(), model, probes: Vec::new(), runs }
+}
+
+/// The emitter under a part of `particle_order` and `particle_motion`: Speed 2, and only these
+/// properties set (`emitter_builder` sets more, which would change the models' capture keys).
+fn moving_emitter(name: &str) -> InstanceBuilder {
+	InstanceBuilder::new("ParticleEmitter")
+		.with_name(name)
+		.with_property("Rate", 0.0f32)
+		.with_property("Speed", fixed(2.0))
+		.with_property("Lifetime", NumberRange::new(10.0, 10.0))
+		.with_property("Size", constant(0.5))
+		.with_property("Transparency", constant(0.0))
+		.with_property("Color", solid([1.0, 1.0, 1.0]))
+		.with_property("TextureContent", rbx_dom_weak::types::Content::from_uri(SQUARE))
+		.with_property("LightEmission", 0.0f32)
+		.with_property("LightInfluence", 0.0f32)
+		.with_property("Rotation", fixed(0.0))
+		.with_property("RotSpeed", fixed(0.0))
+		.with_property("SpreadAngle", rbx_dom_weak::types::Vector2::new(0.0, 0.0))
 }
 
 /// Which emitters move their particles: Speed 2 from an attachment and from a tiny part, each unturned
@@ -519,23 +514,7 @@ pub fn particle_motion() -> Experiment {
 	add_emitter(&mut model, "attachment-turned", Affine3A::from_translation(Vec3::new(-2.0, -3.0, 0.0)) * turned, &moving());
 	for (label, x, rotation) in [("part", 2.0f32, Affine3A::IDENTITY), ("part-turned", 6.0, turned)] {
 		let part = model.part(&PartSpec { name: format!("{label}-part"), cframe: Affine3A::from_translation(Vec3::new(x, -3.0, 0.0)) * rotation, size: Vec3::splat(0.05), transparency: 1.0, cast_shadow: false, ..Default::default() });
-		model.child(
-			part,
-			InstanceBuilder::new("ParticleEmitter")
-				.with_name(label)
-				.with_property("Rate", 0.0f32)
-				.with_property("Speed", fixed(2.0))
-				.with_property("Lifetime", NumberRange::new(10.0, 10.0))
-				.with_property("Size", constant(0.5))
-				.with_property("Transparency", constant(0.0))
-				.with_property("Color", solid([1.0, 1.0, 1.0]))
-				.with_property("TextureContent", rbx_dom_weak::types::Content::from_uri(SQUARE))
-				.with_property("LightEmission", 0.0f32)
-				.with_property("LightInfluence", 0.0f32)
-				.with_property("Rotation", fixed(0.0))
-				.with_property("RotSpeed", fixed(0.0))
-				.with_property("SpreadAngle", rbx_dom_weak::types::Vector2::new(0.0, 0.0)),
-		);
+		model.child(part, moving_emitter(label));
 	}
 	model.part(&PartSpec { name: "Wall".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, 0.0, 12.0)), size: Vec3::new(200.0, 100.0, 1.0), color: [0, 0, 0], ..Default::default() });
 	let flat = Environment { brightness: 0.0, ambient: Vec3::splat(0.5), ..dark() };
@@ -1703,14 +1682,7 @@ pub fn particle_model(spec: &str) -> anyhow::Result<Experiment> {
 	let scene = crate::scene::extract::extract(&document);
 	let longest = scene.particles.iter().map(|emitter| emitter.lifetime.0.max(emitter.lifetime.1) / emitter.time_scale.max(0.05)).fold(0.0f32, f32::max);
 	let environment = Environment::default();
-	let mut model = ModelBuilder::new("ParticleModel");
-	let roots = document.roots.clone();
-	model.dom = document.dom;
-	let container = model.dom.insert(model.dom.root_ref(), InstanceBuilder::new("Model").with_name("ParticleModel"));
-	for root in roots {
-		model.dom.transfer_within(root, container);
-	}
-	model.model = container;
+	let model = super::from_document("ParticleModel", document);
 	let runs = vec![
 		Run { label: "orbit".into(), environment: environment.clone(), camera: CameraSpec::Orbit { yaw: 30.0, pitch: 20.0, distance: None, padding: 0.08, target: None, fov: 50.0 } },
 		Run { label: "close".into(), environment, camera: CameraSpec::Orbit { yaw: -20.0, pitch: 10.0, distance: None, padding: 0.3, target: None, fov: 30.0 } },
@@ -1779,7 +1751,6 @@ pub fn particle_view(spec: &str) -> anyhow::Result<Experiment> {
 	let name = format!("particle-view-{label}");
 	let mut document = crate::scene::load::read_file(std::path::Path::new(fields[0]))?;
 	document.select(fields[1])?;
-	let mut longest = 0.0f32;
 	for referent in document.dom.descendants_of(document.dom.root_ref()).map(|instance| instance.referent()).collect::<Vec<_>>() {
 		let Some(instance) = document.dom.get_by_ref_mut(referent) else { continue };
 		if instance.class == "ParticleEmitter" {
@@ -1791,17 +1762,8 @@ pub fn particle_view(spec: &str) -> anyhow::Result<Experiment> {
 		}
 	}
 	let scene = crate::scene::extract::extract(&document);
-	for emitter in &scene.particles {
-		longest = longest.max(emitter.lifetime.0.max(emitter.lifetime.1) / emitter.time_scale.max(0.05));
-	}
-	let mut model = ModelBuilder::new("ParticleView");
-	let roots = document.roots.clone();
-	model.dom = document.dom;
-	let container = model.dom.insert(model.dom.root_ref(), InstanceBuilder::new("Model").with_name("ParticleView"));
-	for root in roots {
-		model.dom.transfer_within(root, container);
-	}
-	model.model = container;
+	let longest = scene.particles.iter().map(|emitter| emitter.lifetime.0.max(emitter.lifetime.1) / emitter.time_scale.max(0.05)).fold(0.0f32, f32::max);
+	let mut model = super::from_document("ParticleView", document);
 	let ahead = (target - eye).normalize();
 	model.part(&PartSpec { name: "Wall".into(), cframe: Affine3A::from_rotation_translation(glam::Quat::from_rotation_arc(Vec3::Z, ahead), target + ahead * 3000.0), size: Vec3::new(2048.0, 2048.0, 1.0), color: [0, 0, 0], cast_shadow: false, ..Default::default() });
 	let runs = vec![Run { label: "view".into(), environment, camera: CameraSpec::LookAt { eye: eye.into(), target: target.into(), fov } }];

@@ -1,4 +1,4 @@
-// The forward pass for parts: PBR shading with the sun (shadow-mapped), sky ambient (SH) and
+// The forward pass for parts: PBR shading with the sun (shadow-mapped), sky ambient (six colours) and
 // specular (prefiltered cube), local lights, and Roblox's material shading models.
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -100,6 +100,12 @@ fn soft_occlusion(seen: f32, light: vec3<f32>) -> vec3<f32> {
 
 // @group(1) material bindings and `mat_*` helpers are prepended by `render::pipelines`
 // (`mesh_bound.wgsl` for per-draw materials, `mesh_bindless.wgsl` for bindless GPU-driven draws).
+
+const MAT_COLOR: u32 = 0u;
+const MAT_NORMAL: u32 = 1u;
+const MAT_METALNESS: u32 = 2u;
+const MAT_ROUGHNESS: u32 = 3u;
+const MAT_EMISSIVE: u32 = 4u;
 
 struct VertexInput {
 	@location(0) position: vec3<f32>,
@@ -297,11 +303,8 @@ fn vs_decal_bind(input: VertexInput, bind: BindInput, @builtin(instance_index) i
 
 struct Surface {
 	albedo: vec3<f32>,
-	alpha: f32,
-	normal: vec3<f32>,
 	roughness: f32,
 	metalness: f32,
-	emissive: vec3<f32>,
 	// dielectric F0 (instance.specular.x)
 	f0: f32,
 	// the specular's F0: the dielectric's mixed into the surface's own colour by the metalness
@@ -838,9 +841,6 @@ fn depth_gap(position: vec4<f32>) -> f32 {
 	return stepped_depth(near / max(middle + dot(FORCEFIELD_DEPTH_PLACE, slope), 1e-9)) - near / max(position.z, 1e-9);
 }
 
-// Where a surface reads its material maps (shade_surface; the residency feedback, fs_residency): its
-// material frame, the coordinate with its Organic layers (and their derivatives) and whether it goes
-// through the Wang atlas, and a decal's face and own coordinate on it.
 // A Decal's Rotation: the UV coordinates turned clockwise about the image's middle, as v goes down
 fn turned_uv(uv: vec2<f32>, angle: f32) -> vec2<f32> {
 	let p = uv - 0.5;
@@ -856,6 +856,9 @@ fn pixel_uv(uv: vec2<f32>, size: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec
 	return (edge + clamp((at - edge) / width, vec2<f32>(-0.5), vec2<f32>(0.5))) / size;
 }
 
+// Where a surface reads its material maps (shade_surface; the residency feedback, fs_residency): its
+// material frame, the coordinate with its Organic layers (and their derivatives) and whether it goes
+// through the Wang atlas, and a decal's face and own coordinate on it.
 struct MaterialCoordinates {
 	material: MaterialFrame,
 	uv: vec2<f32>,
@@ -964,9 +967,6 @@ fn decal_left_out(input: VertexOutput, instance: Instance, coordinates: Material
 	return false;
 }
 
-// `occluded`: opaque surfaces take the ambient occlusion (render::ao); transparent ones are not in it.
-// The entry point fixes `is_decal`, so ordinary surfaces have no decal discard path and can
-// reject hidden fragments before material sampling and lighting.
 // How far the camera is from the box round the part's cluster (render::cluster_boxes; the view's focus without shading term
 // 1024, render::EYE_TIERS): a Roblox client decides how a part is lit by its cluster, the parts whose middles share a
 // 128 x 64 x 128-stud cell of the world (fixtures/quality-levels.luau `kinds` focus sweeps at levels 5-21: the clusters'
@@ -1020,6 +1020,9 @@ const NORMAL_RANGE: f32 = 255.0 / 127.0;
 // The channels a local light blacks out at the fragment (LightShare.blackout): `shade_surface` leaves them for `shade`
 var<private> blacked_out: vec3<f32> = vec3<f32>(0.0);
 
+// `occluded`: opaque surfaces take the ambient occlusion (render::ao); transparent ones are not in it.
+// The entry point fixes `is_decal`, so ordinary surfaces have no decal discard path and can
+// reject hidden fragments before material sampling and lighting.
 fn shade_surface(input: VertexOutput, front_facing: bool, occluded: bool, is_decal: bool) -> vec4<f32> {
 	let instance = instances[input.instance];
 	// the level's shading here: how much of the high-quality shading, and whether the lowest
@@ -1203,7 +1206,6 @@ fn shade_surface(input: VertexOutput, front_facing: bool, occluded: bool, is_dec
 		base *= tile * tile;
 	}
 	surface.albedo = base;
-	surface.alpha = alpha;
 	surface.roughness = instance.params.x;
 	surface.metalness = instance.params.y;
 	if ((flags & TEX_ROUGHNESS) != 0u) {
@@ -1314,7 +1316,6 @@ fn shade_surface(input: VertexOutput, front_facing: bool, occluded: bool, is_dec
 		}
 		n = normalize(t * sample.x + b * sample.y + n * sample.z);
 	}
-	surface.normal = n;
 
 	if (shading == SHADING_NEON) {
 		// 25 · c⁴ per channel (albedo is c²; neon-colors), capped with every surface in `shade`; in a ViewportFrame's
@@ -1373,7 +1374,6 @@ fn shade_surface(input: VertexOutput, front_facing: bool, occluded: bool, is_dec
 	// Reflectance 0.6, and 11 / 21 / 28 and 209 / 226 / 234 at 0.99 and 1; blended so r-object draws each within 1. Covering as an opaque
 	// part's mirror would, as the page's "not affected by Transparency" was read before, drew 107 / 159 / 186 and 144 / 207 / 227 over the
 	// black: a sky-blue pane where Studio shows the wall.
-	let mirrored = reflectance;
 	let bare = reflectance > 0.0 || shading == SHADING_GLASS;
 	let v = normalize(frame.camera_position.xyz - input.world_position);
 	// the geometric normal of the side drawn (double-sided meshes show both)
@@ -1418,23 +1418,19 @@ fn shade_surface(input: VertexOutput, front_facing: bool, occluded: bool, is_dec
 	// Transparency 0 but takes none itself (ao-sees: a bar half a stud in front of a Glass tile leaves
 	// it at 1.01 of its unoccluded light where r-object's halo dimmed it to 0.76)
 	var occlusion = 1.0;
-	var sky_occlusion = 1.0;
 	// what LightingStyle Soft's occlusion sees here, for all the light at the end
 	var soft_seen = 1.0;
 	// (under LightingStyle Soft, frame.counts.w bit 2, on Glass and on Decals and Textures as on any surface: the same block's foot in Studio with each on its front)
 	let soft = (frame.counts.w & 2u) != 0u;
 	if ((occluded || (is_decal && soft)) && (soft || shading != SHADING_GLASS) && !adorn) {
 		occlusion = kept_light(input.clip.xy);
-		sky_occlusion = occlusion;
 		// (frame.counts.w bit 2: LightingStyle Soft, soft_occlusion)
 		if ((frame.counts.w & 2u) != 0u) {
 			soft_seen = occlusion;
 			occlusion = 1.0;
-			sky_occlusion = 1.0;
 		}
 		// (outdoor_ambient.w: AmbientOcclusionIntensity)
 		occlusion = mix(1.0, occlusion, frame.outdoor_ambient.w);
-		sky_occlusion = mix(1.0, sky_occlusion, frame.outdoor_ambient.w);
 	}
 	// (in a ViewportFrame's world never less than frame.ambient.w in each channel, whatever the colour, as a Roblox client
 	// shows a frame's surfaces: render::environment::viewport_floor; 0 elsewhere)
@@ -1458,11 +1454,7 @@ fn shade_surface(input: VertexOutput, front_facing: bool, occluded: bool, is_dec
 	var sky_seen = sky_light(frame, n);
 	if (lowest && shading_term(16u)) {
 		// the same from every side: the mean of the six directions
-		sky_seen = vec3<f32>(0.0);
-		for (var face = 0u; face < 6u; face++) {
-			sky_seen += frame.sky_cube[face].rgb;
-		}
-		sky_seen /= 6.0;
+		sky_seen = even_sky_light(frame);
 	}
 	let sky_irradiance = light_grid_sky_light(n, sky_seen, sky_open);
 	// the share of the sky specular this shading draws: none below the high-quality shading
@@ -1475,7 +1467,7 @@ fn shade_surface(input: VertexOutput, front_facing: bool, occluded: bool, is_dec
 	if (sky_loss < 1.0) {
 		sky_kd = (1.0 - surface.metalness) * (vec3<f32>(1.0) - sky_specular * sky_fresnel * sky_loss);
 	}
-	let sky_diffuse = sky_kd * surface.albedo * sky_irradiance * (frame.environment.x * sky_occlusion);
+	let sky_diffuse = sky_kd * surface.albedo * sky_irradiance * (frame.environment.x * occlusion);
 	color += sky_diffuse;
 
 	let r = reflect(-v, n);
@@ -1522,9 +1514,9 @@ fn shade_surface(input: VertexOutput, front_facing: bool, occluded: bool, is_dec
 			// the mirrored sky is lit as the part's own colour is: its sky light gives up what the sky specular on top reflects (color/SmoothPlastic-reflectance-*'s
 			// balls at Reflectance 0.5, 0.9 and 1 were 1.3-2.1 % too bright in red, 1.4-2.7 % in green and 3.0-3.8 % in blue without it)
 			let image_kd = vec3<f32>(1.0) - sky_specular * sky_fresnel * sky_loss;
-			image = prefiltered * 0.5 * (flat_ambient * occlusion + image_kd * sky_irradiance * (frame.environment.x * sky_occlusion) + sun_light);
+			image = prefiltered * 0.5 * (flat_ambient * occlusion + image_kd * sky_irradiance * (frame.environment.x * occlusion) + sun_light);
 		}
-		color = mix(color - direct_spec, image, mirrored) + direct_spec;
+		color = mix(color - direct_spec, image, reflectance) + direct_spec;
 		if (shading == SHADING_GLASS) {
 			glass_mirror = reflectance * image;
 		}
@@ -1755,11 +1747,8 @@ fn fs_opaque_simple(input: VertexOutput, @builtin(front_facing) front_facing: bo
 
 	var surface: Surface;
 	surface.albedo = base;
-	surface.alpha = 1.0;
-	surface.normal = n;
 	surface.roughness = roughness;
 	surface.metalness = eff_metal;
-	surface.emissive = vec3<f32>(0.0);
 	surface.f0 = instance.specular.x;
 	surface.specular_f0 = f0;
 	surface.sky_share = sky_spec;
@@ -1785,7 +1774,6 @@ fn fs_opaque_simple(input: VertexOutput, @builtin(front_facing) front_facing: bo
 		occ = 1.0;
 	}
 	occ = mix(1.0, occ, frame.outdoor_ambient.w);
-	let sky_occ = occ;
 	color += max(base * flat_amb * occ, vec3<f32>(frame.ambient.w));
 
 	let sky_reach = LIGHT_GRID_SPECULAR_FLOOR + (1.0 - LIGHT_GRID_SPECULAR_FLOOR) * sky_open * frame.light_grid_scale.w;
@@ -1795,7 +1783,7 @@ fn fs_opaque_simple(input: VertexOutput, @builtin(front_facing) front_facing: bo
 		* (f0 * brdf.x + brdf.y) / max(brdf.x + brdf.y, 1e-4);
 	let sky_irr = light_grid_sky_light(n, sky_light(frame, n), sky_open);
 	let sky_kd = (1.0 - eff_metal) * (vec3<f32>(1.0) - sky_spec * sky_fresnel);
-	color += sky_kd * base * sky_irr * (frame.environment.x * sky_occ);
+	color += sky_kd * base * sky_irr * (frame.environment.x * occ);
 
 	let r = reflect(-v, n);
 	let pref = textureSampleLevel(environment_map, linear_sampler, r, lod).rgb;
@@ -1850,12 +1838,6 @@ fn fs_decal(input: VertexOutput, @builtin(front_facing) front_facing: bool) -> @
 	let shaded = shade(input, front_facing, false, true);
 	let alpha = saturate(shaded.a);
 	return vec4<f32>(grained(sqrt(max(shaded.rgb, vec3<f32>(0.0))), input) * alpha, alpha);
-}
-
-@fragment
-fn fs_on_top(input: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
-	let shaded = shade(input, front_facing, false, false);
-	return vec4<f32>(sqrt(max(shaded.rgb, vec3<f32>(0.0))) * shaded.a, shaded.a);
 }
 
 @fragment
@@ -2169,8 +2151,6 @@ fn fs_coverage_prepass(input: VertexOutput) {
 	}
 }
 
-// Depth alone (no colour) where a transparent part is mostly opaque, drawn right after its colour:
-// what is drawn after it stays behind those texels (notes/render.md "Particles", occlusion)
 // The scene depth prepass for parts that write depth only where their texels are opaque
 @fragment
 fn fs_cutout_prepass(input: VertexOutput) {
@@ -2179,6 +2159,8 @@ fn fs_cutout_prepass(input: VertexOutput) {
 	}
 }
 
+// Depth alone (no colour) where a transparent part is mostly opaque, drawn right after its colour:
+// what is drawn after it stays behind those texels (notes/render.md "Particles", occlusion)
 @fragment
 fn fs_cutout_depth(input: VertexOutput) -> @location(0) vec4<f32> {
 	if (surface_alpha(input) < 0.5) {
@@ -2187,51 +2169,44 @@ fn fs_cutout_depth(input: VertexOutput) -> @location(0) vec4<f32> {
 	return vec4<f32>(0.0);
 }
 
-// The ambient occlusion's input: opaque surfaces' world position and normal at the AO resolution
-// (render::ao)
 // the surface's depth (ao.wgsl makes its position from it) and normal
 struct AoPrepassOutput {
 	@location(0) depth: vec4<f32>,
 	@location(1) normal: vec4<f32>,
 }
 
-fn ao_prepass_output(input: VertexOutput, front_facing: bool) -> AoPrepassOutput {
+fn ao_prepass_output(input: VertexOutput) -> AoPrepassOutput {
 	var output: AoPrepassOutput;
 	output.depth = vec4<f32>(input.clip.z, 0.0, 0.0, 0.0);
-	var normal = normalize(input.world_normal) * select(-1.0, 1.0, front_facing);
-	if (AO_FACE_NORMALS) {
-		// Subtract the eye before interpolation: far from the origin, rounding world
-		// position per pixel can tilt the face enough to occlude a flat surface.
-		let relative = input.light_or_ao_position;
-		let face = normalize(cross(dpdx(relative), dpdy(relative)));
-		normal = face * select(-1.0, 1.0, dot(face, -relative) > 0.0);
-	}
+	// Subtract the eye before interpolation: far from the origin, rounding world
+	// position per pixel can tilt the face enough to occlude a flat surface.
+	let relative = input.light_or_ao_position;
+	let face = normalize(cross(dpdx(relative), dpdy(relative)));
+	let normal = face * select(-1.0, 1.0, dot(face, -relative) > 0.0);
 	output.normal = vec4<f32>(normal, 1.0);
 	return output;
 }
 
 @fragment
-fn fs_ao_prepass(input: VertexOutput, @builtin(front_facing) front_facing: bool) -> AoPrepassOutput {
-	return ao_prepass_output(input, front_facing);
+fn fs_ao_prepass(input: VertexOutput) -> AoPrepassOutput {
+	return ao_prepass_output(input);
 }
 
 // The same into multisampled targets: the normal (the positions come from the depth, ao.wgsl
 // `fs_ao_resolve`)
 @fragment
-fn fs_ao_prepass_samples(input: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
-	return ao_prepass_output(input, front_facing).normal;
+fn fs_ao_prepass_samples(input: VertexOutput) -> @location(0) vec4<f32> {
+	return ao_prepass_output(input).normal;
 }
 
 @fragment
-fn fs_ao_prepass_coverage_samples(input: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
-	let output = ao_prepass_output(input, front_facing);
+fn fs_ao_prepass_coverage_samples(input: VertexOutput) -> @location(0) vec4<f32> {
+	let output = ao_prepass_output(input);
 	if (coverage_samples(surface_alpha(input), 4u) < 4u) {
 		discard;
 	}
 	return output.normal;
 }
-
-const AO_FACE_NORMALS: bool = true;
 
 // The parts drawn by coverage, where they cover all 4 samples: Studio's occlusion leaves out texels
 // covering 3 or fewer (particle-sa-coverage cover-white: around the cone map's blobs of alpha 0.44-0.51,
@@ -2239,8 +2214,8 @@ const AO_FACE_NORMALS: bool = true;
 // where taking the texels on 3 samples darkens it 3-5; r-object's rings beside the dome map's opaque blobs
 // then darken 10-14 against Studio's 13-18)
 @fragment
-fn fs_ao_prepass_coverage(input: VertexOutput, @builtin(front_facing) front_facing: bool) -> AoPrepassOutput {
-	let output = ao_prepass_output(input, front_facing);
+fn fs_ao_prepass_coverage(input: VertexOutput) -> AoPrepassOutput {
+	let output = ao_prepass_output(input);
 	if (coverage_samples(surface_alpha(input), 4u) < 4u) {
 		discard;
 	}

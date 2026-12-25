@@ -298,7 +298,7 @@ fn fs_particle_linear(input: ParticleOutput) -> @location(0) vec4<f32> {
 // target adds on (render::Renderer's transparent draws, `TargetCap`). Over the place of what added past it, before what
 // blends over that and once at the end, a triangle covering the view takes the target down to the cap (blended with
 // Min): a stack of additive white squares under a black one of Transparency 0.5 reads 224 of 255 in a Roblox
-// client (half the cap), 255 in r-object before; at Transparency 0.2, 97 against 254.
+// client (half the cap); at Transparency 0.2, 97.
 @vertex
 fn vs_target_cap(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
 	let uv = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));

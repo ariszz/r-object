@@ -28,10 +28,6 @@ def cases():
 	return out + more()
 
 
-# --- lane 2: the legacy materials under other light and views, on other shapes, coloured, reflective and transparent,
-# far and tiny, at lower quality levels, and the special materials with the old set on ---
-
-
 def row(mats, y=1, **props):
 	return [part(Material=e(f"Material.{m}"), Size=v3(2, 2, 2), CFrame=cf(-5 + 2.5 * i, y, 0, 0, 15, 0), **props)
 		for i, m in enumerate(mats)]

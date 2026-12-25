@@ -172,26 +172,12 @@ impl PreparedGeometry {
 	/// detail, render::levels); never kept, so nothing made for it (shadow maps) outlives the view.
 	pub fn with_draws(&self, draws: Vec<DrawItem>) -> Self {
 		debug_assert_eq!(draws.len(), self.draws.len());
-		self.with(draws, self.light_grid.clone(), self.light_grid_texture.clone())
-	}
-
-	/// Where the light grid of its `scene` lies in a view's box, one that carries the sun or not.
-	pub fn placed_in(&self, scene: &Scene, light_box: Option<super::light_box::LightBox>, sun: bool) -> Option<super::lightgrid::Place> {
-		if self.grid_for? == (light_box, sun) { self.grid_place } else { super::lightgrid::place_in(scene, light_box, sun) }
-	}
-
-	/// Whether its own grid lies there.
-	pub fn grid_lies_in(&self, scene: &Scene, light_box: Option<super::light_box::LightBox>, sun: bool) -> bool {
-		light_box.is_none() || self.grid_place == self.placed_in(scene, light_box, sun)
-	}
-
-	fn with(&self, draws: Vec<DrawItem>, light_grid: Option<(wgpu::TextureView, Vec3, Vec3, Option<Vec3>)>, light_grid_texture: Option<wgpu::Texture>) -> Self {
 		Self {
 			draws,
 			instances: self.instances.clone(),
 			no_lights: self.no_lights.clone(),
-			light_grid,
-			light_grid_texture,
+			light_grid: self.light_grid.clone(),
+			light_grid_texture: self.light_grid_texture.clone(),
 			grid_for: self.grid_for,
 			grid_place: self.grid_place,
 			bounds: self.bounds,
@@ -210,6 +196,16 @@ impl PreparedGeometry {
 			frame_views: self.frame_views.clone(),
 		}
 	}
+
+	/// Where the light grid of its `scene` lies in a view's box, one that carries the sun or not.
+	pub fn placed_in(&self, scene: &Scene, light_box: Option<super::light_box::LightBox>, sun: bool) -> Option<super::lightgrid::Place> {
+		if self.grid_for? == (light_box, sun) { self.grid_place } else { super::lightgrid::place_in(scene, light_box, sun) }
+	}
+
+	/// Whether its own grid lies there.
+	pub fn grid_lies_in(&self, scene: &Scene, light_box: Option<super::light_box::LightBox>, sun: bool) -> bool {
+		light_box.is_none() || self.grid_place == self.placed_in(scene, light_box, sun)
+	}
 }
 
 /// What the resource caches a scene's preparation loads through remember of failed loads now
@@ -222,7 +218,7 @@ pub(super) struct Failures {
 }
 
 impl Failures {
-	/// These and one more cache's ([`super::resources::Cache::failures`]).
+	/// These and one more cache's ([`super::resources::Cache::failures_for`]).
 	pub fn and(self, (retried, dropped): (Option<Instant>, u64)) -> Self {
 		let retried = match (self.retried, retried) {
 			(Some(a), Some(b)) => Some(a.min(b)),
@@ -989,7 +985,7 @@ pub(super) fn fits_draw_slot(parts: &[Arc<PreparedPart>], owners: &[u32], pos: u
 }
 
 /// A part's draw placed after the instances and draws before its part.
-fn placed(item: &DrawItem, instance: u32, draw: usize) -> DrawItem {
+pub(super) fn placed(item: &DrawItem, instance: u32, draw: usize) -> DrawItem {
 	let mut item = item.clone();
 	item.instance += instance;
 	if item.decal {
@@ -1408,6 +1404,22 @@ mod clip_tests {
 	use super::super::camera::CameraSpec;
 	use super::super::{ClipKept, Renderer, ViewRequest};
 
+	/// Twelve posts on a floor, a block and a ball `x` studs along it, and one part more or not
+	fn row(x: f32, see_through: bool, extra: bool) -> crate::scene::Scene {
+		let mut model = crate::scene::build::ModelBuilder::new("Row");
+		let part = |name: &str, at: Vec3, size: Vec3| crate::scene::build::PartSpec { name: name.into(), cframe: Affine3A::from_translation(at), size, ..Default::default() };
+		model.part(&part("Floor", Vec3::new(0.0, -0.5, 0.0), Vec3::new(40.0, 1.0, 40.0)));
+		for index in 0..12 {
+			model.part(&part(&format!("Post{index}"), Vec3::new(index as f32 * 3.0 - 16.0, 2.0, 6.0), Vec3::new(1.0, 4.0, 1.0)));
+		}
+		model.part(&crate::scene::build::PartSpec { transparency: if see_through { 0.5 } else { 0.0 }, ..part("Block", Vec3::new(x, 1.0, 2.0), Vec3::new(2.0, 2.0, 2.0)) });
+		model.part(&part("Ball", Vec3::new(-x, 3.0, 0.0), Vec3::new(1.5, 1.5, 1.5)));
+		if extra {
+			model.part(&part("Extra", Vec3::new(3.0, 1.0, -2.0), Vec3::new(1.0, 1.0, 1.0)));
+		}
+		crate::scene::extract::extract(&model.into_document())
+	}
+
 	/// A clip's frames each prepared while the frame before records its commands (Renderer::prepare_frame on a thread
 	/// of its own, from finish_frame's `before_draw`) draw what the frames drawn one after another do, pixel for pixel:
 	/// parts moving, one turning see-through, one more part, and back.
@@ -1417,21 +1429,7 @@ mod clip_tests {
 		let gpu = crate::render::test_gpu();
 		let renderer = |gpu| Renderer::new(gpu, r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) })).expect("a renderer");
 		let (one_by_one, ahead) = (renderer(gpu.clone()), renderer(gpu));
-		let scene_at = |x: f32, see_through: bool, extra: bool| {
-			let mut model = crate::scene::build::ModelBuilder::new("Row");
-			let part = |name: &str, at: Vec3, size: Vec3| crate::scene::build::PartSpec { name: name.into(), cframe: Affine3A::from_translation(at), size, ..Default::default() };
-			model.part(&part("Floor", Vec3::new(0.0, -0.5, 0.0), Vec3::new(40.0, 1.0, 40.0)));
-			for index in 0..12 {
-				model.part(&part(&format!("Post{index}"), Vec3::new(index as f32 * 3.0 - 16.0, 2.0, 6.0), Vec3::new(1.0, 4.0, 1.0)));
-			}
-			model.part(&crate::scene::build::PartSpec { transparency: if see_through { 0.5 } else { 0.0 }, ..part("Block", Vec3::new(x, 1.0, 2.0), Vec3::new(2.0, 2.0, 2.0)) });
-			model.part(&part("Ball", Vec3::new(-x, 3.0, 0.0), Vec3::new(1.5, 1.5, 1.5)));
-			if extra {
-				model.part(&part("Extra", Vec3::new(3.0, 1.0, -2.0), Vec3::new(1.0, 1.0, 1.0)));
-			}
-			crate::scene::extract::extract(&model.into_document())
-		};
-		let scenes: Vec<crate::scene::Scene> = [(-6.0, false, false), (-4.0, false, false), (-2.0, true, false), (0.0, true, false), (1.0, false, true), (2.0, false, true), (3.0, false, false), (3.0, false, false)].into_iter().map(|(x, see_through, extra)| scene_at(x, see_through, extra)).collect();
+		let scenes: Vec<crate::scene::Scene> = [(-6.0, false, false), (-4.0, false, false), (-2.0, true, false), (0.0, true, false), (1.0, false, true), (2.0, false, true), (3.0, false, false), (3.0, false, false)].into_iter().map(|(x, see_through, extra)| row(x, see_through, extra)).collect();
 		let request = ViewRequest { width: 256, height: 144, camera: CameraSpec::LookAt { eye: [0.0, 8.0, -16.0], target: [0.0, 1.0, 2.0], fov: 70.0 }, ..Default::default() };
 		let views = std::slice::from_ref(&request);
 		let kept = ClipKept::new();
@@ -1468,8 +1466,7 @@ mod clip_tests {
 		use crate::scene::build::{ModelBuilder, PartSpec};
 
 		let state = FixtureState::new("clip-coplanar");
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(crate::render::test_gpu(), assets).expect("a renderer");
+		let renderer = state.renderer();
 		let request = ViewRequest { width: 64, height: 64, camera: CameraSpec::LookAt { eye: [0.0, 0.0, 12.0], target: [0.0; 3], fov: 30.0 }, ..Default::default() };
 		let kept = ClipKept::new();
 		// The second panel wins within one cell. Across the edge, the fixed panel is in the later cell.
@@ -1496,23 +1493,7 @@ mod clip_tests {
 	#[test]
 	fn a_clip_frame_from_the_last_one_draws_as_it_alone() {
 		let state = FixtureState::new("clip-geometry");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
-		let scene_at = |x: f32, see_through: bool, extra: bool| {
-			let mut model = crate::scene::build::ModelBuilder::new("Row");
-			let part = |name: &str, at: Vec3, size: Vec3| crate::scene::build::PartSpec { name: name.into(), cframe: Affine3A::from_translation(at), size, ..Default::default() };
-			model.part(&part("Floor", Vec3::new(0.0, -0.5, 0.0), Vec3::new(40.0, 1.0, 40.0)));
-			for index in 0..12 {
-				model.part(&part(&format!("Post{index}"), Vec3::new(index as f32 * 3.0 - 16.0, 2.0, 6.0), Vec3::new(1.0, 4.0, 1.0)));
-			}
-			model.part(&crate::scene::build::PartSpec { transparency: if see_through { 0.5 } else { 0.0 }, ..part("Block", Vec3::new(x, 1.0, 2.0), Vec3::new(2.0, 2.0, 2.0)) });
-			model.part(&part("Ball", Vec3::new(-x, 3.0, 0.0), Vec3::new(1.5, 1.5, 1.5)));
-			if extra {
-				model.part(&part("Extra", Vec3::new(3.0, 1.0, -2.0), Vec3::new(1.0, 1.0, 1.0)));
-			}
-			crate::scene::extract::extract(&model.into_document())
-		};
+		let renderer = state.renderer();
 		let request = ViewRequest { width: 256, height: 144, camera: CameraSpec::LookAt { eye: [0.0, 8.0, -16.0], target: [0.0, 1.0, 2.0], fov: 70.0 }, ..Default::default() };
 		let kept = ClipKept::new();
 		let frame = |scene: &crate::scene::Scene, kept: Option<&ClipKept>| {
@@ -1522,13 +1503,12 @@ mod clip_tests {
 		};
 		let mut patched = 0;
 		for (x, see_through, extra) in [(-6.0, false, false), (-4.0, false, false), (-2.0, false, false), (-2.0, true, false), (0.0, true, false), (1.0, false, true), (2.0, false, true), (3.0, false, false)] {
-			let scene = scene_at(x, see_through, extra);
+			let scene = row(x, see_through, extra);
 			let from_last = frame(&scene, Some(&kept));
 			assert!(from_last == frame(&scene, None), "the frame at {x} (see-through {see_through}, extra {extra}) from the last frame is the one drawn alone");
 			patched += usize::from(kept.geometry.last.lock().as_ref().is_some_and(|last| last.moving));
 		}
 		assert!(patched >= 4, "frames were made from the last frame ({patched})");
-		drop(renderer);
 	}
 }
 
@@ -1544,21 +1524,24 @@ mod retry_tests {
 	use super::super::camera::CameraSpec;
 	use super::super::{Renderer, ViewRequest};
 
+	/// A floor and a MeshPart drawing `mesh`
+	fn yard(mesh: &str) -> crate::scene::Scene {
+		let mut model = crate::scene::build::ModelBuilder::new("Yard");
+		model.part(&crate::scene::build::PartSpec { name: "Floor".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, -0.5, 0.0)), size: Vec3::new(20.0, 1.0, 20.0), ..Default::default() });
+		let broken = model.part(&crate::scene::build::PartSpec { class: "MeshPart", name: "Broken".into(), size: Vec3::splat(2.0), ..Default::default() });
+		model.set(broken, "MeshContent", Content::from_uri(mesh));
+		model.set(broken, "InitialSize", Vector3::new(2.0, 2.0, 2.0));
+		crate::scene::extract::extract(&model.into_document())
+	}
+
 	/// A scene kept with failed loads is prepared again once the first failure it met is due to be
 	/// retried, or once the caches let go of a failure, and drawn as before (its loads failing again
 	/// offline).
 	#[test]
 	fn a_scene_kept_with_failed_loads_is_prepared_again_when_they_are_retried() {
 		let state = FixtureState::new("retry");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
-		let mut model = crate::scene::build::ModelBuilder::new("Yard");
-		model.part(&crate::scene::build::PartSpec { name: "Floor".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, -0.5, 0.0)), size: Vec3::new(20.0, 1.0, 20.0), ..Default::default() });
-		let broken = model.part(&crate::scene::build::PartSpec { class: "MeshPart", name: "Broken".into(), size: Vec3::splat(2.0), ..Default::default() });
-		model.set(broken, "MeshContent", Content::from_uri("rbxassetid://6060606"));
-		model.set(broken, "InitialSize", Vector3::new(2.0, 2.0, 2.0));
-		let scene = crate::scene::extract::extract(&model.into_document());
+		let renderer = state.renderer();
+		let scene = yard("rbxassetid://6060606");
 		let request = ViewRequest { width: 96, height: 64, camera: CameraSpec::LookAt { eye: [8.0, 6.0, -10.0], target: [0.0; 3], fov: 70.0 }, ..Default::default() };
 		let (first, stats) = renderer.render(&scene, std::slice::from_ref(&request)).unwrap();
 		assert!(!stats.geometry_reused && !stats.missing.is_empty());
@@ -1582,7 +1565,6 @@ mod retry_tests {
 		assert!(renderer.preparations.get(&key, renderer.dropped_failures(false), false).is_some());
 		assert!(renderer.preparations.get(&key, renderer.dropped_failures(false) + 1, false).is_none(), "not kept past a failure let go of");
 		assert!(!renderer.render(&scene, std::slice::from_ref(&request)).unwrap().1.geometry_reused);
-		drop(renderer);
 	}
 
 	#[test]
@@ -1592,12 +1574,7 @@ mod retry_tests {
 		let online_assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: false, ..r_object_assets::AssetConfig::new(state.path()) });
 		let online = Renderer::new(gpu, online_assets.clone()).expect("a renderer");
 		let offline = online.with_assets(online_assets.with_offline(true));
-		let mut model = crate::scene::build::ModelBuilder::new("Yard");
-		model.part(&crate::scene::build::PartSpec { name: "Floor".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, -0.5, 0.0)), size: Vec3::new(20.0, 1.0, 20.0), ..Default::default() });
-		let broken = model.part(&crate::scene::build::PartSpec { class: "MeshPart", name: "Broken".into(), size: Vec3::splat(2.0), ..Default::default() });
-		model.set(broken, "MeshContent", Content::from_uri("rbxassetid://6060607"));
-		model.set(broken, "InitialSize", Vector3::new(2.0, 2.0, 2.0));
-		let scene = crate::scene::extract::extract(&model.into_document());
+		let scene = yard("rbxassetid://6060607");
 		let request = ViewRequest { width: 96, height: 64, camera: CameraSpec::LookAt { eye: [8.0, 6.0, -10.0], target: [0.0; 3], fov: 70.0 }, ..Default::default() };
 		let (_, first) = offline.render(&scene, std::slice::from_ref(&request)).unwrap();
 		assert!(!first.geometry_reused && !first.missing.is_empty());
@@ -1606,7 +1583,6 @@ mod retry_tests {
 		let key = super::super::scene_key(&scene).unwrap();
 		assert!(online.preparations.get(&key, online.dropped_failures(false), false).is_none(), "online view must not receive offline-only preparation");
 		assert!(online.preparations.get(&key, online.dropped_failures(true), true).is_some(), "offline view still hits its kept preparation");
-		drop((offline, online));
 	}
 
 	/// Guards `key.content(image)` for character composite clothing layers in `Key::part`: rewriting a

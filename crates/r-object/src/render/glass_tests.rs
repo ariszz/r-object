@@ -74,18 +74,16 @@ fn ball(model: &mut ModelBuilder, name: &str, color: [u8; 3], transparency: f32)
 	model.part(&PartSpec { name: name.into(), size: Vec3::splat(6.0), color, material: GLASS, shape: Some(0), transparency, cast_shadow: false, ..Default::default() });
 }
 
-/// Glass reflects the sky by its own Fresnel at EnvironmentSpecularScale 0 as at 1, a black Ball less of it than a white one, and
-/// from Transparency 0.5 more of it at a lower Transparency, (1 - T); opaque Glass gives up some of the light SmoothPlastic shows
-/// from a PointLight where it is seen at a grazing angle; its Reflectance's mirror image reads the same lit by Ambient alone as
-/// on a face no light reaches; a black Glass MeshPart before a black wall shows nothing at vertex alpha 1 and 5 of 255 at 0, not
-/// the sky. Before, the sky's reflection scaled with EnvironmentSpecularScale and took no tint, opaque Glass shaded as
-/// SmoothPlastic, the mirror was lit by half the diffuse light, and the MeshPart drew as opaque black Glass. Every view is held
-/// to the client's own 640 x 640 view of the same scene (studio-automation, level 21, two takes each:
-/// automation/rules/rules-packs for the floors, rules-quad and rules-quad1 for the MeshPart, rules-rest for the others,
-/// 2026-12-24): the floors, the mirror and the quad at the middle 10 x 10 pixels, the Balls at the mean of a ring 220 pixels from
-/// their middle. (The client lays Glass's pattern over a part at a random place each time it starts, and the first two takes,
-/// read at one place on the Balls, were up to 3.4 apart there: the ring replaced that place after they were seen and before the
-/// takes used here.)
+/// Glass reflects the sky by its own Fresnel at EnvironmentSpecularScale 0 as at 1, a black Ball less of it than a white one,
+/// and from Transparency 0.5 more of it at a lower Transparency, (1 - T); opaque Glass gives up some of the light SmoothPlastic
+/// shows from a PointLight where it is seen at a grazing angle; its Reflectance's mirror image reads the same lit by Ambient
+/// alone as on a face no light reaches; a black Glass MeshPart before a black wall shows nothing at vertex alpha 1 and 5 of 255
+/// at 0, not the sky. Every view is held to the client's own 640 x 640 view of the same scene (studio-automation, level 21, two
+/// takes each: automation/rules/rules-packs for the floors, rules-quad and rules-quad1 for the MeshPart, rules-rest for the
+/// others, 2026-12-24): the floors, the mirror and the quad at the middle 10 x 10 pixels, the Balls at the mean of a ring 220
+/// pixels from their middle. (The client lays Glass's pattern over a part at a random place each time it starts, and the first
+/// two takes, read at one place on the Balls, were up to 3.4 apart there: the ring replaced that place after they were seen and
+/// before the takes used here.)
 #[test]
 #[ignore = "known failing: 5 of 10 views differ: a black Ball at Transparency 0.5: [83.5, 83.5, 82.2], the client [85.8, 85.8, 84.6]; the same at EnvironmentSpecularScale 1: [83.5, 83.5, 82.2], the client [85.9, 85.9, 84.6]; the mirror under Ambient and under the sun: [178.0, 178.0, 176.0], the client [180.8, 180.8, 179.0] and [180.5, 180.5, 179.0]; the MeshPart at vertex alpha 0: [223.0, 223.0, 222.0], the client [5.0, 5.0, 5.0]"]
 fn glass_reflects_tints_and_gives_up_light_as_a_client_draws_it() {
@@ -270,8 +268,7 @@ fn glass_pushes_what_is_close_behind_it_less() {
 	assert!(close < middle && middle < far, "and more the farther it stands: {close}, {middle}, {far} px");
 }
 
-/// What is close behind Glass shows once: a white ball at the middle of a Glass one, under a black sky, leaves no light past its own edge. Before,
-/// a thin ring of it stood outside the edge, where the push sampled the ball's smoothed outline.
+/// What is close behind Glass shows once: a white ball at the middle of a Glass one, under a black sky, leaves no light past its own edge.
 #[test]
 fn what_is_close_behind_glass_leaves_no_ring() {
 	let bench = Bench::new("ring");
@@ -404,7 +401,6 @@ fn glass_under_a_surface_appearance_draws_before_what_else_is_see_through() {
 }
 
 /// A Glass MeshPart's vertex alpha a scales its opacity: at Transparency T it draws as at 1 - (1 - T) a, at alpha 0 not at all.
-/// Before, the sky showed in 1 - a of its place, over whatever was behind it.
 #[test]
 fn glass_fades_by_its_vertex_alpha() {
 	let bench = Bench::new("vertex-alpha");

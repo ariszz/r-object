@@ -34,7 +34,6 @@ A scene matches when r-object differs from the client no more than the client di
   `page.mjs`): every tile passes the distance test, at least 99.9 % of the pixels are within 8/255 of the nearest take, and
   none is more than 32/255 past the floor. It is worked out from `board.json`, so no scene has to be scored again. A close
   scene isn't a match and never raises the share. A night scene whose stars miss their own checks is never close.
-- A case may state a looser `tolerance` only with a written `reason`; such cases are counted apart, never as exact.
 
 ## The recorded frames
 

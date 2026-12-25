@@ -144,9 +144,6 @@ impl Facs {
 						None => weighing.count = 0,
 					}
 				}
-				if weighing.count == 0 {
-					weighing = Weighing::default();
-				}
 				columns.push(weighing);
 			}
 		}

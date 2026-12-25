@@ -292,18 +292,8 @@ impl Drop for GpuTexture {
 pub use super::texels::TextureUse;
 
 impl GpuTexture {
-	/// `image` as [`GpuTexture::upload`] puts it on the GPU: block-compressed as it is where the device
-	/// takes BC and its size is whole blocks, else expanded to RGBA8.
-	pub fn uploadable<'a>(gpu: &Gpu, image: &'a r_object_image::Image) -> std::borrow::Cow<'a, r_object_image::Image> {
-		super::texels::uploadable(image, gpu.supports_bc())
-	}
-
 	pub fn upload(gpu: &Gpu, label: &str, image: &r_object_image::Image, usage: TextureUse) -> Result<Self> {
-		use r_object_image::PixelFormat;
-		let image = &*Self::uploadable(gpu, image);
-		if image.format != PixelFormat::Rgba8 && image.format.block_bytes().is_none() {
-			return Err(anyhow!("{label}: unsupported pixel format {:?}", image.format));
-		}
+		let image = &*super::texels::uploadable(image, gpu.supports_bc());
 		let format = texture_format(image.format);
 		let levels = image.levels.len().max(1) as u32;
 		let max_dimension = gpu.device.limits().max_texture_dimension_2d;
@@ -489,9 +479,6 @@ pub struct LoadOutcome<V> {
 	/// When `false` (e.g. a local file moved while being read), `value` is returned to the caller
 	/// for this draw alone without keeping it in the cache or handing it to concurrent waiters.
 	pub keep: bool,
-	/// True when an offline view fell back to a substitute (never promoted into the shared cache;
-	/// increments `offline_errors`).
-	pub offline_fallback: bool,
 }
 
 /// Failure from a verified cache load: `Cached` is remembered for [`FAILURE_TTL`], while
@@ -503,7 +490,7 @@ pub enum LoadError {
 
 enum CellState<V> {
 	Cached(Arc<V>),
-	/// Leader returned an uncached value (moving local file or offline fallback); waiters retry.
+	/// Leader returned an uncached value (moving local file); waiters retry.
 	Uncached,
 	CachedErr(String),
 	/// Leader hit a transient uncached failure; waiters retry.
@@ -541,7 +528,7 @@ impl<V: Weighed> Entry<V> {
 }
 
 /// How long a failed load is remembered before the next request retries it.
-const FAILURE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+pub(super) const FAILURE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// A keyed cache with load de-duplication and an LRU byte budget.
 pub struct Cache<K, V> {
@@ -559,8 +546,8 @@ pub struct Cache<K, V> {
 	dropped_failures: AtomicU64,
 	/// Offline-view failures let go of or superseded by a later online success
 	dropped_offline_failures: AtomicU64,
-	/// Offline-view misses or isolated fallbacks seen so far, so callers can tell when an offline
-	/// prepare took a silent fallback path even if no user-visible `missing` entry was recorded.
+	/// Offline-view misses seen so far, so callers can tell when an offline prepare took a silent
+	/// fallback path even if no user-visible `missing` entry was recorded.
 	offline_errors: AtomicU64,
 }
 
@@ -579,19 +566,14 @@ impl<K: Eq + Hash + Clone, V: Weighed> Cache<K, V> {
 		}
 	}
 
-	/// Monotonic count of offline-view misses and isolated fallbacks seen by this cache.
+	/// Monotonic count of offline-view misses seen by this cache.
 	pub fn offline_errors(&self) -> u64 {
 		self.offline_errors.load(Ordering::Relaxed)
 	}
 
 	/// When the first failure it remembers now is retried (`None`: it remembers none), and
 	/// [`Cache::dropped_failures`]: what a preparation shaped by its failures may stand for a fresh one
-	/// until (render::prepared::Failures).
-	pub fn failures(&self) -> (Option<std::time::Instant>, u64) {
-		self.failures_for(false)
-	}
-
-	/// Like [`Cache::failures`], including isolated offline-view failures when `offline_view` is `true`.
+	/// until (render::prepared::Failures). Isolated offline-view failures count when `offline_view` is `true`.
 	pub fn failures_for(&self, offline_view: bool) -> (Option<std::time::Instant>, u64) {
 		let now = std::time::Instant::now();
 		let mut first = {
@@ -630,19 +612,7 @@ impl<K: Eq + Hash + Clone, V: Weighed> Cache<K, V> {
 	/// in-flight loads and [`FAILURE_TTL`] failures stay in `offline` so they deduplicate across
 	/// concurrent offline threads and repeat frames without poisoning online loads.
 	pub fn get_or_load_for(&self, key: &K, offline_view: bool, load: impl FnOnce() -> Result<V>) -> Result<Arc<V>> {
-		self.load_checked(key, offline_view, || load().map(|value| LoadOutcome { value, keep: true, offline_fallback: false }).map_err(LoadError::Cached))
-	}
-
-	/// Like [`Cache::get_or_load_for`], where `load` also signals `offline_fallback` (`true` when an
-	/// offline view fell back to a substitute for what it could not fetch). An `offline_fallback` value is returned to the caller without promoting it into the
-	/// shared cache or keeping GPU bytes in `offline`, and increments [`Cache::offline_errors`].
-	#[cfg(test)]
-	pub fn get_or_load_isolated(&self, key: &K, offline_view: bool, load: impl FnOnce() -> Result<(V, bool)>) -> Result<Arc<V>> {
-		self.load_checked(key, offline_view, || {
-			load()
-				.map(|(value, offline_fallback)| LoadOutcome { value, keep: !offline_fallback, offline_fallback })
-				.map_err(LoadError::Cached)
-		})
+		self.load_checked(key, offline_view, || load().map(|value| LoadOutcome { value, keep: true }).map_err(LoadError::Cached))
 	}
 
 	/// Like [`Cache::get_or_load_for`], where `load` proves whether its result may be kept under
@@ -709,7 +679,6 @@ impl<K: Eq + Hash + Clone, V: Weighed> Cache<K, V> {
 					}
 				};
 				let mut loaded = false;
-				let mut offline_fallback = false;
 				let mut uncached_value: Option<Arc<V>> = None;
 				let mut uncached_error: Option<anyhow::Error> = None;
 				let state = cell
@@ -717,9 +686,8 @@ impl<K: Eq + Hash + Clone, V: Weighed> Cache<K, V> {
 						loaded = true;
 						match (load.take().expect("leader runs load once"))() {
 							Ok(outcome) => {
-								offline_fallback = outcome.offline_fallback;
 								let value = Arc::new(outcome.value);
-								if outcome.keep && !outcome.offline_fallback {
+								if outcome.keep {
 									CellState::Cached(value)
 								} else {
 									uncached_value = Some(value);
@@ -769,7 +737,7 @@ impl<K: Eq + Hash + Clone, V: Weighed> Cache<K, V> {
 									offline.remove(key);
 								}
 							}
-							self.evict();
+							self.fit();
 						}
 						return Ok(value);
 					}
@@ -780,12 +748,9 @@ impl<K: Eq + Hash + Clone, V: Weighed> Cache<K, V> {
 						}
 						drop(offline);
 						if loaded {
-							if offline_fallback {
-								self.offline_errors.fetch_add(1, Ordering::Relaxed);
-							}
 							return Ok(uncached_value.expect("leader produced uncached value"));
 						}
-						// Waiter: retry with our own `load` instead of taking a moving/fallback value.
+						// Waiter: retry with our own `load` instead of taking a moving value.
 						continue;
 					}
 					CellState::CachedErr(error) => {
@@ -858,7 +823,7 @@ impl<K: Eq + Hash + Clone, V: Weighed> Cache<K, V> {
 						{
 							self.dropped_offline_failures.fetch_add(1, Ordering::Relaxed);
 						}
-						self.evict();
+						self.fit();
 					}
 					return Ok(value);
 				}
@@ -987,10 +952,6 @@ impl<K: Eq + Hash + Clone, V: Weighed> Cache<K, V> {
 		self.entries.lock().len()
 	}
 
-	fn evict(&self) {
-		self.shrink_to(self.budget);
-	}
-
 	/// Back within the budget: what renders held past it and have let go of since.
 	pub fn fit(&self) -> u64 {
 		self.shrink_to(self.budget)
@@ -1076,15 +1037,15 @@ mod tests {
 		assert_eq!(cache.len(), 0);
 	}
 
-	/// A failure is remembered until FAILURE_TTL after its load began (`failures`), and one the budget
+	/// A failure is remembered until FAILURE_TTL after its load began (`failures_for`), and one the budget
 	/// lets go of before then is counted.
 	#[test]
 	fn failures_are_remembered_until_retried_and_counted_when_let_go_of() {
 		let cache: Cache<u32, Blob> = Cache::new(100);
-		assert_eq!(cache.failures(), (None, 0));
+		assert_eq!(cache.failures_for(false), (None, 0));
 		let before = std::time::Instant::now();
 		assert!(cache.get_or_load(&1, || Err(anyhow!("refused"))).is_err());
-		let (retried, dropped) = cache.failures();
+		let (retried, dropped) = cache.failures_for(false);
 		let retried = retried.expect("the failure remembered");
 		assert!(retried >= before + FAILURE_TTL && retried <= std::time::Instant::now() + FAILURE_TTL);
 		assert_eq!(dropped, 0);
@@ -1093,7 +1054,7 @@ mod tests {
 		cache.get_or_load(&2, || Ok(Blob(80))).unwrap();
 		cache.get_or_load(&3, || Ok(Blob(40))).unwrap();
 		cache.fit();
-		assert_eq!(cache.failures(), (None, 1), "let go of, and counted");
+		assert_eq!(cache.failures_for(false), (None, 1), "let go of, and counted");
 		assert!(cache.get(&2).is_none() && cache.get(&3).is_some());
 	}
 
@@ -1117,7 +1078,7 @@ mod tests {
 		let cache: Cache<u32, Blob> = Cache::new(100);
 		assert!(cache.get_or_load_for(&1, true, || Err(anyhow!("offline and not cached"))).is_err());
 		// Online sees no cached failure, while repeated offline lookups hit the offline failure cache.
-		assert_eq!(cache.failures(), (None, 0), "offline-view failure must not appear in online failures");
+		assert_eq!(cache.failures_for(false), (None, 0), "offline-view failure must not appear in online failures");
 		assert!(cache.failures_for(true).0.is_some(), "offline-view failure is remembered for offline callers");
 		assert!(cache.get_or_load_for(&1, true, || panic!("offline failure should be cached")).is_err());
 		// Online fetch succeeds, shares the value with offline, and clears the stale offline failure.
@@ -1189,14 +1150,14 @@ mod tests {
 					.load_checked(&1, false, || {
 						entered.wait();
 						release.wait();
-						Ok(LoadOutcome { value: Blob(99), keep: false, offline_fallback: false })
+						Ok(LoadOutcome { value: Blob(99), keep: false })
 					})
 					.unwrap()
 			});
 			entered.wait();
 			let waiter = scope.spawn(|| {
 				cache
-					.load_checked(&1, false, || Ok(LoadOutcome { value: Blob(42), keep: true, offline_fallback: false }))
+					.load_checked(&1, false, || Ok(LoadOutcome { value: Blob(42), keep: true }))
 					.unwrap()
 			});
 			// Let the waiter attach to the leader's in-flight cell before releasing the leader.

@@ -24,8 +24,7 @@ import cv2
 import numpy as np
 from scipy.optimize import nnls
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from exposure_metrics import THRESHOLD, Exposure, blend, display, load  # noqa: E402
+from exposure_metrics import THRESHOLD, Exposure, blend, display, load
 
 
 def shrink(image, size):

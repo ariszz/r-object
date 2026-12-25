@@ -251,17 +251,15 @@ impl<'a> Archive<'a> {
 				"the ZIP has no manifest.jsonl, so it is not a Roblox archive (.rbx)".into(),
 			));
 		};
-		let verify = manifest::Digest::named(&manifest.digest_algorithm);
-		if verify.is_none() {
+		let verified = manifest.digest_algorithm.eq_ignore_ascii_case(manifest::BLAKE3_128);
+		if !verified {
 			warnings.push(format!(
 				"objects were not checked against their names: digest algorithm '{}' is not one this reader computes",
 				manifest.digest_algorithm
 			));
 		}
 		for (digest, range) in &objects {
-			if let Some(verify) = verify
-				&& verify.hex(&bytes[range.clone()]) != *digest
-			{
+			if verified && manifest::digest_hex(&bytes[range.clone()]) != *digest {
 				return Err(Error::Digest { digest: digest.clone() });
 			}
 		}
@@ -278,7 +276,7 @@ impl<'a> Archive<'a> {
 		if unlisted > 0 {
 			warnings.push(format!("{unlisted} object(s) have no content record"));
 		}
-		Ok(Self { bytes, manifest, objects, verified: verify.is_some(), warnings, limits: limits.clone() })
+		Ok(Self { bytes, manifest, objects, verified, warnings, limits: limits.clone() })
 	}
 
 	/// The parsed manifest.

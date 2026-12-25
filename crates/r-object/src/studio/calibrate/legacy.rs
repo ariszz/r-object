@@ -294,8 +294,8 @@ pub fn legacy_smoke_look() -> Experiment {
 }
 
 /// A Model of gray blocks (offset from `center`, size) named `name`, with a ForceField and the
-/// PrimaryPart or WorldPivot given; returns the model.
-fn forcefield_model(model: &mut ModelBuilder, name: &str, center: Vec3, blocks: &[(Vec3, Vec3)], primary: Option<usize>, pivot: Option<Vec3>, set: &[(&str, Variant)]) -> Ref {
+/// PrimaryPart or WorldPivot given.
+fn forcefield_model(model: &mut ModelBuilder, name: &str, center: Vec3, blocks: &[(Vec3, Vec3)], primary: Option<usize>, pivot: Option<Vec3>, set: &[(&str, Variant)]) {
 	let group = model.child(model.model, InstanceBuilder::new("Model").with_name(name));
 	let mut parts = Vec::new();
 	for (offset, size) in blocks {
@@ -310,7 +310,6 @@ fn forcefield_model(model: &mut ModelBuilder, name: &str, center: Vec3, blocks: 
 		model.set(group, "WorldPivotData", Variant::OptionalCFrame(Some(crate::scene::build::cframe(Affine3A::from_translation(pivot)))));
 	}
 	model.child(group, effect("ForceField", set));
-	group
 }
 
 /// The ForceField instance, live (a burst of frames): around Studio's R15 and R6 rigs, around models

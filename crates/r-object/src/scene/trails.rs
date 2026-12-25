@@ -3,7 +3,7 @@
 
 use glam::{Affine3A, Vec3};
 use rbx_dom_weak::Instance;
-use rbx_dom_weak::types::{Ref, Variant};
+use rbx_dom_weak::types::Ref;
 
 use super::load::Document;
 use super::props;
@@ -63,14 +63,6 @@ pub struct Trail {
 const SHORTEST_LIFE: f32 = 0.01;
 const LONGEST_LIFE: f32 = 20.0;
 
-fn sequence(instance: &Instance, name: &str, fallback: f32) -> Vec<(f32, f32, f32)> {
-	match props::get(instance, name) {
-		Some(Variant::NumberSequence(sequence)) => sequence.keypoints.iter().map(|key| (key.time, key.value, key.envelope)).collect(),
-		Some(Variant::Float32(value)) => vec![(0.0, *value, 0.0), (1.0, *value, 0.0)],
-		_ => vec![(0.0, fallback, 0.0), (1.0, fallback, 0.0)],
-	}
-}
-
 /// A Trail instance, or `None` when it is missing an attachment or an attachment has no place.
 ///
 /// Its attachments need not be in the world: a Roblox client's trail goes on from attachments whose
@@ -88,7 +80,7 @@ pub fn read(document: &Document, referent: Ref, instance: &Instance, warnings: &
 		return None;
 	};
 	let color = super::particles::color_keys(instance, "Color");
-	let mut transparency = sequence(instance, "Transparency", 0.5);
+	let mut transparency = super::particles::number_keys(instance, "Transparency", 0.5);
 	props::fade_keys(&mut transparency, props::local_transparency(instance));
 	Some(Trail {
 		path,
@@ -99,7 +91,7 @@ pub fn read(document: &Document, referent: Ref, instance: &Instance, warnings: &
 		cframe1,
 		color,
 		transparency,
-		width_scale: sequence(instance, "WidthScale", 1.0),
+		width_scale: super::particles::number_keys(instance, "WidthScale", 1.0),
 		brightness: super::beams::brightness(instance),
 		light_emission: props::f32(instance, "LightEmission", 0.0),
 		light_influence: props::f32(instance, "LightInfluence", 1.0),

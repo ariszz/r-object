@@ -5,7 +5,7 @@
 use rbx_dom_weak::InstanceBuilder;
 use rbx_dom_weak::types::{Color3, Enum, Variant};
 
-use super::docs_light_tests::{UP, Views, grey, lighting, scene, skybox, slab, view};
+use super::docs_light_tests::{UP, Views, grey, lighting, scene, skybox, slab, top_and_bottom, view};
 use super::*;
 use super::recorded_scenes::Shot;
 use crate::scene::build::{ModelBuilder, PartSpec, cframe};
@@ -496,8 +496,7 @@ fn prioritize_lighting_quality_draws_as_recorded_at_lower_levels() {
 
 /// Lighting.PrioritizeLightingQuality: "As the rendering quality level reduces, a setting of `true` prioritizes features such as
 /// advanced shadows and high-quality shaders at closer distances, while a setting of `false` prioritizes view distance."
-/// The same recording (automation/obj-board/side/view-distance/sim-53d9d2c) at levels 1 and 17, which r-object drew short of the
-/// client until a quality level culled by the distance from the camera alone (8a9be21fa), held to the same points and farthest
+/// The same recording (automation/obj-board/side/view-distance/sim-53d9d2c) at levels 1 and 17, held to the same points and farthest
 /// pillar as [`prioritize_lighting_quality_draws_as_recorded_at_lower_levels`] (take 1, equal in take 2): at 1 the client draws the floor and the right-side pillars out to #10 (500 studs), at 17 all of
 /// them, with either setting. Needs Roblox's default sky from an install.
 #[test]
@@ -720,14 +719,6 @@ fn an_atmosphere_in_lighting_has_density_haze_glare_and_color() {
 		let most = plain.iter().zip(&after).flat_map(|(a, b)| (0..3).map(move |channel| (a[channel] - b[channel]).abs())).fold(0.0, f32::max);
 		assert!(most > 5.0, "{name}: {most}");
 	}
-}
-
-/// The level of a flat block's top and of its underside at `time`, the sun or the moon overhead.
-fn top_and_bottom(views: &Views, time: f32, properties: Properties) -> [[f32; 3]; 2] {
-	let mut all = vec![("ClockTime", Variant::from(time)), ("GeographicLatitude", 23.5f32.into()), ("Brightness", (if time == 12.0 { 1.0f32 } else { 4.0 }).into())];
-	all.extend(properties.iter().cloned());
-	let scene = scene(&[PartSpec { cframe: Affine3A::IDENTITY, ..slab([200; 3]) }], &all, vec![]);
-	[40.0, -40.0].map(|y| views.middle(&scene, &view(Vec3::new(0.0, y, 1.0), Vec3::ZERO)))
 }
 
 /// environment/lighting: "The ColorShift_Top property sets a hue that reflects from surfaces facing the sun or moon."

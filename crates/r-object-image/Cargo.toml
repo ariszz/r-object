@@ -20,4 +20,3 @@ png = "0.18.1"
 [dev-dependencies]
 # Reference BCn decoder (port of bcdec) for differential tests of our own decoders
 bcdec_rs = "0.2.0"
-rayon.workspace = true

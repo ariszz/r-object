@@ -26,7 +26,7 @@ fn tile(studio: &Studio, property: &str, channel: usize, reverse: bool) -> (Scen
 	};
 
 	// Locate the white column from the authored image as paint, independently of any reflection.
-	let marks = topped(studio, &[("ColorMap", mask.clone().into()), ("StudsPerTile", 8.0f32.into())], daylight);
+	let marks = topped(&[("ColorMap", mask.clone().into()), ("StudsPerTile", 8.0f32.into())], daylight);
 	let [first, second] = quadrants(&top(studio, &marks, 8.0)).map(|row| row.map(hue));
 	assert_eq!(first, second);
 	let white = match first {

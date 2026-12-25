@@ -55,7 +55,6 @@ return function(Context)
 	local WHITE, GRAY = Color3.new(1, 1, 1), Color3.new(0.5, 0.5, 0.5)
 	local RED, GREEN = Color3.new(1, 0, 0), Color3.new(0, 1, 0)
 	local Views = {}
-	local Groups = {}
 	-- `Context.Only` (a group's name or a list of them) builds those groups alone
 	local function Want(Name)
 		local Only = Context and Context.Only
@@ -75,7 +74,6 @@ return function(Context)
 		local Model = Instance.new("Model")
 		Model.Name = Name
 		Model.Parent = Root
-		Groups[Name] = Model
 		return Model
 	end
 	local function View(Group, Tag, Eye, Target, Fov, Arm, Extra)
@@ -505,14 +503,11 @@ return function(Context)
 	if Want("cull") then
 		local G = Group("cull")
 		local Index = 0
-		local function Case(Tag, Build, Extra)
+		local function Case(Tag, Build)
 			local O = Vector3.new(4000 + Index * 100, 0, 0)
 			Index += 1
 			Block(G, `{Tag}-backdrop`, CFrame.new(O + Vector3.new(0, 0, 120)), Vector3.new(400, 300, 1), Color3.new(0, 0, 0))
 			local More = Build(O) or {}
-			for Key, Value in Extra or {} do
-				More[Key] = Value
-			end
 			View("cull", `{Tag}-head`, O, O + Vector3.new(0, 0, 10), 50, "flat", More)
 			View("cull", `{Tag}-yaw`, O + Vector3.new(-6, 0, 0), O + Vector3.new(0, 0, 30), 50, "flat", More)
 		end

@@ -80,11 +80,6 @@ fn name(key: &str, usage: TextureUse, bc: bool) -> String {
 	format!("{}.tex", &hash.to_hex()[..32])
 }
 
-/// The file name of a downloaded asset's texture ([`name`]).
-fn asset_name(key: &str, usage: TextureUse, bc: bool) -> String {
-	name(key, usage, bc)
-}
-
 /// The file name a local file with `bytes` drawn as `usage` is kept under, keyed by its content (and apart when it
 /// keeps its blue, [`keeps_blue`]: a file kept before as a BC5 normal map never stands in for it).
 fn local_name(uri: &str, bytes: &[u8], usage: TextureUse, bc: bool) -> String {
@@ -290,7 +285,7 @@ pub(crate) struct Staging {
 }
 
 /// Its size: the most a batch carries (larger textures go up through buffers of their own).
-const STAGING_BYTES: u64 = 16 << 20;
+const STAGING_BYTES: u64 = 32 << 20;
 
 impl Staging {
 	pub fn new() -> Self {
@@ -308,19 +303,18 @@ impl Staging {
 	pub(super) fn read(&self, gpu: &Gpu, wanted: &[(&std::sync::Arc<GpuTexture>, u32)], room: &dyn Fn(u64) -> Result<()>) -> Result<()> {
 		use rayon::prelude::*;
 		let align = |bytes: u64| bytes.next_multiple_of(256);
-		let staging_bytes = if super::gpu::async_upload_enabled() { 32 << 20 } else { STAGING_BYTES };
 		let mut small = Vec::new();
 		for &(texture, base) in wanted {
 			let Some(source) = texture.source() else { continue };
 			let base = base.min(source.max_base);
-			if align(source.span(base).0) > staging_bytes {
+			if align(source.span(base).0) > STAGING_BYTES {
 				texture.levels_from(gpu, base, room)?;
 			} else {
 				small.push((texture, source, base));
 			}
 		}
 		// as large as the batches need: a still of a few small textures takes a few MB of staging, not 32
-		let size = small.iter().map(|(_, source, base)| align(source.span(*base).0)).sum::<u64>().clamp(4, staging_bytes);
+		let size = small.iter().map(|(_, source, base)| align(source.span(*base).0)).sum::<u64>().clamp(4, STAGING_BYTES);
 		let mut buffers = self.buffers.lock();
 		let mut turn = 0;
 		let mut rest = &small[..];
@@ -328,7 +322,7 @@ impl Staging {
 			// a batch: as many as fit, their files held until their levels are in (Source::file)
 			let mut count = 0;
 			let mut end = 0;
-			while count < rest.len() && end + align(rest[count].1.span(rest[count].2).0) <= staging_bytes {
+			while count < rest.len() && end + align(rest[count].1.span(rest[count].2).0) <= STAGING_BYTES {
 				end += align(rest[count].1.span(rest[count].2).0);
 				count += 1;
 			}
@@ -431,48 +425,41 @@ pub(super) fn open_prewarmed_remote(uri: &str, usage: TextureUse, bc: bool, conf
 	let state_dir = &config.state_dir;
 	let store_root = config.store.as_deref();
 	let dir = directory_for(state_dir);
-	let name = asset_name(uri, usage, bc);
+	let name = name(uri, usage, bc);
 	let own = dir.join(&name);
 	let texture = open(&own, uri).or_else(|| take_kept_for(state_dir, store_root, &name, &own, uri))?;
 	mark_used_in(&dir);
 	if let Some(source) = texture.source() {
 		let mut file = source.lock();
-		use std::io::Seek;
 		let mut scratch = [0u8; 64 << 10];
 		while let Ok(read) = file.read(&mut scratch) {
 			if read == 0 {
 				break;
 			}
 		}
-		let _ = file.seek(std::io::SeekFrom::Start(0));
 	}
 	Some(texture)
 }
 
 impl super::Renderer {
-	/// The texture of a texture cache key: a composite's, a local image file's (kept on disk by content hash so unchanged files skip decode
-	/// and stream mips through `residency`), or an image's with r-object's own mips.
+	/// [`Renderer::make_texture_verified`](super::Renderer::make_texture_verified) of a key, its snapshots taken as `load_texture` takes them.
 	#[cfg(test)]
 	pub(super) fn make_texture(&self, uri: &str, usage: TextureUse) -> Result<GpuTexture> {
-		self.make_texture_checked(uri, usage).map(|(texture, _)| texture)
-	}
-
-	/// Like [`make_texture`], also returning `offline_fallback`.
-	#[cfg(test)]
-	pub(super) fn make_texture_checked(&self, uri: &str, usage: TextureUse) -> Result<(GpuTexture, bool)> {
 		let local_snap = super::local_snapshot_for(uri).map(|(path, snap)| {
 			let stamped = snap.stamp.stamp_uri(uri);
 			(path, snap, stamped)
 		});
 		let composite_snaps = uri.starts_with(super::composite::KEY_PREFIX).then(|| super::composite::snapshot_layers(uri));
 		match self.make_texture_verified(uri, usage, local_snap.as_ref(), composite_snaps.as_ref()) {
-			Ok(outcome) => Ok((outcome.value, outcome.offline_fallback)),
+			Ok(outcome) => Ok(outcome.value),
 			Err(super::resources::LoadError::Cached(e) | super::resources::LoadError::Uncached(e)) => Err(e),
 		}
 	}
 
-	/// Builds a texture and proves its local-file [`super::resources::StampProof`] against the
-	/// snapshot taken before loading, returning [`super::resources::LoadOutcome`] so moving local
+	/// The texture of a texture cache key: a composite's, a local image file's (kept on disk by content hash so unchanged files skip decode
+	/// and stream mips through `residency`), or an image's with r-object's own mips. Proves its local-file
+	/// [`super::resources::StampProof`] against the snapshot taken before loading (`local_snap` of a local file's key,
+	/// `composite_snaps` of a composite's), returning [`super::resources::LoadOutcome`] so moving local
 	/// files are never kept under a stale stamp in the texture cache.
 	pub(super) fn make_texture_verified(
 		&self,
@@ -482,24 +469,14 @@ impl super::Renderer {
 		composite_snaps: Option<&(String, std::collections::HashMap<String, (PathBuf, r_object_assets::FileSnapshot)>)>,
 	) -> std::result::Result<super::resources::LoadOutcome<GpuTexture>, super::resources::LoadError> {
 		use super::resources::{LoadError, LoadOutcome, StampProof};
-		if uri.starts_with(super::composite::KEY_PREFIX) {
-			let (stamped_key, snaps) = match composite_snaps {
-				Some((k, s)) => (k.clone(), s.clone()),
-				None => super::composite::snapshot_layers(uri),
-			};
-			return self.composite_texture_verified(uri, &stamped_key, &snaps);
+		if let Some((stamped_key, snaps)) = composite_snaps {
+			return self.composite_texture_verified(uri, stamped_key, snaps);
 		}
 		let config = self.assets.config();
 		let state_dir = &config.state_dir;
 		let store_root = config.store.as_deref();
 		let dir = directory_for(state_dir);
 		if let Some(path) = local_file_path(uri) {
-			let snap_owned = local_snap.map(|(_, s, k)| (*s, k.clone())).or_else(|| {
-				r_object_assets::FileStamp::snapshot(&path).ok().map(|s| {
-					let k = s.stamp.stamp_uri(uri);
-					(s, k)
-				})
-			});
 			super::run_test_read_hook(&path);
 			let bytes = match std::fs::read(&path) {
 				Ok(bytes) => bytes,
@@ -508,12 +485,12 @@ impl super::Renderer {
 						std::io::ErrorKind::NotFound => anyhow::anyhow!("{uri} not found"),
 						_ => anyhow::anyhow!("{uri}: {error}"),
 					};
-					let cache_err = snap_owned.as_ref().is_some_and(|(s, _)| s.still_unchanged(&path));
+					let cache_err = local_snap.is_some_and(|(_, snap, _)| snap.still_unchanged(&path));
 					return Err(if cache_err { LoadError::Cached(err) } else { LoadError::Uncached(err) });
 				}
 			};
-			let (verified, proof) = match &snap_owned {
-				Some((snap, stamped)) if snap.verify_read(&path, &bytes) => (true, StampProof::Proven(stamped.clone())),
+			let (verified, proof) = match local_snap {
+				Some((_, snap, stamped)) if snap.verify_read(&path, &bytes) => (true, StampProof::Proven(stamped.clone())),
 				_ => (false, StampProof::Moved),
 			};
 			let file_name = local_name(uri, &bytes, usage, self.gpu.supports_bc());
@@ -523,7 +500,7 @@ impl super::Renderer {
 			{
 				mark_used_in(&dir);
 				texture.proof = proof;
-				return Ok(LoadOutcome { value: texture, keep: verified, offline_fallback: false });
+				return Ok(LoadOutcome { value: texture, keep: verified });
 			}
 			let made = match super::texels::local_texture(uri, &bytes, usage, self.gpu.supports_bc()) {
 				Ok(made) => made,
@@ -535,7 +512,7 @@ impl super::Renderer {
 				publish_to(&own, store_root);
 				mark_used_in(&dir);
 				texture.proof = proof;
-				return Ok(LoadOutcome { value: texture, keep: verified, offline_fallback: false });
+				return Ok(LoadOutcome { value: texture, keep: verified });
 			}
 			let image = made.into_image();
 			if let Err(err) = self.gpu_room(image.levels.iter().map(|level| level.len() as u64).sum()) {
@@ -546,14 +523,14 @@ impl super::Renderer {
 				Err(err) => return Err(if verified { LoadError::Cached(err) } else { LoadError::Uncached(err) }),
 			};
 			texture.proof = proof;
-			return Ok(LoadOutcome { value: texture, keep: verified, offline_fallback: false });
+			return Ok(LoadOutcome { value: texture, keep: verified });
 		}
-		let kept = cacheable(uri).then(|| asset_name(uri, usage, self.gpu.supports_bc()));
+		let kept = cacheable(uri).then(|| name(uri, usage, self.gpu.supports_bc()));
 		if let Some(name) = kept.as_deref().filter(|_| !config.refresh) {
 			let own = dir.join(name);
 			if let Some(texture) = open(&own, uri).or_else(|| take_kept_for(state_dir, store_root, name, &own, uri)) {
 				mark_used_in(&dir);
-				return Ok(LoadOutcome { value: texture, keep: true, offline_fallback: false });
+				return Ok(LoadOutcome { value: texture, keep: true });
 			}
 		}
 		let made = self.texture_image(uri, usage).map_err(LoadError::Cached)?;
@@ -565,13 +542,13 @@ impl super::Renderer {
 				&& let Some(texture) = open(&own, uri)
 			{
 				publish_to(&own, store_root);
-				return Ok(LoadOutcome { value: texture, keep: true, offline_fallback: false });
+				return Ok(LoadOutcome { value: texture, keep: true });
 			}
 		}
 		let image = made.into_image();
 		self.gpu_room(image.levels.iter().map(|level| level.len() as u64).sum()).map_err(LoadError::Cached)?;
 		let texture = GpuTexture::upload(&self.gpu, uri, &image, usage).map_err(LoadError::Cached)?;
-		Ok(LoadOutcome { value: texture, keep: true, offline_fallback: false })
+		Ok(LoadOutcome { value: texture, keep: true })
 	}
 
 }
@@ -640,14 +617,6 @@ fn prune_dir(directory: &Path) {
 	}
 }
 
-/// A copy of what [`write`] writes, for its test: the file's bytes.
-#[cfg(test)]
-fn file_bytes(path: &Path) -> Vec<u8> {
-	let mut bytes = Vec::new();
-	std::fs::File::open(path).unwrap().read_to_end(&mut bytes).unwrap();
-	bytes
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -700,7 +669,7 @@ mod tests {
 		r_object_image::generate_mips(&mut image);
 		let texture = GpuTexture::upload(&gpu, "test", &image, TextureUse::Data).unwrap();
 		assert!(write(&path, &image, TextureUse::Data));
-		let bytes = file_bytes(&path);
+		let bytes = std::fs::read(&path).unwrap();
 		let read = header(bytes[..HEADER].try_into().unwrap()).unwrap();
 		assert_eq!((read.width, read.height, read.levels as usize, read.bytes), (37, 21, image.levels.len(), texture.bytes()));
 		let (levels, _) = layout(read.format, read.width, read.height, read.levels);
@@ -761,13 +730,13 @@ mod tests {
 		r_object_image::generate_mips(&mut image);
 		assert!(write(&other.join("a.tex"), &image, TextureUse::Data));
 		// a store file cut short is not taken, and goes; another state dir's whole one is
-		let bytes = file_bytes(&other.join("a.tex"));
+		let bytes = std::fs::read(other.join("a.tex")).unwrap();
 		std::fs::write(store.join("a.tex"), &bytes[..bytes.len() - 1]).unwrap();
 		let candidates = || vec![(store.join("a.tex"), true), (other.join("a.tex"), false)].into_iter();
 		let taken = take_from(candidates(), &own.join("a.tex"), "test", None).expect("the other state dir's");
 		assert_eq!((taken.width, taken.height), (16, 8));
 		assert!(!store.join("a.tex").exists());
-		assert_eq!(file_bytes(&own.join("a.tex")), bytes, "a name of the same file");
+		assert_eq!(std::fs::read(own.join("a.tex")).unwrap(), bytes, "a name of the same file");
 		assert!(take_from(vec![(store.join("b.tex"), true)].into_iter(), &own.join("b.tex"), "test", None).is_none());
 	}
 
@@ -802,7 +771,7 @@ mod tests {
 		// A truncated/corrupted .tex (simulated dying writer) is rejected by open() and recreated cleanly
 		let raw_green = std::fs::read(&png_a).unwrap();
 		let green_tex = tex_dir.join(local_name(&file_uri(&png_a), &raw_green, TextureUse::Color, renderer.gpu.supports_bc()));
-		let whole = file_bytes(&green_tex);
+		let whole = std::fs::read(&green_tex).unwrap();
 		std::fs::write(&green_tex, &whole[..HEADER - 4]).unwrap();
 		assert!(open(&green_tex, "corrupt").is_none(), "truncated header rejected");
 		std::fs::write(&green_tex, &whole[..whole.len() - 1]).unwrap();
@@ -813,7 +782,7 @@ mod tests {
 		assert!(open(&green_tex, "old-version").is_none(), "older layout magic rejected");
 		let healed = renderer.make_texture(&file_uri(&png_a), TextureUse::Color).unwrap();
 		assert!(healed.held().is_none());
-		assert_eq!(file_bytes(&green_tex), whole, "corrupt .tex replaced cleanly on next load");
+		assert_eq!(std::fs::read(&green_tex).unwrap(), whole, "corrupt .tex replaced cleanly on next load");
 		drop((tex_a, tex_b, tex_a2, healed, renderer));
 	}
 
@@ -842,7 +811,7 @@ mod tests {
 				handle.join().unwrap();
 			}
 		});
-		assert_eq!(file_bytes(&path), expected);
+		assert_eq!(std::fs::read(&path).unwrap(), expected);
 		assert!(open(&path, "shared").is_some());
 	}
 }

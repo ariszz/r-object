@@ -665,15 +665,8 @@ impl RecordTable {
 		}
 	}
 
-	/// Converts one [`TypedDeltaMotion`] entry's key slice into `playback::MotionKey`s.
-	pub fn motion_keys(&self, frame: &TypedDeltaFrame, entry: &TypedDeltaMotion) -> Vec<MotionKey> {
-		let mut out = Vec::with_capacity(entry.keys_len as usize);
-		self.extend_motion_keys(frame, entry, &mut out);
-		out
-	}
-
-	/// Appends one [`TypedDeltaMotion`] entry's keys directly into `dst` without an intermediate `Vec`,
-	/// returning the maximum key timestamp appended (or `f32::NEG_INFINITY` if empty).
+	/// Appends one [`TypedDeltaMotion`] entry's keys as `playback::MotionKey`s directly into `dst` without an
+	/// intermediate `Vec`, returning the maximum key timestamp appended (or `f32::NEG_INFINITY` if empty).
 	pub fn extend_motion_keys(&self, frame: &TypedDeltaFrame, entry: &TypedDeltaMotion, dst: &mut Vec<MotionKey>) -> f32 {
 		let start = entry.keys_start as usize;
 		let end = start + entry.keys_len as usize;
@@ -855,7 +848,8 @@ mod tests {
 		assert_eq!(actions[0].set.get("Transparency"), Some(&json!(0.5)));
 		assert_eq!(actions[1].target, "A");
 		assert_eq!(actions[1].set.get("TeamColor").and_then(Json::as_u64), Some(21));
-		let keys = table.motion_keys(&frame, &frame.motion[0]);
+		let mut keys = Vec::new();
+		table.extend_motion_keys(&frame, &frame.motion[0], &mut keys);
 		assert_eq!(keys.len(), 1);
 		assert_eq!(keys[0].cframe[0], 1.0);
 		let cam = RecordTable::camera_keys(&frame);

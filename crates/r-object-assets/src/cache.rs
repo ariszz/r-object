@@ -44,7 +44,7 @@ pub(crate) struct Meta {
 }
 
 /// A refused download remembered on disk: its HTTP status, until when (Unix seconds) and why (none
-/// for a 404, a 406 or a CDN's refusal, nor in files written before reasons were kept).
+/// for a 404 or a CDN's refusal).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Refusal {
 	pub status: u16,
@@ -241,7 +241,7 @@ impl DiskCache {
 	}
 
 	/// Where a refusal of `key` is remembered: this state dir, then the content store (which every
-	/// state dir's refusals go to: a fresh one need not ask again, nor wait out a transcode being made).
+	/// state dir's refusals go to: a fresh one need not ask again).
 	fn refusal_paths(&self, key: &str) -> impl Iterator<Item = PathBuf> {
 		let hash = hash_key(key);
 		[Some(&self.dir), self.store.as_ref()].into_iter().flatten().map(move |dir| dir.join(&hash[..2]).join(format!("{hash}.refused"))).collect::<Vec<_>>().into_iter()
@@ -253,8 +253,7 @@ impl DiskCache {
 	}
 
 	/// The refusal of a download of `key`, while it is remembered (`now` in Unix seconds). An
-	/// authorisation refusal (401, 403, 409) without a reason is not (written before reasons were
-	/// kept, or a CDN's): it is asked again.
+	/// authorisation refusal (401, 403, 409) without a reason (a CDN's) is not: it is asked again.
 	pub(crate) fn read_refusal(&self, key: &str, now: u64) -> Option<Refusal> {
 		let refusal = self.newest_refusal(key)?;
 		let current = refusal.reason.is_some() || !matches!(refusal.status, 401 | 403 | 409);
@@ -434,10 +433,10 @@ mod tests {
 	#[test]
 	fn stamps_invalidate() {
 		let mut cache = MemoryCache::new(100);
-		let stamp = FileStamp::from_parts(Path::new(""), 3, None, None);
+		let stamp = FileStamp::of_bytes(b"old");
 		cache.insert("f", fetched(3), Some(stamp));
 		assert!(cache.get("f", Some(stamp)).is_some());
-		assert!(cache.get("f", Some(FileStamp::from_parts(Path::new(""), 4, None, None))).is_none());
+		assert!(cache.get("f", Some(FileStamp::of_bytes(b"new"))).is_none());
 	}
 
 	#[test]
@@ -465,7 +464,7 @@ mod tests {
 		let read = disk.read_refusal("rbxassetid://19", 99).unwrap();
 		assert_eq!((read.status, read.reason), (403, Some(RefusalReason::Moderated)));
 		assert!(disk.read_refusal("rbxassetid://19", 100).is_none(), "expired");
-		// files written before reasons were kept: a 404 still holds, a 403 is asked again for its reason
+		// without a reason a 404 holds and a 403 is asked again
 		write_atomic(&disk.refusal_paths("rbxassetid://404").next().unwrap(), br#"{"status":404,"until":100}"#).unwrap();
 		let read = disk.read_refusal("rbxassetid://404", 0).unwrap();
 		assert_eq!((read.status, read.reason), (404, None));

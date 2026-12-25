@@ -154,11 +154,9 @@ fn zstd_level(src: &[u8], expected: usize) -> Result<Vec<u8>, ImageError> {
 	let mut out = Vec::with_capacity(expected);
 	ZSTD.with(|cell| {
 		let mut slot = cell.borrow_mut();
-		if slot.is_none() {
-			*slot = Some(zstd::bulk::Decompressor::new().map_err(|e| corrupt(format!("zstd: {e}")))?);
-		}
-		let Some(dctx) = slot.as_mut() else {
-			return Err(corrupt("zstd context"));
+		let dctx = match slot.as_mut() {
+			Some(dctx) => dctx,
+			None => slot.insert(zstd::bulk::Decompressor::new().map_err(|e| corrupt(format!("zstd: {e}")))?),
 		};
 		dctx.decompress_to_buffer(src, &mut out).map_err(|e| corrupt(format!("zstd: {e}")))
 	})?;

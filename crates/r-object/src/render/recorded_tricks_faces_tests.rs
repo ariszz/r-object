@@ -45,13 +45,7 @@ fn stand_ins() -> Vec<(&'static str, Vec<u8>)> {
 			}
 		}
 	}
-	let mut png = Vec::new();
-	{
-		let mut encoder = png::Encoder::new(&mut png, 64, 64);
-		encoder.set_color(png::ColorType::Rgba);
-		encoder.set_depth(png::BitDepth::Eight);
-		encoder.write_header().unwrap().write_image_data(&face).unwrap();
-	}
+	let png = crate::output::encode_png(64, 64, &face, false).unwrap();
 	let mut triangles = Vec::new();
 	for axis in 0..3 {
 		for sign in [-1.0f32, 1.0] {

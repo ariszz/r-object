@@ -15,8 +15,7 @@ import sys
 
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(__file__))
-from sky_sh_fit import ball_pixels  # noqa: E402
+from sky_sh_fit import ball_pixels
 
 # Back, Down, Front, Left, Right, Up (Sky.Skybox*) and the direction each one covers
 FACES = {"bk": (0, 0, 1), "dn": (0, -1, 0), "ft": (0, 0, -1), "lf": (1, 0, 0), "rt": (-1, 0, 0), "up": (0, 1, 0)}

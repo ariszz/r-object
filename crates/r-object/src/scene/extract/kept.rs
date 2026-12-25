@@ -44,8 +44,8 @@ use super::super::guis::{self, Gui, GuiKind, Occluder};
 use super::super::load::Document;
 use super::super::particles::{NumberKeys, ParticleEmitter};
 use super::super::playback::Changes;
-use super::super::{Light, LivePartEdit, LiveSceneEdits, MaterialVariant, Part, Scene, SceneLiveEdits, props};
-use super::{FastMap, FastSet, MAX_HIGHLIGHTS, UNFITTED, adorned_parts, environment, read_highlight, read_material_service, walk_one, walk_stops, without_material_service};
+use super::super::{Light, LivePartEdit, LiveSceneEdits, MaterialVariant, Part, Scene, SceneLiveEdits, Tiling, props};
+use super::{FastMap, FastSet, MAX_HIGHLIGHTS, UNFITTED, adorned_parts, environment, read_highlight, read_material_service, walk_all, walk_one, walk_order, walk_stops, without_material_service};
 
 fn next_walk_id() -> u64 {
 	static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -357,10 +357,7 @@ impl KeptWalk {
 		walk.scene.warnings = document.notes.clone();
 		walk.bases[WARNINGS] = document.notes.len() as u32;
 		let mut context = Context::new();
-		let mut order = Vec::new();
-		for &root in &document.held_roots() {
-			walk_order(document, root, 0, &mut order);
-		}
+		let order: Vec<(Ref, u32)> = document.held_roots().into_iter().flat_map(|root| walk_order(document, root, 0)).collect();
 		let mut block = Vec::with_capacity(order.len());
 		for (referent, depth) in order {
 			let entries = walk.step(document, referent, &mut context, true);
@@ -609,7 +606,7 @@ impl KeptWalk {
 				self.name_tags_dirty = true;
 			}
 			if name_str == "CFrame" {
-				if self.try_mark_part_cframe(document, referent, inst, &mut marks, &mut environment) {
+				if self.try_mark_part_cframe(document, referent, inst, &mut marks) {
 					continue;
 				}
 				if self.try_mark_attachment_cframe(document, referent, inst, !refs_or_tree_changed, &mut marks) {
@@ -649,7 +646,7 @@ impl KeptWalk {
 			self.mark_moved(document, top, Ref::none(), &mut marks.marked, &mut environment);
 			moved.push(top);
 			// (new joints)
-			joints &= !subtree(document, top).iter().any(|&referent| document.dom.get_by_ref(referent).is_some_and(|instance| props::is_a(instance, "JointInstance") || instance.class == "WeldConstraint"));
+			joints &= !walk_all(document, top).iter().any(|&referent| document.dom.get_by_ref(referent).is_some_and(|instance| props::is_a(instance, "JointInstance") || instance.class == "WeldConstraint"));
 		}
 		for &parent in &changes.orders {
 			if let Some(instance) = document.dom.get_by_ref(parent) {
@@ -696,8 +693,7 @@ impl KeptWalk {
 			let Some((index, depth)) = self.place(document, referent) else {
 				continue;
 			};
-			let mut order = Vec::new();
-			walk_order(document, referent, depth, &mut order);
+			let order: Vec<(Ref, u32)> = walk_order(document, referent, depth).collect();
 			let mut block = Vec::with_capacity(order.len());
 			for (referent, depth) in order {
 				fresh.insert(referent);
@@ -708,81 +704,13 @@ impl KeptWalk {
 			self.insert(document, index, block);
 		}
 		// O(1) in-place update for plain BaseParts whose only change was CFrame (not also marked for full step)
-		if !marks.cframe_only.is_empty() {
-			self.settle(self.slots.len());
-			let mut fast_indices: Vec<(usize, Ref)> = marks
-				.cframe_only
-				.iter()
-				.copied()
-				.filter(|referent| !marks.marked.contains(referent) && !fresh.contains(referent))
-				.filter_map(|referent| self.index(referent).map(|index| (index, referent)))
-				.collect();
-			fast_indices.sort_unstable_by_key(|&(index, _)| index);
-			for (index, referent) in fast_indices {
-				if !self.update_part_cframe(document, index, referent) {
-					marks.marked.insert(referent);
-				} else {
-					self.stepped += 1;
-				}
-			}
-		}
+		self.update_in_place(&marks.cframe_only, &mut marks.marked, &fresh, |walk, index, referent| walk.update_part_cframe(document, index, referent));
 		// O(1) in-place update for plain BaseParts whose child Texture tiling offsets/studs changed
-		if !marks.tiling_only.is_empty() {
-			self.settle(self.slots.len());
-			let mut fast_tiling: Vec<(usize, Ref)> = marks
-				.tiling_only
-				.iter()
-				.copied()
-				.filter(|referent| !marks.marked.contains(referent) && !fresh.contains(referent))
-				.filter_map(|referent| self.index(referent).map(|index| (index, referent)))
-				.collect();
-			fast_tiling.sort_unstable_by_key(|&(index, _)| index);
-			for (index, referent) in fast_tiling {
-				if !self.update_part_tiling(document, index, referent) {
-					marks.marked.insert(referent);
-				} else {
-					self.stepped += 1;
-				}
-			}
-		}
+		self.update_in_place(&marks.tiling_only, &mut marks.marked, &fresh, |walk, index, referent| walk.update_part_tiling(document, index, referent));
 		// O(1) in-place update for plain drawn non-character BaseParts whose Color/Transparency/Reflectance changed
-		if !marks.visual_only.is_empty() {
-			self.settle(self.slots.len());
-			let mut fast_visual: Vec<(usize, Ref)> = marks
-				.visual_only
-				.iter()
-				.copied()
-				.filter(|referent| !marks.marked.contains(referent) && !fresh.contains(referent))
-				.filter_map(|referent| self.index(referent).map(|index| (index, referent)))
-				.collect();
-			fast_visual.sort_unstable_by_key(|&(index, _)| index);
-			for (index, referent) in fast_visual {
-				if !self.update_part_visual(document, index, referent) {
-					marks.marked.insert(referent);
-				} else {
-					self.stepped += 1;
-				}
-			}
-		}
+		self.update_in_place(&marks.visual_only, &mut marks.marked, &fresh, |walk, index, referent| walk.update_part_visual(document, index, referent));
 		// O(1) in-place placement update for SurfaceGui/BillboardGui/NameTag when only their adornee/Head CFrame changed
-		if !marks.gui_frame_only.is_empty() {
-			self.settle(self.slots.len());
-			let mut fast_guis: Vec<(usize, Ref)> = marks
-				.gui_frame_only
-				.iter()
-				.copied()
-				.filter(|referent| !marks.marked.contains(referent) && !fresh.contains(referent))
-				.filter_map(|referent| self.index(referent).map(|index| (index, referent)))
-				.collect();
-			fast_guis.sort_unstable_by_key(|&(index, _)| index);
-			for (index, referent) in fast_guis {
-				if !self.update_gui_frame(document, index, referent) {
-					marks.marked.insert(referent);
-				} else {
-					self.stepped += 1;
-				}
-			}
-		}
+		self.update_in_place(&marks.gui_frame_only, &mut marks.marked, &fresh, |walk, index, referent| walk.update_gui_frame(document, index, referent));
 		// Incremental in-place 2D property patch for pure-2D direct-DOM world GUIs (no WeakDom clone or replace).
 		if !marks.gui_prop_only.is_empty() {
 			self.settle(self.slots.len());
@@ -824,81 +752,13 @@ impl KeptWalk {
 			}
 		}
 		// O(1) in-place update for Beams whose attachments moved or scalar visual props changed
-		if !marks.beam_only.is_empty() {
-			self.settle(self.slots.len());
-			let mut fast_beams: Vec<(usize, Ref)> = marks
-				.beam_only
-				.iter()
-				.copied()
-				.filter(|referent| !marks.marked.contains(referent) && !fresh.contains(referent))
-				.filter_map(|referent| self.index(referent).map(|index| (index, referent)))
-				.collect();
-			fast_beams.sort_unstable_by_key(|&(index, _)| index);
-			for (index, referent) in fast_beams {
-				if !self.update_beam(document, index, referent) {
-					marks.marked.insert(referent);
-				} else {
-					self.stepped += 1;
-				}
-			}
-		}
+		self.update_in_place(&marks.beam_only, &mut marks.marked, &fresh, |walk, index, referent| walk.update_beam(document, index, referent));
 		// O(1) in-place update for Trails whose attachments moved
-		if !marks.trail_only.is_empty() {
-			self.settle(self.slots.len());
-			let mut fast_trails: Vec<(usize, Ref)> = marks
-				.trail_only
-				.iter()
-				.copied()
-				.filter(|referent| !marks.marked.contains(referent) && !fresh.contains(referent))
-				.filter_map(|referent| self.index(referent).map(|index| (index, referent)))
-				.collect();
-			fast_trails.sort_unstable_by_key(|&(index, _)| index);
-			for (index, referent) in fast_trails {
-				if !self.update_trail_frame(document, index, referent) {
-					marks.marked.insert(referent);
-				} else {
-					self.stepped += 1;
-				}
-			}
-		}
+		self.update_in_place(&marks.trail_only, &mut marks.marked, &fresh, |walk, index, referent| walk.update_trail_frame(document, index, referent));
 		// O(1) in-place update for plain ParticleEmitters whose parent Attachment/BasePart moved
-		if !marks.emitter_frame_only.is_empty() {
-			self.settle(self.slots.len());
-			let mut fast_emitters: Vec<(usize, Ref)> = marks
-				.emitter_frame_only
-				.iter()
-				.copied()
-				.filter(|referent| !marks.marked.contains(referent) && !fresh.contains(referent))
-				.filter_map(|referent| self.index(referent).map(|index| (index, referent)))
-				.collect();
-			fast_emitters.sort_unstable_by_key(|&(index, _)| index);
-			for (index, referent) in fast_emitters {
-				if !self.update_emitter_frame(document, index, referent) {
-					marks.marked.insert(referent);
-				} else {
-					self.stepped += 1;
-				}
-			}
-		}
+		self.update_in_place(&marks.emitter_frame_only, &mut marks.marked, &fresh, |walk, index, referent| walk.update_emitter_frame(document, index, referent));
 		// Fast in-place Skeleton update for skinned MeshParts whose only change was a Bone CFrame
-		if !marks.skeleton_only.is_empty() {
-			self.settle(self.slots.len());
-			let mut fast_skel: Vec<(usize, Ref)> = marks
-				.skeleton_only
-				.iter()
-				.copied()
-				.filter(|referent| !marks.marked.contains(referent) && !fresh.contains(referent))
-				.filter_map(|referent| self.index(referent).map(|index| (index, referent)))
-				.collect();
-			fast_skel.sort_unstable_by_key(|&(index, _)| index);
-			for (index, referent) in fast_skel {
-				if !self.update_part_skeleton(document, index, referent, &mut context) {
-					marks.marked.insert(referent);
-				} else {
-					self.stepped += 1;
-				}
-			}
-		}
+		self.update_in_place(&marks.skeleton_only, &mut marks.marked, &fresh, |walk, index, referent| walk.update_part_skeleton(document, index, referent, &mut context));
 		// the marked slots stepped again, in the walk's order
 		let mut indices: Vec<usize> = marks.marked.iter().filter(|referent| !fresh.contains(referent)).filter_map(|&referent| self.index(referent)).collect();
 		self.scratch_marks = marks;
@@ -939,6 +799,29 @@ impl KeptWalk {
 		}));
 	}
 
+	/// Brings the slots of `queued` up to date in place with `update`, in the walk's order, but for those `marked` for a
+	/// step or stepped already (`fresh`). One it returns `false` for is marked.
+	fn update_in_place(&mut self, queued: &FastSet<Ref>, marked: &mut FastSet<Ref>, fresh: &FastSet<Ref>, mut update: impl FnMut(&mut Self, usize, Ref) -> bool) {
+		if queued.is_empty() {
+			return;
+		}
+		self.settle(self.slots.len());
+		let mut slots: Vec<(usize, Ref)> = queued
+			.iter()
+			.copied()
+			.filter(|referent| !marked.contains(referent) && !fresh.contains(referent))
+			.filter_map(|referent| self.index(referent).map(|index| (index, referent)))
+			.collect();
+		slots.sort_unstable_by_key(|&(index, _)| index);
+		for (index, referent) in slots {
+			if !update(self, index, referent) {
+				marked.insert(referent);
+			} else {
+				self.stepped += 1;
+			}
+		}
+	}
+
 	/// Fast path for a `BasePart.CFrame` change: queues the part itself into `cframe_only` (while still marking
 	/// every dependent slot into `marked`, and pure placement updates into `gui_frame_only`/`beam_only`/
 	/// `trail_only`/`emitter_frame_only`) when the slot holds a plain single non-skinned, non-glass part
@@ -949,7 +832,6 @@ impl KeptWalk {
 		referent: Ref,
 		instance: &Instance,
 		marks: &mut FastMarks,
-		environment: &mut bool,
 	) -> bool {
 		if !props::is_a(instance, "BasePart") || instance.class == "Terrain" {
 			return false;
@@ -978,7 +860,6 @@ impl KeptWalk {
 		if props::cframe(instance, "CFrame").is_none() {
 			return false;
 		}
-		let _ = environment;
 		marks.cframe_only.insert(referent);
 		if slot.skinned && plain_drawn {
 			marks.skeleton_only.insert(referent);
@@ -1019,11 +900,7 @@ impl KeptWalk {
 			return false;
 		}
 		let slot_idx = self.index(referent);
-		let in_env = match slot_idx {
-			Some(idx) => self.slots[idx].in_env,
-			None => in_environment(document, referent),
-		};
-		if in_env {
+		if self.in_env(document, referent, slot_idx) {
 			return false;
 		}
 		let parent = instance.parent();
@@ -1129,10 +1006,7 @@ impl KeptWalk {
 			)
 		{
 			let slot_idx = self.index(referent);
-			let in_env = match slot_idx {
-				Some(idx) => self.slots[idx].in_env,
-				None => in_environment(document, referent),
-			};
+			let in_env = self.in_env(document, referent, slot_idx);
 			*environment |= in_env;
 			if !in_env
 				&& let Some(idx) = slot_idx
@@ -1147,10 +1021,7 @@ impl KeptWalk {
 		}
 		if instance.class == "Texture" && matches!(name, "OffsetStudsU" | "OffsetStudsV" | "StudsPerTileU" | "StudsPerTileV") {
 			let slot_idx = self.index(referent);
-			let in_env = match slot_idx {
-				Some(idx) => self.slots[idx].in_env,
-				None => in_environment(document, referent),
-			};
+			let in_env = self.in_env(document, referent, slot_idx);
 			*environment |= in_env;
 			if slot_idx.is_some()
 				&& !in_env
@@ -1170,10 +1041,7 @@ impl KeptWalk {
 		}
 		if matches!(name, "Color" | "Color3" | "Transparency" | "LocalTransparencyModifier" | "Reflectance" | "Material" | "MaterialVariant" | "MaterialVariantSerialized" | "CastShadow" | "DoubleSided") {
 			let slot_idx = self.index(referent);
-			let in_env = match slot_idx {
-				Some(idx) => self.slots[idx].in_env,
-				None => in_environment(document, referent),
-			};
+			let in_env = self.in_env(document, referent, slot_idx);
 			*environment |= in_env;
 			let in_character = self.humanoid_parents.contains_key(&instance.parent());
 			if !in_env
@@ -1189,13 +1057,7 @@ impl KeptWalk {
 			}
 			marks.marked.insert(referent);
 			if slot_idx.is_none() {
-				let mut ancestor_ref = instance.parent();
-				while let Some(ancestor) = document.dom.get_by_ref(ancestor_ref) {
-					if props::class_is_a(ancestor.class.as_str(), "LayerCollector") {
-						marks.marked.insert(ancestor_ref);
-					}
-					ancestor_ref = ancestor.parent();
-				}
+				above(document, referent, &mut marks.marked);
 			}
 			if in_character
 				&& let Some(parent) = document.dom.get_by_ref(instance.parent())
@@ -1210,20 +1072,11 @@ impl KeptWalk {
 		}
 		if name == "Size" {
 			let slot_idx = self.index(referent);
-			*environment |= match slot_idx {
-				Some(idx) => self.slots[idx].in_env,
-				None => in_environment(document, referent),
-			};
+			*environment |= self.in_env(document, referent, slot_idx);
 			marks.marked.insert(referent);
 			framed_by_split(document, referent, &mut marks.marked, Some(&mut marks.gui_frame_only));
 			if slot_idx.is_none() {
-				let mut ancestor_ref = instance.parent();
-				while let Some(ancestor) = document.dom.get_by_ref(ancestor_ref) {
-					if props::class_is_a(ancestor.class.as_str(), "LayerCollector") {
-						marks.marked.insert(ancestor_ref);
-					}
-					ancestor_ref = ancestor.parent();
-				}
+				above(document, referent, &mut marks.marked);
 			}
 			if self.humanoid_parents.contains_key(&instance.parent())
 				&& let Some(parent) = document.dom.get_by_ref(instance.parent())
@@ -1306,72 +1159,23 @@ impl KeptWalk {
 		if existing.shadow_only {
 			return false;
 		}
-		let expected = existing.decals.len();
-		let mut decal_i = 0usize;
-		for &child_ref in instance.children() {
-			let Some(child) = document.dom.get_by_ref(child_ref) else {
-				continue;
-			};
-			if matches!(child.class.as_str(), "Decal" | "Texture") {
-				if !super::decal_draws(child) {
-					continue;
-				}
-				if decal_i >= expected {
-					return false;
-				}
-				let is_tex = child.class.as_str() == "Texture";
-				if is_tex != existing.decals[decal_i].tiling.is_some() {
-					return false;
-				}
-				decal_i += 1;
-			}
-		}
-		if decal_i != expected {
+		let tilings: Vec<Option<Tiling>> = instance
+			.children()
+			.iter()
+			.filter_map(|&child| document.dom.get_by_ref(child))
+			.filter(|child| matches!(child.class.as_str(), "Decal" | "Texture") && super::decal_draws(child))
+			.map(super::decal_tiling)
+			.collect();
+		if tilings.len() != existing.decals.len() || tilings.iter().zip(&existing.decals).any(|(tiling, decal)| tiling.is_some() != decal.tiling.is_some()) {
 			return false;
 		}
-		let mut changed = false;
-		let mut check_di = 0usize;
-		for &child_ref in instance.children() {
-			let Some(child) = document.dom.get_by_ref(child_ref) else {
-				continue;
-			};
-			if matches!(child.class.as_str(), "Decal" | "Texture") {
-				if !super::decal_draws(child) {
-					continue;
-				}
-				if let Some(tiling) = &existing.decals[check_di].tiling
-					&& (tiling.studs_per_tile_u.to_bits() != props::f32(child, "StudsPerTileU", 2.0).to_bits()
-						|| tiling.studs_per_tile_v.to_bits() != props::f32(child, "StudsPerTileV", 2.0).to_bits()
-						|| tiling.offset_studs_u.to_bits() != props::f32(child, "OffsetStudsU", 0.0).to_bits()
-						|| tiling.offset_studs_v.to_bits() != props::f32(child, "OffsetStudsV", 0.0).to_bits())
-				{
-					changed = true;
-					break;
-				}
-				check_di += 1;
-			}
-		}
-		if !changed {
+		let bits = |tiling: Tiling| [tiling.studs_per_tile_u, tiling.studs_per_tile_v, tiling.offset_studs_u, tiling.offset_studs_v].map(f32::to_bits);
+		if tilings.iter().zip(&existing.decals).all(|(tiling, decal)| tiling.map(bits) == decal.tiling.map(bits)) {
 			return true;
 		}
 		let part = Arc::make_mut(&mut self.scene.parts[part_idx]);
-		let mut di = 0usize;
-		for &child_ref in instance.children() {
-			let Some(child) = document.dom.get_by_ref(child_ref) else {
-				continue;
-			};
-			if matches!(child.class.as_str(), "Decal" | "Texture") {
-				if !super::decal_draws(child) {
-					continue;
-				}
-				if let Some(tiling) = &mut part.decals[di].tiling {
-					tiling.studs_per_tile_u = props::f32(child, "StudsPerTileU", 2.0);
-					tiling.studs_per_tile_v = props::f32(child, "StudsPerTileV", 2.0);
-					tiling.offset_studs_u = props::f32(child, "OffsetStudsU", 0.0);
-					tiling.offset_studs_v = props::f32(child, "OffsetStudsV", 0.0);
-				}
-				di += 1;
-			}
+		for (decal, tiling) in part.decals.iter_mut().zip(tilings) {
+			decal.tiling = tiling;
 		}
 		let uid = next_part_uid();
 		self.part_uids[part_idx] = uid;
@@ -1411,14 +1215,14 @@ impl KeptWalk {
 		let old_transparency = existing.transparency;
 		let old_filler = crate::render::lightgrid::is_filler(existing);
 		let old_local_filler = crate::render::lightgrid::is_local_filler(existing);
-		let old_eligible = part_highlight_eligible(existing);
+		let old_eligible = super::takes_highlight(existing);
 		let part = Arc::make_mut(&mut self.scene.parts[part_idx]);
 		part.color = new_color;
 		part.transparency = new_transparency;
 		part.reflectance = new_reflectance;
 		let lightgrid_dirty = trans_changed && (old_filler || crate::render::lightgrid::is_filler(part));
 		let local_filler_dirty = trans_changed && (old_local_filler || crate::render::lightgrid::is_local_filler(part));
-		if old_eligible != part_highlight_eligible(part) {
+		if old_eligible != super::takes_highlight(part) {
 			self.highlights_dirty = true;
 		}
 		let is_full = color_changed || refl_changed;
@@ -1519,7 +1323,7 @@ impl KeptWalk {
 		if !gui.viewports.is_empty() || !matches!(gui.kind, GuiKind::Surface(_) | GuiKind::Billboard(_)) {
 			return false;
 		}
-		let Some(kind) = guis::world_gui_kind(document, instance) else {
+		let Ok(kind) = guis::world_gui_kind(document, instance) else {
 			return false;
 		};
 		gui.kind = kind;
@@ -1583,36 +1387,13 @@ impl KeptWalk {
 		if !props::bool(instance, "Enabled", true) {
 			return false;
 		}
-		let attachment = |name: &str| -> Option<glam::Affine3A> {
-			let Some(Variant::Ref(target)) = props::get(instance, name) else {
-				return None;
-			};
-			if target.is_none() || !super::super::beams::drawn(document, *target) {
-				return None;
-			}
-			super::super::beams::world_cframe(document, *target)
-		};
-		let (Some(a0), Some(a1)) = (attachment("Attachment0"), attachment("Attachment1")) else {
+		let Some(ends) = super::super::beams::ends(document, instance) else {
 			return false;
 		};
 		let beam_idx = (self.bases[BEAMS] + self.offsets[index][BEAMS]) as usize;
 		let beam = &mut self.scene.beams[beam_idx];
-		beam.attachment0 = a0;
-		beam.attachment1 = a1;
-		beam.brightness = super::super::beams::brightness(instance);
-		beam.light_emission = props::f32(instance, "LightEmission", 0.0);
-		beam.light_influence = props::f32(instance, "LightInfluence", 0.0);
-		beam.texture = props::content(instance, &["TextureContent", "Texture"]);
-		beam.texture_length = props::f32(instance, "TextureLength", 1.0);
-		beam.texture_mode = props::enum_value(instance, "TextureMode", 0);
-		beam.texture_speed = props::f32(instance, "TextureSpeed", 1.0);
-		beam.width0 = props::f32(instance, "Width0", 1.0);
-		beam.width1 = props::f32(instance, "Width1", 1.0);
-		beam.curve_size0 = props::f32(instance, "CurveSize0", 0.0);
-		beam.curve_size1 = props::f32(instance, "CurveSize1", 0.0);
-		beam.segments = props::i32(instance, "Segments", 10).max(1) as u32;
-		beam.face_camera = props::bool(instance, "FaceCamera", false);
-		beam.z_offset = props::f32(instance, "ZOffset", 0.0);
+		let (path, color, transparency) = (std::mem::take(&mut beam.path), std::mem::take(&mut beam.color), std::mem::take(&mut beam.transparency));
+		*beam = super::super::beams::between(instance, ends, path, color, transparency, beam.texture_offset);
 		true
 	}
 
@@ -1728,15 +1509,12 @@ impl KeptWalk {
 		{
 			return Entries::default();
 		}
-		let direct = self.without_screen
-			&& matches!(class, "SurfaceGui" | "BillboardGui")
-			&& crate::render::r_interface::world_gui_direct()
-			&& !crate::render::r_interface::world_guis_through_disk();
+		let direct = self.without_screen && matches!(class, "SurfaceGui" | "BillboardGui");
 		if direct || (guis::worlds_kept() && matches!(class, "SurfaceGui" | "BillboardGui" | "ScreenGui")) {
 			let mut entries = Entries::default();
 			let mut own = Skeletons::default();
 			let skeletons = if guis::worlds_kept() { shared_skeletons(&mut self.joints, context, document, guis::reads_joints(document, referent)) } else { &mut own };
-			if let Some(read) = guis::read_kept(document, referent, instance, direct, skeletons, &mut entries.warnings, &mut entries.skipped)
+			if let Some(read) = guis::read_inner(document, referent, instance, skeletons, &mut entries.warnings, &mut entries.skipped, direct, true)
 				&& !(self.without_screen && matches!(read.gui.kind, GuiKind::Screen(_) | GuiKind::Chrome(_)))
 			{
 				entries.guis.push(read.gui);
@@ -1826,7 +1604,7 @@ impl KeptWalk {
 		};
 		named(instance, &mut read);
 		if gui {
-			for inside in subtree(document, referent).into_iter().skip(1) {
+			for inside in walk_all(document, referent).into_iter().skip(1) {
 				if let Some(inside) = document.dom.get_by_ref(inside) {
 					named(inside, &mut read);
 				}
@@ -1845,7 +1623,7 @@ impl KeptWalk {
 		if skinned && let Some(joints) = &self.joints {
 			for part in joints.joined_to(referent) {
 				read.push(part);
-				for inside in subtree(document, part) {
+				for inside in walk_all(document, part) {
 					if document.dom.get_by_ref(inside).is_some_and(|instance| instance.class == "Bone") {
 						read.push(inside);
 					}
@@ -1869,13 +1647,10 @@ impl KeptWalk {
 		let Some(instance) = document.dom.get_by_ref(referent) else {
 			return;
 		};
-		*environment |= match self.index(referent) {
-			Some(idx) => self.slots[idx].in_env,
-			None => in_environment(document, referent),
-		};
+		*environment |= self.in_env(document, referent, self.index(referent));
 		marked.insert(referent);
 		if name == "Name" {
-			let all = subtree(document, referent);
+			let all = walk_all(document, referent);
 			for &inside in &all {
 				self.lineage.remove(&inside);
 			}
@@ -1939,7 +1714,7 @@ impl KeptWalk {
 				self.lineage.remove(&slot.referent);
 			}
 		}
-		for inside in subtree(document, referent) {
+		for inside in walk_all(document, referent) {
 			self.read_by(inside, marked);
 			self.lineage.remove(&inside);
 		}
@@ -1957,7 +1732,7 @@ impl KeptWalk {
 		self.models_above(document, parent, None, marked, None);
 		let humanoid = document.dom.get_by_ref(child).is_some_and(|child| child.class == "Humanoid");
 		if humanoid {
-			marked.extend(subtree(document, parent));
+			marked.extend(walk_all(document, parent));
 		} else if self.humanoid_parents.contains_key(&parent) || holds_humanoid(document, instance) {
 			marked.extend(instance.children().iter().copied().filter(|&sibling| document.dom.get_by_ref(sibling).is_some_and(|sibling| sibling.class == "Humanoid" || props::is_a(sibling, "BasePart"))));
 		}
@@ -2039,6 +1814,14 @@ impl KeptWalk {
 	/// The slot of `referent`'s index.
 	fn index(&self, referent: Ref) -> Option<usize> {
 		self.ids.get(&referent).map(|&id| self.at[id as usize] as usize)
+	}
+
+	/// Whether a change at `referent` (`slot`: its slot) is one in the environment ([`in_environment`]).
+	fn in_env(&self, document: &Document, referent: Ref, slot: Option<usize>) -> bool {
+		match slot {
+			Some(index) => self.slots[index].in_env,
+			None => in_environment(document, referent),
+		}
 	}
 
 	/// The end of the slots under the one at `index` (its subtree's).
@@ -2189,7 +1972,8 @@ impl KeptWalk {
 		for (total, count) in self.totals.iter_mut().zip(counts) {
 			*total -= count;
 		}
-		for slot in self.slots.drain(index..end) {
+		let gone: Vec<Slot> = self.slots.drain(index..end).collect();
+		for slot in gone {
 			if slot.highlight.is_some() {
 				self.highlight_count -= 1;
 			}
@@ -2217,21 +2001,8 @@ impl KeptWalk {
 			self.glass.remove(&slot.referent);
 			self.unfitted.remove(&slot.referent);
 			self.faded.remove(&slot.referent);
-			self.gui_worlds_behind.remove(&slot.referent);
-			if let Some(old) = self.gui_worlds.remove(&slot.referent) {
-				for inside in old.inside.keys() {
-					if self.gui_world_owner.get(inside) == Some(&slot.referent) {
-						self.gui_world_owner.remove(inside);
-					}
-				}
-			}
-			if let Some(old) = self.gui_patches.remove(&slot.referent) {
-				for &doc_ref in old.doc_to_order.keys() {
-					if doc_ref != slot.referent && self.gui_descendant_owner.get(&doc_ref) == Some(&slot.referent) {
-						self.gui_descendant_owner.remove(&doc_ref);
-					}
-				}
-			}
+			self.set_gui_worlds(slot.referent, None);
+			self.clear_gui_patch(slot.referent);
 		}
 		self.offsets.drain(index..end);
 		self.valid = self.valid.min(index);
@@ -2269,7 +2040,7 @@ impl KeptWalk {
 		let part_eligibility_changed = if old_slot.part && entries.part && old[PARTS] == counts[PARTS] && counts[PARTS] >= 1 {
 			let old_part = &self.scene.parts[(self.bases[PARTS] + offsets[PARTS]) as usize];
 			let new_part = &entries.parts[0];
-			part_highlight_eligible(old_part) != part_highlight_eligible(new_part)
+			super::takes_highlight(old_part) != super::takes_highlight(new_part)
 		} else {
 			old_slot.part != entries.part || old[PARTS] != counts[PARTS]
 		};
@@ -2546,7 +2317,7 @@ impl KeptWalk {
 			}
 		}
 		if document.is_place && document.material_service.is_none() && scene.parts.len() > self.terrain_parts {
-			scene.warnings.push("the place has no MaterialService: its parts draw with the pre-2022 materials, as Roblox loads such a file (a MaterialService with Use2022Materials on draws the 2022 ones)".into());
+			scene.warnings.push(super::NO_MATERIAL_SERVICE.into());
 		}
 		if let Some(warning) = &self.highlight_overflow_warning {
 			scene.warnings.push(warning.clone());
@@ -2562,39 +2333,20 @@ impl KeptWalk {
 			items.sort_unstable_by_key(|(index, _)| *index);
 			let count: usize = items.iter().map(|(_, items)| items.len()).sum();
 			if let Some(first) = items.first().and_then(|(_, items)| items.first()) {
-				let (what, them, they) = match count {
-					1 => (format!("{first}: layered clothing"), "it", "it"),
-					count => (format!("{count} layered clothing items ({first} and {} more)", count - 1), "them", "they"),
-				};
-				scene.warnings.push(format!("{what} not fitted to the body as Roblox fits it: r-object draws {them} as made, so {they} may hide inside the body or stand off it"));
+				scene.warnings.push(super::unfitted_warning(first, count));
 			}
 		}
 		self.starter_guis = 0;
 		if !self.without_screen {
-			for &referent in document.starter_guis() {
-				if let Some(instance) = document.dom.get_by_ref(referent)
-					&& instance.class == "ScreenGui"
-					&& let Some(gui) = guis::read(document, referent, instance, &mut scene.warnings, &mut scene.skipped_guis)
-				{
-					scene.guis.push(gui);
-					self.starter_guis += 1;
-				}
-			}
+			let walked = scene.guis.len();
+			super::add_starter_guis(document, scene);
+			self.starter_guis = scene.guis.len() - walked;
 		}
 		// the name tags' occluders and viewer (noted)
 		if self.name_tags_dirty {
 			self.name_tags_dirty = false;
 			self.occluders_detached = false;
-			if scene.guis.iter().any(|gui| matches!(gui.kind, GuiKind::NameTag(_))) {
-				let viewer = guis::viewer(document).map(Arc::new);
-				for gui in &mut scene.guis {
-					guis::tag_team(document, gui, &mut scene.warnings);
-					if let GuiKind::NameTag(tag) = &mut gui.kind {
-						tag.occluders = self.occluders.clone();
-						tag.viewer = viewer.clone();
-					}
-				}
-			}
+			super::finish_name_tags(document, scene, || self.occluders.clone());
 		} else if self.occluders_detached {
 			self.occluders_detached = false;
 			for gui in &mut scene.guis {
@@ -2665,42 +2417,6 @@ impl KeptWalk {
 			current = instance.parent();
 		}
 	}
-}
-
-/// The instances at and under `referent` in the walk's order, each with its depth (`depth` its own), not into a GUI
-/// or a ViewportFrame ([`super::walk_order`]).
-fn walk_order(document: &Document, referent: Ref, depth: u32, order: &mut Vec<(Ref, u32)>) {
-	let mut stack = vec![(referent, depth)];
-	while let Some((referent, depth)) = stack.pop() {
-		let Some(instance) = document.dom.get_by_ref(referent) else {
-			continue;
-		};
-		order.push((referent, depth));
-		if walk_stops(document, referent, instance.class.as_str()) {
-			continue;
-		}
-		stack.extend(instance.children().iter().rev().map(|&child| (child, depth + 1)));
-	}
-}
-
-/// Every instance at and under `referent`.
-fn subtree(document: &Document, referent: Ref) -> Vec<Ref> {
-	let mut found = Vec::new();
-	let mut stack = vec![referent];
-	while let Some(current) = stack.pop() {
-		let Some(instance) = document.dom.get_by_ref(current) else {
-			continue;
-		};
-		found.push(current);
-		stack.extend(instance.children().iter().copied());
-	}
-	found
-}
-
-/// Whether a drawn `Part` qualifies for a `Highlight` (matching `extract::read_highlight`).
-#[inline]
-fn part_highlight_eligible(part: &Part) -> bool {
-	super::takes_highlight(part)
 }
 
 /// Whether `walk_one`, `step_occluders`, or `note_reads` can ever emit anything for `instance`
@@ -2901,7 +2617,7 @@ fn frame_reads(document: &Document, referent: Ref, read: &mut Vec<Ref>, pivot_mo
 				pivot_models.insert(current);
 				return;
 			}
-			read.extend(subtree(document, current).into_iter().skip(1).filter(|&inside| document.dom.get_by_ref(inside).is_some_and(|inside| props::is_a(inside, "BasePart"))));
+			read.extend(walk_all(document, current).into_iter().skip(1).filter(|&inside| document.dom.get_by_ref(inside).is_some_and(|inside| props::is_a(inside, "BasePart"))));
 			return;
 		}
 		// Once on an attachment chain, its frame can come through Folders from a part or model
@@ -2953,19 +2669,12 @@ fn step_occluders(document: &Document, referent: Ref, instance: &Instance, out: 
 		}
 		Ref::none()
 	};
-	let found = if gui { subtree(document, referent) } else { vec![referent] };
+	let found = if gui { walk_all(document, referent) } else { vec![referent] };
 	for current in found {
 		let Some(instance) = document.dom.get_by_ref(current) else {
 			continue;
 		};
-		if guis::hides_names(instance)
-			&& let Some(cframe) = props::cframe(instance, "CFrame")
-		{
-			let size = props::vec3(instance, "Size", glam::Vec3::new(4.0, 1.0, 2.0)).abs();
-			// Enum.PartType.Ball 0
-			let ball = instance.class == "Part" && props::enum_value(instance, "Shape", 1) == 0;
-			out.push(Occluder { frame: cframe, half: size * 0.5, ball, owner: owner_of(current) });
-		}
+		out.extend(guis::occluder(instance, || owner_of(current)));
 	}
 }
 

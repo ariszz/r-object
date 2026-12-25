@@ -1,6 +1,5 @@
 //! Content URI parsing and normalisation.
 
-use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::AssetError;
@@ -135,17 +134,6 @@ impl ContentId {
 				format!("file://{}", absolute.display())
 			}
 		}
-	}
-
-	/// True for assets fetched over the network (and kept in the disk cache).
-	pub fn is_network(&self) -> bool {
-		matches!(self, ContentId::Asset { .. } | ContentId::Thumbnail(_))
-	}
-}
-
-impl fmt::Display for ContentId {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.write_str(&self.canonical())
 	}
 }
 

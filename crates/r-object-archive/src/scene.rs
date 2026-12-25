@@ -142,8 +142,6 @@ pub(crate) fn data<'a>(scene: &'a [u8], chunk: &Chunk, scratch: &'a mut Vec<u8>,
 		if chunk.size > stored.len().saturating_mul(ZSTD_EXPANSION) {
 			return Err(invalid(format!("chunk {name} claims {} bytes from {}", chunk.size, stored.len())));
 		}
-		// (into the buffer the chunks share, as LZ4's below: a new one of the chunk's size was made for each)
-		scratch.clear();
 		scratch.resize(chunk.size, 0);
 		let written = zstd::bulk::decompress_to_buffer(stored, &mut scratch[..]).map_err(|error| invalid(format!("chunk {name} zstd: {error}")))?;
 		scratch.truncate(written);
@@ -580,11 +578,9 @@ pub(crate) fn flatten<'a>(scene: &'a [u8], scene_digest: &str, archive: &Archive
 								)));
 							}
 						};
-						if sstr_payload.get().is_none() {
-							let mut scratch = Vec::new();
-							let payload = data(scene, &list[index], &mut scratch, limits.max_chunk_bytes)?.to_vec();
-							let _ = sstr_payload.set(payload);
-						}
+						let mut scratch = Vec::new();
+						let payload = data(scene, &list[index], &mut scratch, limits.max_chunk_bytes)?.to_vec();
+						let _ = sstr_payload.set(payload);
 						shared = Some((index, SharedStrings::parse(sstr_payload.get().expect("just set"))?));
 					}
 					let (_, table) = shared.as_mut().expect("just set");

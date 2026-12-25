@@ -356,33 +356,6 @@ mod tests {
 		}
 	}
 
-	/// What finding the box costs a live frame of 30,000 parts.
-	#[test]
-	#[ignore]
-	fn light_box_cost() {
-		let mut seed = 7u32;
-		let mut random = move || {
-			seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-			(seed >> 8) as f32 / (1 << 24) as f32
-		};
-		let parts: Vec<_> = (0..30_000)
-			.map(|_| {
-				let low = [random() * 1000.0 - 500.0, random() * 100.0, random() * 1000.0 - 500.0];
-				block(low, [low[0] + 1.0 + random() * 8.0, low[1] + 1.0 + random() * 8.0, low[2] + 1.0 + random() * 8.0])
-			})
-			.collect();
-		let scene = Scene { parts, ..Default::default() };
-		let view = camera([0.0, 130.0, 0.0], [0.0, 90.0, -200.0], 70.0);
-		let time = |name: &str, run: &mut dyn FnMut()| {
-			let mut took: Vec<f64> = (0..60).map(|_| { let from = std::time::Instant::now(); run(); from.elapsed().as_secs_f64() * 1e3 }).collect();
-			took.sort_by(f64::total_cmp);
-			eprintln!("{name}: {:.3} ms median, {:.3} least", took[30], took[0]);
-		};
-		time("nearest", &mut || { std::hint::black_box(nearest(&scene.parts, &view, 1.0)); });
-		let sun = lightgrid::grid_sun(&Scene::default());
-		time("place", &mut || { std::hint::black_box(lightgrid::place_in(&scene, Some(at(0.0, 64.0, 0.0)), sun.is_some())); });
-	}
-
 	/// What lies outside the box blocks nothing within it and adds no voxel, wherever it is.
 	#[test]
 	fn parts_far_off_leave_the_grid_as_it_is() {

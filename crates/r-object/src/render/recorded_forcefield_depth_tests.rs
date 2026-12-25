@@ -15,9 +15,7 @@ use crate::scene::camera::{CameraInstance, FieldOfViewMode, OrthographicMode, Pr
 #[test]
 fn a_forcefields_contact_glow_reads_the_depth_behind_in_steps_and_ends_at_499_studs() {
 	let state = FixtureState::new("forcefield-depth");
-	let gpu = crate::render::test_gpu();
-	let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-	let renderer = Renderer::new(gpu, assets).expect("a renderer");
+	let renderer = state.renderer();
 	let looking = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 	let perspective = |near: Option<f32>| CameraSpec::CFrame { components: looking, fov: 4.0, near };
 	let green = |distance: f32, gap: f32, camera: CameraSpec| -> u8 {
@@ -47,7 +45,6 @@ fn a_forcefields_contact_glow_reads_the_depth_behind_in_steps_and_ends_at_499_st
 		let shown = green(distance, gap, orthographic(distance * 0.05));
 		assert!(shown < 16, "{gap} studs before Neon {distance} studs from an orthographic camera: {shown}, Studio 3 to 9");
 	}
-	drop(renderer);
 }
 
 /// A ForceField flush with a wall glows alike up to the wall's own edges, where the next pixel shows what lies far behind: in the scene
@@ -56,8 +53,7 @@ fn a_forcefields_contact_glow_reads_the_depth_behind_in_steps_and_ends_at_499_st
 #[test]
 fn a_flush_forcefield_glows_alike_up_to_the_edges_of_what_it_touches() {
 	let rules = FixtureState::new("forcefield-edges");
-	let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(rules.path()) });
-	let renderer = Renderer::new(crate::render::test_gpu(), assets).expect("a renderer");
+	let renderer = rules.renderer();
 	let block = |name: &str, z: f32, depth: f32, shade: u8, material: u32| crate::scene::build::PartSpec { name: name.into(), cframe: Affine3A::from_translation(Vec3::new(0.0, 0.0, z)), size: Vec3::new(4.0, 4.0, depth), color: [shade; 3], material, cast_shadow: false, ..Default::default() };
 	let mut model = crate::scene::build::ModelBuilder::new("Flush");
 	model.part(&block("Wall", -0.5, 1.0, 255, 288));
@@ -73,5 +69,4 @@ fn a_flush_forcefield_glows_alike_up_to_the_edges_of_what_it_touches() {
 		assert!(green(x, y).abs_diff(middle) <= 1, "at {x}, {y} the slab shows {}, in its middle {middle}", green(x, y));
 	}
 	assert!(middle < 40, "flush with the wall the slab is nearly solid: {middle}");
-	drop(renderer);
 }

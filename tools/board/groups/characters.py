@@ -1,7 +1,7 @@
 """Characters: R6 and R15-layout rigs built from parts with a Humanoid, BodyColors, a face, a ShirtGraphic, a hat,
 frozen poses, Model:ScaleTo, name display on and off, and several rigs at once."""
 
-from kit import KEPT_AT_TEXTURED, c3, camera, case, cf, e, floor, inst, lighting, part, rgb, rng, textured, v3
+from kit import KEPT_AT_TEXTURED, SKIN, c3, camera, case, cf, e, floor, inst, lighting, part, rgb, rng, textured, v3
 
 TITLE = "Characters"
 ORDER = 26
@@ -9,8 +9,6 @@ ORDER = 26
 VIEW = camera((0, 4, -9), (0, 2.8, 0), 45)
 CLOSE = camera((0, 4.6, -3.2), (0, 4.4, 0), 40)
 NO_NAME = [["DisplayDistanceType", {"$e": "HumanoidDisplayDistanceType.None"}]]
-SKIN = [["HeadColor3", c3(0.96, 0.8, 0.6)], ["TorsoColor3", c3(0.05, 0.4, 0.75)], ["LeftArmColor3", c3(0.96, 0.8, 0.6)],
-	["RightArmColor3", c3(0.96, 0.8, 0.6)], ["LeftLegColor3", c3(0.2, 0.25, 0.3)], ["RightLegColor3", c3(0.2, 0.25, 0.3)]]
 POSES = {
 	"wave": {"RightArm": [0, 0, 150]},
 	"walk": {"LeftArm": [30, 0, 0], "RightArm": [-30, 0, 0], "LeftLeg": [-30, 0, 0], "RightLeg": [30, 0, 0]},
@@ -65,10 +63,6 @@ def cases():
 		out.append(case(f"fuzz-{seed:02d}", scene="character", world=[floor(Material=e("Material.Grass"),
 			Color=c3(0.3, 0.6, 0.3))], rigs=[spec], cam=VIEW, light=lighting(ClockTime=round(r.uniform(7, 18), 2))))
 	return out + more() + composited()
-
-
-# --- lane 2: more of the same rigs (scenes/character.luau unchanged, so the cases above keep their references):
-# poses either side of the joints' usual range, scales outside 0.5-4, turned and lit otherwise, crowds, more fuzz ---
 
 
 def more():

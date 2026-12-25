@@ -8,26 +8,7 @@ use super::mcp::Mcp;
 /// Luau that resolves a dotted path (`ReplicatedStorage.Models.Character`, `game.Workspace["A.B"]`) from
 /// `game`, or errors naming the children it could not find.
 fn resolve_script(path: &str) -> Result<String> {
-	let mut segments = Vec::new();
-	let mut rest = path.trim();
-	while !rest.is_empty() {
-		if let Some(after) = rest.strip_prefix('[') {
-			let quote = after.chars().next().filter(|c| *c == '"' || *c == '\'').context("expected a quoted name after [")?;
-			let end = after[1..].find(quote).context("unterminated quoted name")? + 1;
-			segments.push(after[1..end].to_string());
-			rest = after[end + 1..].strip_prefix(']').context("expected ]")?;
-		} else {
-			let end = rest.find(['.', '[']).unwrap_or(rest.len());
-			if end > 0 {
-				segments.push(rest[..end].to_string());
-			}
-			rest = &rest[end..];
-		}
-		rest = rest.strip_prefix('.').unwrap_or(rest);
-	}
-	if segments.first().is_some_and(|first| first == "game") {
-		segments.remove(0);
-	}
+	let segments = crate::scene::load::split_path(path)?;
 	if segments.is_empty() {
 		bail!("empty instance path");
 	}

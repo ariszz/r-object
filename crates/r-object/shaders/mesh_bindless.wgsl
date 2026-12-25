@@ -1,11 +1,5 @@
 // Bindless @group(1) material table bindings (GPU-driven indirect path).
 
-const MAT_COLOR: u32 = 0u;
-const MAT_NORMAL: u32 = 1u;
-const MAT_METALNESS: u32 = 2u;
-const MAT_ROUGHNESS: u32 = 3u;
-const MAT_EMISSIVE: u32 = 4u;
-
 struct BindlessMaterial {
 	tex0: vec4<u32>,
 	tex1: vec4<u32>,

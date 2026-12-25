@@ -183,8 +183,6 @@ pub struct ViewSpec {
 	#[serde(default)]
 	pub fov: Option<f32>,
 	#[serde(default)]
-	pub padding: Option<f32>,
-	#[serde(default)]
 	pub scale: Option<f32>,
 }
 
@@ -462,21 +460,11 @@ struct Batch {
 	moments: Vec<f32>,
 }
 
-/// Where a world point shows in the image, if in front of the camera.
-fn project(camera: &Camera, point: Vec3) -> Option<[f32; 2]> {
-	let clip = camera.view_projection(VIEW.0 as f32 / VIEW.1 as f32) * point.extend(1.0);
-	if clip.w <= 0.0 {
-		return None;
-	}
-	let ndc = clip.truncate() / clip.w;
-	Some([(ndc.x * 0.5 + 0.5) * VIEW.0 as f32, (0.5 - ndc.y * 0.5) * VIEW.1 as f32])
-}
-
 /// The image rectangle of points, clipped to the image (all of it when one is behind the camera).
 fn rect_of(camera: &Camera, points: &[Vec3]) -> [u32; 4] {
 	let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
 	for point in points {
-		let Some([x, y]) = project(camera, *point) else {
+		let Some([x, y]) = super::project(camera, VIEW.0, VIEW.1, *point) else {
 			return [0, 0, VIEW.0, VIEW.1];
 		};
 		(x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
@@ -500,7 +488,7 @@ fn orbit(target: Vec3, yaw: f32, pitch: f32, distance: f32, fov: f32) -> Camera 
 /// each played as the generic run plays it, their first bursts together (each a `delay` later).
 fn build(spec: &Spec, batch: &BatchSpec, measured: &[Measured]) -> Result<Batch> {
 	let view = batch.view.clone().or_else(|| spec.view.clone()).unwrap_or_default();
-	let (yaw, pitch, fov, padding) = (view.yaw.unwrap_or(35.0), view.pitch.unwrap_or(20.0), view.fov.unwrap_or(50.0), view.padding.unwrap_or(0.08));
+	let (yaw, pitch, fov, padding) = (view.yaw.unwrap_or(35.0), view.pitch.unwrap_or(20.0), view.fov.unwrap_or(50.0), 0.08);
 	let aspect = VIEW.0 as f32 / VIEW.1 as f32;
 	let count = batch.effects.len();
 	let center = Vec3::new(0.0, 4.0, 0.0);
@@ -734,17 +722,20 @@ fn check_assets(studio: &mut CaptureStudio, directory: &Path) {
 	}
 }
 
+/// Every batch played so far (its directory has a `done.json`), or those `only` names: its name and directory, in order.
+fn played_batches(out: &Path, only: &[String]) -> Result<Vec<(String, std::path::PathBuf)>> {
+	let mut directories: Vec<std::path::PathBuf> = std::fs::read_dir(out)?.filter_map(|entry| entry.ok()).map(|entry| entry.path()).filter(|path| path.join("done.json").exists()).collect();
+	directories.sort();
+	let named = directories.into_iter().map(|directory| (directory.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default(), directory));
+	Ok(named.filter(|(name, _)| only.is_empty() || only.contains(name)).collect())
+}
+
 /// `R_OBJECT_SWEEP_ASSETS=1`: the asset check alone (`assets.json`) of every batch played so far, its model
 /// uploaded again without a play or a draw.
 fn assets_only(out: &Path, only: &[String]) -> Result<()> {
-	let mut directories: Vec<std::path::PathBuf> = std::fs::read_dir(out)?.filter_map(|entry| entry.ok()).map(|entry| entry.path()).filter(|path| path.join("done.json").exists()).collect();
-	directories.sort();
+	let batches = played_batches(out, only)?;
 	let mut studio = CaptureStudio::connect()?;
-	for directory in directories {
-		let name = directory.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
-		if !only.is_empty() && !only.contains(&name) {
-			continue;
-		}
+	for (name, directory) in batches {
 		let started = Instant::now();
 		let result = std::fs::read(directory.join("model.rbxm")).map_err(anyhow::Error::from).and_then(|bytes| {
 			let mut session = CaptureSession::start_settled(&mut studio, &bytes, 0)?;
@@ -771,7 +762,7 @@ const BATCHES_PER_RENDERER: usize = 3;
 fn capture(studio: &mut CaptureStudio, camera: &Camera, timeline: &Timeline, moments: &[f32], script: &str, warm: bool) -> Result<Vec<(Vec<u8>, Captured)>> {
 	let (width, height) = VIEW;
 	let marker = Marker::new(camera, width, height);
-	timeline::session_camera(studio, camera)?;
+	studio.luau(&crate::studio::compare::camera_script(camera))?;
 	let window = studio.window()?;
 	let scale = window.dpi as f32 / 96.0;
 	let (logical_width, logical_height) = studio.viewport()?;
@@ -1073,15 +1064,9 @@ pub fn run(renderer: &Renderer, spec: &Spec, out: &Path) -> Result<()> {
 /// `R_OBJECT_RERENDER=1`: r-object's side of every batch played so far (each directory with a `done.json`),
 /// from the model, playback, camera and lighting it was played with.
 fn rerender(fresh: &dyn Fn() -> Result<Renderer>, spec: &Spec, out: &Path, only: &[String]) -> Result<()> {
-	let mut directories: Vec<std::path::PathBuf> = std::fs::read_dir(out)?.filter_map(|entry| entry.ok()).map(|entry| entry.path()).filter(|path| path.join("done.json").exists()).collect();
-	directories.sort();
 	let mut drawing: Option<Renderer> = None;
 	let mut drawn = 0;
-	for directory in directories {
-		let name = directory.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
-		if !only.is_empty() && !only.contains(&name) {
-			continue;
-		}
+	for (name, directory) in played_batches(out, only)? {
 		if drawn % BATCHES_PER_RENDERER == 0 {
 			// the old one's GPU memory goes before the new one takes any
 			drop(drawing.take());

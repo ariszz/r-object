@@ -12,6 +12,8 @@ use crate::scene::build::{ModelBuilder, PartSpec};
 
 /// The sun at ClockTime 16.2, GeographicLatitude 38 (the fixture's)
 const SUN: Vec3 = Vec3::new(-0.862626, 0.439530, 0.250380);
+/// Where the plate turned from the sun lies ([`Views::back_lit`])
+const BACK_PLATE: Vec3 = Vec3::new(64.0, 32.0, 64.0);
 
 struct Views {
 	renderer: Renderer,
@@ -27,9 +29,7 @@ impl Views {
 	fn with(serve: impl FnOnce(&std::path::Path)) -> Self {
 		let state = FixtureState::new("quality-shading");
 		serve(state.path());
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		Self { renderer: Renderer::new(gpu, assets).expect("a renderer"), state }
+		Self { renderer: state.renderer(), state }
 	}
 
 	/// A Sky of one colour of the test's own (no Roblox install needed), no sun or moon drawn
@@ -50,6 +50,28 @@ impl Views {
 		let (images, _) = self.renderer.render(scene, &[view]).unwrap();
 		let image = &images[0];
 		std::array::from_fn(|channel| image.rgba.chunks(4).map(|pixel| pixel[channel] as f32).sum::<f32>() / (image.rgba.len() / 4) as f32)
+	}
+
+	/// The level of a white plate at BACK_PLATE whose top faces straight away from the sun, seen from 50 studs off with the
+	/// view's target at `focus`, with a block at `other`
+	fn back_lit(&self, focus: Vec3, other: Option<Vec3>, quality: Option<u32>, diffuse: f32, soft_false: bool) -> f32 {
+		let up = -SUN;
+		let side = up.cross(Vec3::Z).normalize();
+		let rotation = glam::Mat3::from_cols(side, up, side.cross(up));
+		let mut model = ModelBuilder::new("Backs");
+		model.part(&PartSpec { name: "Plate".into(), cframe: Affine3A::from_mat3_translation(rotation, BACK_PLATE), size: Vec3::new(8.0, 0.2, 8.0), color: [230; 3], material: 272, ..Default::default() });
+		if let Some(at) = other {
+			model.part(&PartSpec { name: "Other".into(), cframe: Affine3A::from_translation(at), size: Vec3::ONE, color: [230; 3], material: 272, ..Default::default() });
+		}
+		let mut scene = crate::scene::extract::extract(&model.into_document());
+		let environment = &mut scene.environment;
+		(environment.ambient, environment.outdoor_ambient, environment.environment_diffuse_scale, environment.environment_specular_scale) = (Vec3::ZERO, Vec3::ZERO, diffuse, 0.0);
+		(environment.clock_time, environment.geographic_latitude, environment.brightness, environment.global_shadows) = (16.2, 38.0, 2.0, false);
+		environment.sky = Some(self.sky([0, 0, 0]));
+		if soft_false {
+			(environment.lighting_style, environment.prioritize_lighting_quality) = (crate::scene::environment::LIGHTING_STYLE_SOFT, false);
+		}
+		self.level(&scene, view(BACK_PLATE + up * 50.0, focus, 2.0 * (3.0f32 / 50.0).atan().to_degrees(), quality))
 	}
 }
 
@@ -212,30 +234,8 @@ fn ambient_occlusion_starts_at_level_20() {
 #[test]
 fn faces_turned_from_the_sun_take_its_back_light_past_the_level_radius() {
 	let views = Views::new();
-	let plate = Vec3::new(64.0, 32.0, 64.0);
-	let away = -SUN;
-	let focus = plate + away * 40.0;
-	let eye = plate + away * 50.0;
-	let draw_lit = |other: Option<Vec3>, quality: Option<u32>, diffuse: f32, soft_false: bool| {
-		let mut model = ModelBuilder::new("Backs");
-		// the plate's top faces away from the sun
-		let up = away;
-		let side = up.cross(Vec3::Z).normalize();
-		let rotation = glam::Mat3::from_cols(side, up, side.cross(up));
-		model.part(&PartSpec { name: "Plate".into(), cframe: Affine3A::from_mat3_translation(rotation, plate), size: Vec3::new(8.0, 0.2, 8.0), color: [230; 3], material: 272, ..Default::default() });
-		if let Some(at) = other {
-			model.part(&PartSpec { name: "Other".into(), cframe: Affine3A::from_translation(at), size: Vec3::ONE, color: [230; 3], material: 272, ..Default::default() });
-		}
-		let mut scene = crate::scene::extract::extract(&model.into_document());
-		let environment = &mut scene.environment;
-		(environment.ambient, environment.outdoor_ambient, environment.environment_diffuse_scale, environment.environment_specular_scale) = (Vec3::ZERO, Vec3::ZERO, diffuse, 0.0);
-		(environment.clock_time, environment.geographic_latitude, environment.brightness, environment.global_shadows) = (16.2, 38.0, 2.0, false);
-		environment.sky = Some(views.sky([0, 0, 0]));
-		if soft_false {
-			(environment.lighting_style, environment.prioritize_lighting_quality) = (crate::scene::environment::LIGHTING_STYLE_SOFT, false);
-		}
-		views.level(&scene, view(eye, focus, 2.0 * (3.0f32 / 50.0).atan().to_degrees(), quality))
-	};
+	let focus = BACK_PLATE - SUN * 40.0;
+	let draw_lit = |other: Option<Vec3>, quality: Option<u32>, diffuse: f32, soft_false: bool| views.back_lit(focus, other, quality, diffuse, soft_false);
 	let draw_at = |other: Option<Vec3>, quality: Option<u32>, diffuse: f32| draw_lit(other, quality, diffuse, false);
 	let draw = |other: Option<Vec3>, quality: Option<u32>| draw_at(other, quality, 0.0);
 	let lit = draw(None, Some(4));
@@ -260,32 +260,16 @@ fn faces_turned_from_the_sun_take_its_back_light_past_the_level_radius() {
 
 /// The tiers follow the camera, not Camera.Focus (render::EYE_TIERS): at level 7 the face turned from the sun stays dark
 /// with a block 13 studs from the camera in its cell, the view's focus (its target) 10, 50 or 350 studs out along the
-/// view (views tiers-*: 0 of 255 at each focus, 153 alone in its cell); measured from the focus (`R_OBJECT_NO_EYE_TIERS`)
+/// view (views tiers-*: 0 of 255 at each focus, 153 alone in its cell); measured from the focus
 /// the cell is 300 studs from the last and the face would be lit.
 #[test]
 fn the_shading_tiers_follow_the_camera_not_the_focus() {
 	assert_ne!(shading_terms() & EYE_TIERS, 0, "on by default");
 	let views = Views::new();
-	let plate = Vec3::new(64.0, 32.0, 64.0);
-	let away = -SUN;
+	let (plate, away) = (BACK_PLATE, -SUN);
 	let eye = plate + away * 50.0;
 	let block = plate + away * 40.0 + Vec3::new(0.0, 0.0, 8.0);
-	let draw = |focus: Vec3, with_block: bool| {
-		let mut model = ModelBuilder::new("Backs");
-		let up = away;
-		let side = up.cross(Vec3::Z).normalize();
-		let rotation = glam::Mat3::from_cols(side, up, side.cross(up));
-		model.part(&PartSpec { name: "Plate".into(), cframe: Affine3A::from_mat3_translation(rotation, plate), size: Vec3::new(8.0, 0.2, 8.0), color: [230; 3], material: 272, ..Default::default() });
-		if with_block {
-			model.part(&PartSpec { name: "Other".into(), cframe: Affine3A::from_translation(block), size: Vec3::ONE, color: [230; 3], material: 272, ..Default::default() });
-		}
-		let mut scene = crate::scene::extract::extract(&model.into_document());
-		let environment = &mut scene.environment;
-		(environment.ambient, environment.outdoor_ambient, environment.environment_diffuse_scale, environment.environment_specular_scale) = (Vec3::ZERO, Vec3::ZERO, 0.0, 0.0);
-		(environment.clock_time, environment.geographic_latitude, environment.brightness, environment.global_shadows) = (16.2, 38.0, 2.0, false);
-		environment.sky = Some(views.sky([0, 0, 0]));
-		views.level(&scene, view(eye, focus, 2.0 * (3.0f32 / 50.0).atan().to_degrees(), Some(7)))
-	};
+	let draw = |focus: Vec3, with_block: bool| views.back_lit(focus, with_block.then_some(block), Some(7), 0.0, false);
 	let lit = draw(plate, false);
 	assert!(lit > 60.0, "alone in its cell, 50 studs from the camera: lit ({lit})");
 	for focus in [plate + away * 40.0, plate, plate - away * 300.0] {

@@ -30,6 +30,7 @@ use rayon::prelude::*;
 use rbx_dom_weak::types::Ref;
 use serde::{Deserialize, Serialize};
 
+use super::attacks::{scene_at, slug};
 use super::timeline::{self, Captured, Marker, Timeline};
 use super::{Experiment, Run};
 use crate::output;
@@ -119,8 +120,6 @@ pub struct Exposure {
 	pub groups: u32,
 	/// The windows' edges in seconds, increasing, between 0 and the end.
 	pub edges: Vec<f32>,
-	/// When r-object's playback first and last draws particles or trails.
-	pub span: (f32, f32),
 	pub inner: String,
 }
 
@@ -132,16 +131,6 @@ fn exposures() -> &'static Mutex<HashMap<String, Exposure>> {
 /// The exposure of an experiment, if it is one.
 pub fn get(experiment: &str) -> Option<Exposure> {
 	exposures().lock().ok()?.get(experiment).cloned()
-}
-
-/// The scene r-object draws for `playback` at its moment (60 frames a second).
-fn scene_at(bytes: &[u8], playback: &scene::playback::Playback) -> Result<scene::Scene> {
-	let mut document = scene::load::read_bytes(bytes)?;
-	let resolved = playback.resolve(&document)?;
-	resolved.apply_state(&mut document)?;
-	let mut scene = scene::extract::extract(&document);
-	resolved.apply_history(&document, &mut scene);
-	Ok(scene)
 }
 
 /// When r-object's playback first and last shows its effect, sampled every 1/30 s up to [`END_CAP`]: a
@@ -169,17 +158,6 @@ fn drawn_span(bytes: &[u8], playback: &scene::playback::Playback) -> Result<(f32
 /// at least 0.05 s inside the exposure.
 fn default_edges(first: f32, end: f32) -> Vec<f32> {
 	[0.1f32, 0.25, 0.5, 0.8, 1.2, 1.7].iter().map(|offset| ((first + offset) * 1000.0).round() / 1000.0).filter(|&edge| edge > 0.05 && edge < end - 0.05).collect()
-}
-
-/// A path or list as an experiment name's part: lower-case letters and digits, other runs as one dash.
-fn slug(text: &str) -> String {
-	let mut label = String::new();
-	for c in text.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }) {
-		if c != '-' || !label.ends_with('-') {
-			label.push(c);
-		}
-	}
-	label.trim_matches('-').to_string()
 }
 
 /// `exposure[(<option>=<value>;...)]:<timeline experiment>` (the module's comment).
@@ -257,7 +235,7 @@ pub fn experiment(spec: &str) -> Result<Experiment> {
 	}
 	let playback = scene::playback::Playback { time: end, frames: None, ..inner_timeline.playback };
 	eprintln!("r-object: {name}: draws from {:.3} to {:.3} s; exposure to {end} s, windows at {edges:?}, {plays} plays", span.0, span.1);
-	let exposure = Exposure { timeline: Timeline { playback, duration: end }, plays, bare_plays, warm_plays, groups, edges, span, inner: inner.name.clone() };
+	let exposure = Exposure { timeline: Timeline { playback, duration: end }, plays, bare_plays, warm_plays, groups, edges, inner: inner.name.clone() };
 	if let Ok(mut exposures) = exposures().lock() {
 		exposures.insert(name.clone(), exposure);
 	}
@@ -778,13 +756,6 @@ pub fn run(renderer: &Renderer, experiment: Experiment, exposure: &Exposure, out
 	if !rerender && studio_bare_counts.iter().any(|&frames| frames > 0) {
 		output::write_png(&dir.join("studio-bare.png"), width, height, &displayed(&combine(&[("studio-bare".into(), studio_bare_counts.clone())])?), true)?;
 	}
-	// what each window spans by Studio's frame times
-	let spans: Vec<[f32; 2]> = (0..windows)
-		.map(|window| {
-			let times = record.plays.iter().flat_map(|play| play.indices.iter().zip(&play.windows).filter(|&(_, &frame_window)| frame_window as usize == window).map(|(&frame, _)| play.times[frame as usize]));
-			times.fold([f32::INFINITY, f32::NEG_INFINITY], |[low, high], time| [low.min(time), high.max(time)])
-		})
-		.collect();
 	let summary = serde_json::json!({
 		"capture": origin.report(renderer, &request)?,
 		"inner": exposure.inner,
@@ -792,17 +763,12 @@ pub fn run(renderer: &Renderer, experiment: Experiment, exposure: &Exposure, out
 		"fov": camera.fov,
 		"end": exposure.timeline.duration,
 		"edges": exposure.edges,
-		"drawn": exposure.span,
-		"windowTimes": spans,
 		"groups": record.groups,
 		"plays": record.plays.len(),
 		"warmPlays": exposure.warm_plays,
 		"studioFailures": record.studio_failures,
-		"framesPerPlay": record.plays.iter().map(|play| play.indices.len()).collect::<Vec<_>>(),
-		"playRates": record.plays.iter().map(|play| rate(&play.times)).collect::<Vec<_>>(),
 		"counts": group_counts,
 		"studioBare": studio_bare_counts,
-		"white": linear(1.0),
 	});
 	output::write_atomic(&dir.join("exposure.json"), serde_json::to_string_pretty(&summary)?.as_bytes())?;
 	output::write_atomic(&out.join("samples.json"), b"[]")?;

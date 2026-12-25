@@ -141,6 +141,17 @@ return function(Context)
 		At.Parent = Part
 		return At
 	end
+	local function Ends(Part: BasePart, Offset: Vector3)
+		local A0 = Instance.new("Attachment")
+		A0.Name = "A0"
+		A0.Position = Offset
+		A0.Parent = Part
+		local A1 = Instance.new("Attachment")
+		A1.Name = "A1"
+		A1.Position = -Offset
+		A1.Parent = Part
+		return A0, A1
+	end
 
 	-- emitmove: bursts from an emitter moved between Emit calls in one frame
 	do
@@ -349,17 +360,6 @@ return function(Context)
 		local Center = Vector3.new(10000, 0, 0)
 		local Model = Group("parentout2", Center, { eye = { 10000, 0, -70 }, target = { 10000, 0, 0 }, fov = 40 })
 		Block(Model, "Backdrop", CFrame.new(Center + Vector3.new(0, 0, 30)), Vector3.new(300, 200, 1), Color3.new(0, 0, 0), Enum.Material.Neon)
-		local function Ends(Part: BasePart, Offset: Vector3)
-			local A0 = Instance.new("Attachment")
-			A0.Name = "A0"
-			A0.Position = Offset
-			A0.Parent = Part
-			local A1 = Instance.new("Attachment")
-			A1.Name = "A1"
-			A1.Position = -Offset
-			A1.Parent = Part
-			return A0, A1
-		end
 		for Index, Name in { "t-ref", "t-out", "t-holder", "t-off" } do
 			local Holder = Instance.new("Model")
 			Holder.Name = `{Name}-holder`
@@ -489,14 +489,7 @@ return function(Context)
 			Holder.Parent = Model
 			local Start = Center + Vector3.new(16, 20 - (Index - 1) * 2.5, 0)
 			local Mover = Block(Holder, `{Name}-mover`, CFrame.new(Start), Vector3.new(0.2, 0.2, 0.2), nil, nil, 1)
-			local A0 = Instance.new("Attachment")
-			A0.Name = "A0"
-			A0.Position = Vector3.new(0, 0.5, 0)
-			A0.Parent = Mover
-			local A1 = Instance.new("Attachment")
-			A1.Name = "A1"
-			A1.Position = Vector3.new(0, -0.5, 0)
-			A1.Parent = Mover
+			local A0, A1 = Ends(Mover, Vector3.new(0, 0.5, 0))
 			local Still = Block(Model, `{Name}-still`, CFrame.new(Start + Vector3.new(4, 0, 0)), Vector3.new(0.2, 0.2, 0.2), nil, nil, 1)
 			local T = Instance.new("Trail")
 			T.Name = Name

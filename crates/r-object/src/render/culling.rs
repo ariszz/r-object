@@ -305,7 +305,6 @@ mod tests {
 	/// A part whose middle or box is not finite stands alone, as wide as the world; the others share their cell's box.
 	#[test]
 	fn a_part_that_is_not_finite_stands_alone() {
-		// a part that is not finite stands alone, as wide as the world
 		let lone = cluster_boxes(&[(Vec3::splat(f32::NAN), Vec3::ZERO, Vec3::ONE), (Vec3::ONE, Vec3::ZERO, Vec3::splat(2.0))]);
 		assert_eq!(lone[0], (Vec3::splat(-1e30), Vec3::splat(1e30)));
 		assert_eq!(lone[1], (Vec3::ZERO, Vec3::splat(2.0)));

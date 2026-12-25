@@ -821,12 +821,7 @@ pub fn cylinder(per_side: u32) -> CpuMesh {
 		}
 		// flat caps: the box face's coordinates of the actual (disk) positions, from the face's corner
 		let code = if side > 0.0 { 0 } else { 3 };
-		let [u, v] = MATERIAL_FACES[code as usize].map(Vec3::from);
-		for vertex in &mut builder.mesh.vertices[cap..] {
-			let position = Vec3::from(vertex.position);
-			vertex.uv = [position.dot(u) + 0.5, position.dot(v) + 0.5];
-			vertex.color[3] = code;
-		}
+		box_coordinates(&mut builder.mesh.vertices[cap..], code);
 	}
 	builder.finish_round()
 }

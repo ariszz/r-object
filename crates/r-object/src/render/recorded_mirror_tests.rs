@@ -5,6 +5,10 @@
 //! light on top (mesh.wgsl MIRROR_GLOW). The points were fixed from the scene's geometry before r-object drew it, each the
 //! mean of the 4x4 pixels round it in the recording's first take: change r-object, not a level or a point.
 //!
+//! Every test reads the same eight points, in this order: the metal ball where it mirrors 12 and 3 degrees over the horizon,
+//! then 8 and 18 degrees under it; the metal ball left, then right of its middle, seen at a cosine of 0.6; the black ball
+//! left, then right of its middle, seen at a cosine of 0.35.
+//!
 //! These hold the rule and are not on the parity page: the rule was chosen on recordings of this set, so they are no
 //! independent match. The scenes are lit by Roblox's default sky, which r-object reads from the user's own install
 //! (recorded_scenes.rs).
@@ -18,11 +22,7 @@ static MIDNIGHT: Shot = Shot::installed("lane-sky-balls-clock-0", [64.0, 22.0, -
 static DAWN: Shot = Shot::installed("lane-sky-balls-clock-5-5", [64.0, 22.0, -46.0], [64.0, 20.0, -64.0], 50.0);
 static SUNRISE: Shot = Shot::installed("lane-sky-balls-clock-6-25", [64.0, 22.0, -46.0], [64.0, 20.0, -64.0], 50.0);
 
-/// The sky mirrored as the sky begins to dim, 17:45. Points: metal ball where it mirrors 12 degrees over the horizon; metal
-/// ball where it mirrors 3 degrees over the horizon; metal ball where it mirrors 8 degrees under the horizon; metal ball
-/// where it mirrors 18 degrees under the horizon; metal ball, left of its middle, seen at a cosine of 0.6; metal ball, right
-/// of its middle, seen at a cosine of 0.6; black ball, left of its middle, seen at a cosine of 0.35; black ball, right of
-/// its middle, seen at a cosine of 0.35. Recording:
+/// The sky mirrored as the sky begins to dim, 17:45. Recording:
 /// automation/3d-light/lane-sky-balls-clock-17-75-latitude-0/2026-12-20-142728-b32076 (studio-automation, take 1 read).
 /// Needs Roblox's default sky from an install.
 #[test]
@@ -40,12 +40,9 @@ fn surfaces_mirror_the_sky_of_the_last_light_before_dusk() {
 	]);
 }
 
-/// The sky mirrored at dusk, 18:00. Points: metal ball where it mirrors 12 degrees over the horizon; metal ball where it
-/// mirrors 3 degrees over the horizon; metal ball where it mirrors 8 degrees under the horizon; metal ball where it mirrors
-/// 18 degrees under the horizon; metal ball, left of its middle, seen at a cosine of 0.6; metal ball, right of its middle,
-/// seen at a cosine of 0.6; black ball, left of its middle, seen at a cosine of 0.35; black ball, right of its middle, seen
-/// at a cosine of 0.35. Recording: automation/3d-light/lane-sky-balls-clock-18-latitude-0/2026-12-20-142802-bae514
-/// (studio-automation, take 1 read). Needs Roblox's default sky from an install.
+/// The sky mirrored at dusk, 18:00. Recording:
+/// automation/3d-light/lane-sky-balls-clock-18-latitude-0/2026-12-20-142802-bae514 (studio-automation, take 1 read). Needs
+/// Roblox's default sky from an install.
 #[ignore = "known failing: 3 of 8 differ: [1918,899] [35.0, 26.3, 10.0], Studio [31.8, 25.4, 9.0]; [1612,776] [41.2, 25.8, 8.0], Studio [39.1, 25.0, 7.0]"]
 #[test]
 fn surfaces_mirror_the_sky_of_dusk() {
@@ -61,11 +58,7 @@ fn surfaces_mirror_the_sky_of_dusk() {
 	]);
 }
 
-/// The sky mirrored in the evening, 19:00. Points: metal ball where it mirrors 12 degrees over the horizon; metal ball where
-/// it mirrors 3 degrees over the horizon; metal ball where it mirrors 8 degrees under the horizon; metal ball where it
-/// mirrors 18 degrees under the horizon; metal ball, left of its middle, seen at a cosine of 0.6; metal ball, right of its
-/// middle, seen at a cosine of 0.6; black ball, left of its middle, seen at a cosine of 0.35; black ball, right of its
-/// middle, seen at a cosine of 0.35. Recording:
+/// The sky mirrored in the evening, 19:00. Recording:
 /// automation/3d-light/lane-sky-balls-clock-19-latitude-0/2026-12-20-142951-b34a01 (studio-automation, take 1 read). Needs
 /// Roblox's default sky from an install.
 #[ignore = "known failing: 5 of 8 differ: [1905,787] [6.1, 5.0, 12.7], Studio [8.4, 6.8, 15.7]; [1914,821] [9.0, 6.0, 17.2], Studio [12.9, 8.4, 23.0]"]
@@ -83,12 +76,9 @@ fn surfaces_mirror_the_sky_of_the_evening() {
 	]);
 }
 
-/// The sky mirrored at midnight, 0:00. Points: metal ball where it mirrors 12 degrees over the horizon; metal ball where it
-/// mirrors 3 degrees over the horizon; metal ball where it mirrors 8 degrees under the horizon; metal ball where it mirrors
-/// 18 degrees under the horizon; metal ball, left of its middle, seen at a cosine of 0.6; metal ball, right of its middle,
-/// seen at a cosine of 0.6; black ball, left of its middle, seen at a cosine of 0.35; black ball, right of its middle, seen
-/// at a cosine of 0.35. Recording: automation/3d-light/lane-night-faces-balls/2026-12-20-124621-d0cae9 (studio-automation,
-/// take 1 read). Needs Roblox's default sky from an install.
+/// The sky mirrored at midnight, 0:00. Recording:
+/// automation/3d-light/lane-night-faces-balls/2026-12-20-124621-d0cae9 (studio-automation, take 1 read). Needs Roblox's
+/// default sky from an install.
 #[test]
 fn surfaces_mirror_the_sky_of_midnight() {
 	MIDNIGHT.shows(&[
@@ -103,12 +93,9 @@ fn surfaces_mirror_the_sky_of_midnight() {
 	]);
 }
 
-/// The sky mirrored at dawn, 5:30. Points: metal ball where it mirrors 12 degrees over the horizon; metal ball where it
-/// mirrors 3 degrees over the horizon; metal ball where it mirrors 8 degrees under the horizon; metal ball where it mirrors
-/// 18 degrees under the horizon; metal ball, left of its middle, seen at a cosine of 0.6; metal ball, right of its middle,
-/// seen at a cosine of 0.6; black ball, left of its middle, seen at a cosine of 0.35; black ball, right of its middle, seen
-/// at a cosine of 0.35. Recording: automation/3d-light/lane-sky-balls-clock-5-5-latitude-0/2026-12-20-142208-8bc257
-/// (studio-automation, take 1 read). Needs Roblox's default sky from an install.
+/// The sky mirrored at dawn, 5:30. Recording:
+/// automation/3d-light/lane-sky-balls-clock-5-5-latitude-0/2026-12-20-142208-8bc257 (studio-automation, take 1 read). Needs
+/// Roblox's default sky from an install.
 #[ignore = "known failing: 5 of 8 differ: [1905,787] [21.9, 19.3, 12.9], Studio [23.7, 21.1, 15.8]; [1914,821] [31.1, 22.6, 17.2], Studio [35.7, 25.3, 22.2]"]
 #[test]
 fn surfaces_mirror_the_sky_of_dawn() {
@@ -124,11 +111,7 @@ fn surfaces_mirror_the_sky_of_dawn() {
 	]);
 }
 
-/// The sky mirrored as the sky brightens to daylight, 6:15. Points: metal ball where it mirrors 12 degrees over the horizon;
-/// metal ball where it mirrors 3 degrees over the horizon; metal ball where it mirrors 8 degrees under the horizon; metal
-/// ball where it mirrors 18 degrees under the horizon; metal ball, left of its middle, seen at a cosine of 0.6; metal ball,
-/// right of its middle, seen at a cosine of 0.6; black ball, left of its middle, seen at a cosine of 0.35; black ball, right
-/// of its middle, seen at a cosine of 0.35. Recording:
+/// The sky mirrored as the sky brightens to daylight, 6:15. Recording:
 /// automation/3d-light/lane-sky-balls-clock-6-25-latitude-0/2026-12-20-142324-836a9f (studio-automation, take 1 read). Needs
 /// Roblox's default sky from an install.
 #[ignore = "known failing: 3 of 8 differ: [1913,862] [33.6, 47.8, 68.2], Studio [34.3, 48.6, 71.5]; [1918,899] [26.7, 44.1, 71.8], Studio [25.9, 44.6, 74.0]"]

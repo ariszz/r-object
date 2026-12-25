@@ -254,7 +254,6 @@ pub struct CostOptions {
 	pub mesh_levels: Option<std::collections::BTreeMap<String, Vec<u32>>>,
 	/// With `r-object cost --check`: Studio counts at the levels of detail too (its MeshPartDetailLevel
 	/// DistanceBased and edit quality `quality` while it measures), not at full detail.
-	#[serde(default)]
 	pub studio_lod: bool,
 	/// Batches, occluders used, missed occluders and tested groups listed per view in the job's report
 	/// (24 when absent; cost.json lists every one).
@@ -263,30 +262,23 @@ pub struct CostOptions {
 	pub no_images: bool,
 	/// A grid run's cell size in studs (`r-object cost --grid`): its `grid<x>_<z>-<yaw>` views make
 	/// `grid.json` and the grid pictures instead of an image per view.
-	#[serde(default)]
 	pub grid: Option<f32>,
 	/// The area a grid run covers, as its report names it.
-	#[serde(default)]
 	pub grid_area: Option<String>,
 	/// Write `items.json` (`r-object cost --items`): every item and, per view, the ones drawn (level,
 	/// triangles) and the ones occlusion hides.
-	#[serde(default)]
 	pub items: bool,
 	/// Estimate deduplicated mesh and texture memory in bytes (`r-object cost --memory`; off by default
 	/// so runs that do not ask for memory read no textures and download no packs).
-	#[serde(default)]
 	pub memory: bool,
 	/// Every emitter in `visible.fullest` (`r-object cost --all-emitters`), not the fullest few.
-	#[serde(default)]
 	pub all_emitters: bool,
 	/// The cost loop (cost::agent): every view's work attributed to instances and priced in phone ms,
 	/// the instance tree, ranked findings with their edits (`analysis.json`, `tree.json`,
 	/// `analysis.txt`).
-	#[serde(default)]
 	pub attribute: bool,
 	/// With `attribute`: count each view's pixels (a layers render of it): opaque pixels, blended
 	/// layers and lights per instance.
-	#[serde(default)]
 	pub pixels: bool,
 	/// `phone` or `desktop` (cost::prices::Preset): the device the pixels are counted for.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -296,13 +288,11 @@ pub struct CostOptions {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub pixel_scale: Option<u32>,
 	/// With `attribute`: `<view>.heat-cost.png`, `-overdraw`, `-lights` and `-density`.
-	#[serde(default)]
 	pub heat: bool,
 	/// With `attribute`: edits to try (cost::edits), each trial costed against the same views.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub edits: Option<edits::EditsFile>,
 	/// With `edits`: draw every view before and after, and report the pixels each trial changes.
-	#[serde(default)]
 	pub look: bool,
 	/// With `edits`: write each trial's changes and the Lune scripts applying them here.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -314,7 +304,6 @@ pub struct CostOptions {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub budget: Option<String>,
 	/// With `budget`: the run fails when a view is over it.
-	#[serde(default)]
 	pub fail_over_budget: bool,
 	/// Multi-frame timeline costing (`--duration` or `--times`): steps a playback from one load and
 	/// writes `timeline.json` and `analysis.txt`.
@@ -501,11 +490,6 @@ const OCCLUDER_CELLS_PER_FACE: f32 = 4.1;
 /// Occluders smaller than this many pixels of a 256-pixel-wide view on their longer side are not
 /// rasterized.
 pub(crate) const OCCLUDER_MIN_PIXELS: f32 = 2.0;
-/// Occluders a view rasterizes at most, those covering most of it first: every one it can
-/// (472 views of ten maps matched Studio's draws best with no
-/// limit once the occluder rules were right: -0.3 %, the 64 largest +3.9 %; notes/occlusion.md).
-/// `R_OBJECT_COST_OCCLUDERS` lowers it.
-const OCCLUDER_BUDGET: usize = usize::MAX;
 
 /// A scene prepared for the cost model: everything that draws, the occluders and the meshes.
 pub struct Analysis {
@@ -1202,7 +1186,6 @@ impl Analysis {
 			// an invisible part under a Highlight draws as the see-through ones do, whatever the Highlight shows and even with
 			// Enabled off, but in a Humanoid's model (client 0.751)
 			let drawn = seen || (cluster == Cluster::Static && part.referent.is_some_and(|referent| undrawn.highlighted.contains(&referent)));
-			let has_decals = part.decals.iter().any(|decal| decal.transparency < 1.0);
 			let forcefield = part.material == FORCEFIELD;
 			// a FastCluster holds 72 bones, a part one and each Bone under it one more; the next part
 			// that overflows it starts another, drawn apart (m11: skinned meshes of 17 Bones four to a
@@ -1230,7 +1213,6 @@ impl Analysis {
 					Cluster::Skinned(cell, chunk) => (Pass::Opaque, Some(labels.of(format!("skinned meshes in cell {cell:?}{} · {}{suffix}", cluster_number(chunk), labels.names[appearance as usize]))), false),
 					Cluster::Static => (Pass::Opaque, Some(labels.of(format!("{} · {}{suffix}", labels.names[geometry as usize], labels.names[appearance as usize]))), false),
 				};
-				let _ = has_decals;
 				if let Some(index) = index {
 					part_labels[index] = label;
 				}
@@ -1699,18 +1681,13 @@ fn ranked_occluders<'a>(occluders: impl IntoIterator<Item = &'a Occluder>, culle
 	ranked
 }
 
-/// The occluders a view rasterizes at most (`R_OBJECT_COST_OCCLUDERS`, else [`OCCLUDER_BUDGET`]).
-fn occluder_budget() -> usize {
-	std::env::var("R_OBJECT_COST_OCCLUDERS").ok().and_then(|value| value.parse().ok()).unwrap_or(OCCLUDER_BUDGET)
-}
-
 /// A culler for `camera` (a view of `aspect`) with what Roblox's occlusion culling rasterizes of
-/// `occluders` from there, as a view's cost takes them ([`Analysis::view`]): every one the budget keeps, which
+/// `occluders` from there, as a view's cost takes them ([`Analysis::view`]): every one, which
 /// [`occluding_for`] limits to what may hide the boxes tested (tests).
 #[cfg(test)]
 pub(crate) fn occluding(occluders: &[Occluder], camera: &Camera, aspect: f32) -> Culler {
 	let mut culler = Culler::new(camera, aspect);
-	let ranked: Vec<&Occluder> = ranked_occluders(occluders, &culler, camera, |_, _, _| {}).into_iter().take(occluder_budget()).map(|(_, occluder)| occluder).collect();
+	let ranked: Vec<&Occluder> = ranked_occluders(occluders, &culler, camera, |_, _, _| {}).into_iter().map(|(_, occluder)| occluder).collect();
 	for (rank, occluder) in ranked.into_iter().enumerate() {
 		culler.occlude_as(&occluder.triangles, rank.min(u16::MAX as usize - 1) as u16);
 	}
@@ -1719,7 +1696,7 @@ pub(crate) fn occluding(occluders: &[Occluder], camera: &Camera, aspect: f32) ->
 
 /// [`occluding`] for testing `boxes` alone ([`Culler::visible`]), each occluder with the box its triangles lie in: only the
 /// pixels the boxes read are written ([`Culler::tests_only`]), and an occluder that cannot change what a test finds there
-/// ([`Culler::may_hide`]) is not rasterized. Each of them is visible or hidden as after [`occluding`]: [`Culler::visible`]
+/// ([`Culler::may_hide_bounded`]) is not rasterized. Each of them is visible or hidden as after [`occluding`]: [`Culler::visible`]
 /// reads the depths of its own pixels alone, each the nearest written there in whatever order, and asks only which side
 /// of its limit each lies (the occluders' owners differ). The occluders hiding something, and those rasterized.
 pub(crate) fn occluding_for(occluders: &[&(Occluder, (Vec3, Vec3))], camera: &Camera, aspect: f32, boxes: &[(Vec3, Vec3)]) -> (Culler, usize) {
@@ -1729,14 +1706,13 @@ pub(crate) fn occluding_for(occluders: &[&(Occluder, (Vec3, Vec3))], camera: &Ca
 		return (culler, 0);
 	}
 	let envelope = Culler::tests_envelope(&tests);
-	let budget = occluder_budget();
-	let mut ranked: Vec<(f32, &Occluder, (Vec3, Vec3))> = Vec::new();
+	let mut ranked: Vec<(f32, &Occluder)> = Vec::new();
 	for &&(ref occluder, shape_bounds) in occluders {
 		let local = occluder.inv_cframe.transform_point3(camera.eye).abs();
 		if local.cmple(occluder.size * 0.5).all() || !culler.in_frustum(occluder.bounds) {
 			continue;
 		}
-		if budget == usize::MAX && !culler.may_hide_bounded(shape_bounds, &tests, envelope) {
+		if !culler.may_hide_bounded(shape_bounds, &tests, envelope) {
 			continue;
 		}
 		if occluder.large_enough(&culler).is_err() || culler.screen_extent(occluder.bounds).1 < OCCLUDER_MIN_PIXELS {
@@ -1749,15 +1725,13 @@ pub(crate) fn occluding_for(occluders: &[&(Occluder, (Vec3, Vec3))], camera: &Ca
 		let half = occluder.size * 0.5;
 		let axes = [Vec3::from(occluder.cframe.matrix3.x_axis), Vec3::from(occluder.cframe.matrix3.y_axis), Vec3::from(occluder.cframe.matrix3.z_axis)];
 		let area = half.y * half.z * direction.dot(axes[0]).abs() + half.x * half.z * direction.dot(axes[1]).abs() + half.x * half.y * direction.dot(axes[2]).abs();
-		ranked.push((area / (distance * distance), occluder, shape_bounds));
+		ranked.push((area / (distance * distance), occluder));
 	}
 	ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
 	let rasterized: Vec<(&[[Vec3; 3]], u16)> = ranked
 		.into_iter()
-		.take(budget)
 		.enumerate()
-		.filter(|(_, (_, _, shape_bounds))| budget == usize::MAX || culler.may_hide_bounded(*shape_bounds, &tests, envelope))
-		.map(|(rank, (_, occluder, _))| (&occluder.triangles[..], rank.min(u16::MAX as usize - 1) as u16))
+		.map(|(rank, (_, occluder))| (&occluder.triangles[..], rank.min(u16::MAX as usize - 1) as u16))
 		.collect();
 	let count = rasterized.len();
 	culler.occlude_all(rasterized);
@@ -1858,7 +1832,7 @@ pub struct OcclusionWork {
 	/// Of them, meshes, and their triangles.
 	pub candidate_meshes: u64,
 	pub candidate_mesh_triangles: u64,
-	/// Those rasterized: the ones covering most of the view, up to the budget.
+	/// Those rasterized, the ones covering most of the view first.
 	pub occluders: u64,
 	/// Of them, meshes; and their distinct vertex positions (a block counts 8).
 	pub mesh_occluders: u64,
@@ -2174,9 +2148,9 @@ impl Analysis {
 		// meshes in the view too detailed for their size there (missed occluders)
 		let too_detailed: std::cell::RefCell<Vec<(&Occluder, f32, f32)>> = std::cell::RefCell::new(Vec::new());
 		if !options.no_occlusion {
-			// the occluders covering most of the view, as many as Roblox's budget takes
+			// every occluder that covers enough of the view: 472 views of ten maps matched Studio's draws best with no
+			// limit once the occluder rules were right (-0.3 %; the 64 largest +3.9 %)
 			let ranked = ranked_occluders(&self.occluders, &culler, camera, |occluder, cells, needed| too_detailed.borrow_mut().push((occluder, cells, needed)));
-			let budget = occluder_budget();
 			occlusion.candidates = ranked.len() as u64;
 			for (_, occluder) in &ranked {
 				if occluder.positions.is_some() {
@@ -2184,7 +2158,7 @@ impl Analysis {
 					occlusion.candidate_mesh_triangles += occluder.triangles.len() as u64;
 				}
 			}
-			for (rank, (_, occluder)) in ranked.into_iter().take(budget).enumerate() {
+			for (rank, (_, occluder)) in ranked.into_iter().enumerate() {
 				let pixels = culler.screen_extent(occluder.bounds).0;
 				occlusion.occluders += 1;
 				occlusion.occluder_positions += occluder.positions.unwrap_or(8) as u64;
@@ -2254,19 +2228,14 @@ impl Analysis {
 			// behind the camera whose particles drift forward counted those past its plane, 266 and 184 of
 			// 400 as their spread predicts; one 50 studs back with 56-stud particles none; to the sides of
 			// the view an emitter is kept or culled whole)
-			let in_front = (item.kind == Kind::Emitter)
-				.then(|| self.emitters.get(&index))
-				.flatten()
-				.map(|emitter| 2 * emitter.particles.iter().filter(|particle| (particle.position + offset - camera.eye).dot(look) > 0.0).count() as u64);
+			let in_front = self.emitters.get(&index).map(|emitter| 2 * emitter.particles.iter().filter(|particle| (particle.position + offset - camera.eye).dot(look) > 0.0).count() as u64);
 			if in_front == Some(0) {
 				culled.frustum += 1;
 				continue;
 			}
 			// the particle pass takes every emitter in view, hidden or not (o1: emitters behind
 			// a wall lose their own draws, not the pass's)
-			if item.kind == Kind::Emitter {
-				particles_pass += in_front.unwrap_or(item.triangles[0] as u64);
-			}
+			particles_pass += in_front.unwrap_or(0);
 			let distance = if on_screen { 0.0 } else { item.center.distance(camera.eye) };
 			if distance > item.max_distance {
 				culled.distance += 1;
@@ -2664,7 +2633,6 @@ pub struct CostReport {
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub agent: Vec<String>,
 	/// Views over the run's budget (`--budget`).
-	#[serde(default)]
 	pub over_budget: usize,
 }
 
@@ -2688,13 +2656,10 @@ pub fn run(
 ) -> anyhow::Result<CostReport> {
 	// the cost loop: its own costing of every view (attributed, with pixels), the report's from it
 	let (analysis, costs, memory, agent_lines, over_budget) = if options.attribute && options.grid.is_none() {
-		let preset = agent::preset_of(options, shots)?;
+		let preset = agent::preset_of(options, shots.first().map_or((1920, 1080), |(_, width, height)| (*width, *height)))?;
 		let quality = prices::Quality::of_scale(options.quality(), options.client_quality, preset.phone);
 		let setup = agent::Setup { renderer, options, names: views.iter().map(|view| view.name.clone()).collect(), shots, preset, quality, gpu, lent_lighting: lent.0, lent_materials: lent.1 };
-		let (costed, lines) = agent::run(&setup, scene, document, reload, out, input)?;
-		let over = options.budget.as_deref().map(agent::Budget::parse).transpose()?.map_or(0, |budget| {
-			costed.costs.iter().zip(&costed.works).filter(|(cost, work)| cost.total.draws > budget.draws || cost.total.triangles > budget.triangles || work.total.ms > budget.ms).count()
-		});
+		let (costed, lines, over) = agent::run(&setup, scene, document, reload, out, input)?;
 		(costed.analysis, costed.costs, costed.memory, lines, over)
 	} else {
 		let analysis = Analysis::new(scene, document, &renderer.assets, options);
@@ -2832,7 +2797,6 @@ mod tests {
 	use super::*;
 	use crate::scene::build::{ModelBuilder, PartSpec};
 
-	const PLASTIC: u32 = 256;
 	const WOOD: u32 = 512;
 
 	fn analyze(model: ModelBuilder) -> (Analysis, Scene) {

@@ -16,7 +16,7 @@
 //! do not count.
 //! Surfaces read it trilinearly between voxel centres 6 studs along their normal (shaders/mesh.wgsl).
 //! A second channel carries the sun's light through the voxels from their neighbours towards the sun
-//! ([`propagate_sun`]; upright sheets fill it as a whole share where their top edge stands): what shades the sun where
+//! ([`propagate_sun`]; what the parts cover of it: [`sun_voxels`]): what shades the sun where
 //! a view's shadow maps do not reach (past their reach from the camera at every graphics quality level, and everywhere
 //! below the levels that draw them: crate::quality), within the Roblox client's chunks round Camera.Focus
 //! (shaders/shadow.wgsl `light_grid_sun`).
@@ -112,8 +112,7 @@ fn fill(part: &Part) -> Option<Fill> {
 	}
 	// A part whose CFrame or size is not a number (a script's look-at along nothing leaves one) fills nothing: its box
 	// would make the grid's bounds NaN.
-	// (an adornment's pieces are light, not solid: scene::adornments)
-	if !part.cframe.is_finite() || !part.size.is_finite() || crate::scene::adornments::is_piece(part) {
+	if !part.cframe.is_finite() || !part.size.is_finite() {
 		return None;
 	}
 	// (a block turned 45 degrees by its horizontal coverage; a head MeshPart 24 x 4 x 24 from a file with neither a collision
@@ -430,8 +429,7 @@ impl SheetLayer {
 /// in a Roblox client (0.747, 2026-12-02), rows of sheets 4 x 24 through the layer from 8 to 12, one in the middle of each
 /// column of voxels, leaning 45, 60 and 75 degrees leave the floor at 159, 117 and 45 of 255 when 0.05 thick and 142, 81
 /// and 0 when 0.5 thick: voxels filled by (4 sin + t cos) / 4 (0.72, 0.87 and 0.97; 0.80, 0.93 and 1), each within 2.5
-/// of 255; the cells' middles closed them all or left them open. The sun takes the same fill (its "row" views from far
-/// above: the floors under and past the rows).
+/// of 255; the cells' middles closed them all or left them open. The sky's alone: the sun's takes [`LocalFiller::box_share`].
 #[derive(Clone, Copy)]
 struct Slant {
 	middle: Vec3A,
@@ -1501,16 +1499,6 @@ const LOCAL_GRID_MAX_CELLS_PER_FILLER: usize = 16;
 
 impl LocalGrid {
 	fn build(fillers: &[LocalFiller]) -> Self {
-		if fillers.len() <= 32 {
-			return Self {
-				origin: [0.0; 2],
-				dims: [0, 0],
-				inv_cell: 0.0,
-				starts: Vec::new(),
-				indices: Vec::new(),
-				overflow: (0..fillers.len() as u32).collect(),
-			};
-		}
 		// Compute bounds from compact fillers (ignoring huge baseplates/skyboxes that span > 256 studs)
 		// so one giant floor does not blow out the grid resolution for normal parts.
 		let (mut lo_x, mut hi_x) = (f32::INFINITY, f32::NEG_INFINITY);
@@ -1525,7 +1513,7 @@ impl LocalGrid {
 				hi_z = hi_z.max(lf.hi.z);
 			}
 		}
-		if !lo_x.is_finite() || !lo_z.is_finite() {
+		if fillers.len() <= 32 || !lo_x.is_finite() || !lo_z.is_finite() {
 			return Self {
 				origin: [0.0; 2],
 				dims: [0, 0],
@@ -1803,17 +1791,6 @@ impl Change {
 #[derive(Default)]
 pub(super) struct Patches {
 	pub boxes: std::collections::HashMap<[usize; 3], Change, foldhash::fast::RandomState>,
-	pub writes: usize,
-}
-
-trait RecordChange {
-	fn add(&mut self, x: usize, y: usize, z: usize);
-}
-
-impl RecordChange for Change {
-	fn add(&mut self, x: usize, y: usize, z: usize) {
-		Change::add(self, x, y, z);
-	}
 }
 
 struct Changes<'a> {
@@ -1828,16 +1805,13 @@ impl Changes<'_> {
 			patches.boxes.clear();
 		}
 	}
-}
 
-impl RecordChange for Changes<'_> {
 	fn add(&mut self, x: usize, y: usize, z: usize) {
 		self.overall.add(x, y, z);
 		if let Some(patches) = &mut self.patches {
 			const TILE: usize = 32;
 			let tile = [x / TILE, y / TILE, z / TILE];
 			patches.boxes.entry(tile).or_insert(Change::NONE).add(x, y, z);
-			patches.writes += 1;
 		}
 	}
 }
@@ -2122,8 +2096,8 @@ impl Blocks {
 	}
 }
 
-/// Cached per-cell coverage of one partial voxel of a leaning sheet so [`combine_full`]
-/// never recomputes [`Slant::cells`] or [`Filler::sheet_share`].
+/// Cached per-cell coverage of one partial voxel of a leaning sheet or a turned block so [`combine_full`]
+/// never recomputes it.
 #[derive(Clone, Copy)]
 enum CachedCells {
 	/// The footprint, and the side share, which is the larger
@@ -2134,8 +2108,8 @@ enum CachedCells {
 /// What the single per-filler pass in [`full`] produces.
 struct FillerBuild {
 	sky: Vec<(u32, f32)>,
-	/// Cached cells for partial sky voxels (`share < 1.0 - 1e-6`) of leaning sheets, in lockstep with
-	/// the partial entries of `sky`. Empty for non-leaning fillers.
+	/// Cached cells for partial sky voxels (`share < 1.0 - 1e-6`) of leaning sheets and turned blocks, in lockstep with
+	/// the partial entries of `sky`. Empty for other fillers.
 	sky_cache: Vec<CachedCells>,
 }
 
@@ -2391,8 +2365,8 @@ fn build_filler(filler: &Filler, min: Vec3, dims: [usize; 3], sky_top: f32) -> F
 	FillerBuild { sky, sky_cache }
 }
 
-/// The voxels a filler covers (index x + nx (z + nz y), ascending) and the share of each, an upright sheet `top` of
-/// its share in the voxel its top edge stands in ([`Filler::sheet_share`]).
+/// The voxels a filler covers (index x + nx (z + nz y), ascending) and the share of each, a sheet's side at `top` of
+/// its share ([`Filler::sheet_share`]).
 fn voxels(filler: &Filler, min: Vec3, dims: [usize; 3], top: f32) -> Vec<(u32, f32)> {
 	build_filler(filler, min, dims, top).sky
 }
@@ -2903,7 +2877,7 @@ impl SkyRows {
 
 /// The sorted voxels in `through` changed transmission. Follow the light down only as far
 /// as it changes. An equal stored visibility alone cannot stop it: several steps of light share one.
-fn update_sky(through: &[u32], entering: &mut [u8], transmission: &[f32], values: &mut [u8], dims: [usize; 3], floors: &ChunkFloors, change: &mut impl RecordChange) -> usize {
+fn update_sky(through: &[u32], entering: &mut [u8], transmission: &[f32], values: &mut [u8], dims: [usize; 3], floors: &ChunkFloors, change: &mut Changes<'_>) -> usize {
 	if through.is_empty() {
 		return 0;
 	}
@@ -2966,7 +2940,7 @@ fn update_sky(through: &[u32], entering: &mut [u8], transmission: &[f32], values
 	visited
 }
 
-fn update_sky_rectangle(through: &[u32], entering: &mut [u8], transmission: &[f32], values: &mut [u8], dims: [usize; 3], floors: &ChunkFloors, change: &mut impl RecordChange) {
+fn update_sky_rectangle(through: &[u32], entering: &mut [u8], transmission: &[f32], values: &mut [u8], dims: [usize; 3], floors: &ChunkFloors, change: &mut Changes<'_>) {
 	let [nx, ny, nz] = dims;
 	let stored = visibilities();
 	let mut columns = vec![None; ny];
@@ -3152,7 +3126,6 @@ const CHUNK_WIDTH: f32 = 128.0;
 /// On every other layer a neighbour across one side gives its own light, and the one across two at once, over a corner where
 /// four chunks meet, the mean of the two beside it ([`entering_at`]): one open voxel at such a corner lights seven of
 /// the eight round it a layer down, and not the one over the corner (the_sky_goes_round_a_chunk_corner_as_recorded).
-/// `R_OBJECT_NO_GRID_CHUNKS` leaves every layer as the others.
 #[derive(Clone, PartialEq, Debug)]
 struct ChunkFloors {
 	/// Per layer: whether it stands on a chunk floor (the light leaving it crosses the floor)
@@ -3175,7 +3148,7 @@ impl ChunkFloors {
 /// The chunk floors and sides of a grid whose minimum corner is `min`, `dims` voxels.
 fn chunk_floors(min: Vec3, [nx, ny, nz]: [usize; 3], sky_layers: usize) -> ChunkFloors {
 	let (height, width) = (tune().chunk, tune().chunk_width);
-	if !grid_chunks_enabled() || height.is_nan() || height <= 0.0 || width.is_nan() || width <= 0.0 {
+	if height.is_nan() || height <= 0.0 || width.is_nan() || width <= 0.0 {
 		return ChunkFloors { sky_layers, ..ChunkFloors::none(ny) };
 	}
 	let index = |from: f32, n: usize| {
@@ -3188,11 +3161,6 @@ fn chunk_floors(min: Vec3, [nx, ny, nz]: [usize; 3], sky_layers: usize) -> Chunk
 		z: index(min.z, nz),
 		sky_layers,
 	}
-}
-
-fn grid_chunks_enabled() -> bool {
-	static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-	*ENABLED.get_or_init(|| std::env::var_os("R_OBJECT_NO_GRID_CHUNKS").is_none())
 }
 
 /// What leaves a voxel of the sky's light `entering` it: what the parts in it cover (1 less its transmission, `through`) comes
@@ -3273,9 +3241,6 @@ fn propagate(transmission: &[f32], dims: [usize; 3], floors: &ChunkFloors, mut k
 	let [nx, ny, nz] = dims;
 	let size = nx * nz;
 	let mut values = vec![255u8; nx * ny * nz];
-	if size == 0 || ny == 0 {
-		return values;
-	}
 	let stored = visibilities();
 	let mut entering = vec![OPEN; size];
 	// what the layer above lets through, in a border of open voxels
@@ -3390,9 +3355,6 @@ fn propagate_sun(transmission: &[f32], dims: [usize; 3], sun: Vec3, mut kept: Op
 	}
 	let size = nx * nz;
 	let mut values = vec![255u8; nx * ny * nz];
-	if size == 0 || ny == 0 {
-		return values;
-	}
 	let Sweep { w, step_x, step_z, zs, ys, .. } = sweep(dims, sun);
 	// the light the layer before passed on ([`pass_sun`]), 1 before the first
 	let mut passed = vec![1.0f32; size];
@@ -3478,9 +3440,6 @@ fn propagate_sun_layers(transmission: &[f32], dims: [usize; 3], sun: Vec3, kept:
 	let [nx, ny, nz] = dims;
 	let size = nx * nz;
 	let mut values = vec![255u8; nx * ny * nz];
-	if size == 0 || ny == 0 {
-		return values;
-	}
 	let Sweep { w, step_x, step_z, zs, ys, .. } = sweep(dims, sun);
 	let threads = std::thread::available_parallelism().map_or(1, |count| count.get()).clamp(1, 8).min(ny);
 	let ring_slots = threads.max(2);
@@ -3642,7 +3601,7 @@ fn sweep([nx, ny, nz]: [usize; 3], sun: Vec3) -> Sweep {
 /// and transmission), so only the voxels one of whose neighbours changed are computed again, as [`propagate_sun`]
 /// computes them, and a change goes no further than where the light it reaches comes out the same: the values are
 /// those of the grid propagated anew, bit for bit. `change` takes the voxels whose value changed.
-fn propagate_sun_again(transmission: &[f32], through: &[u32], light: &mut [f32], values: &mut [u8], dims: [usize; 3], sun: Vec3, change: &mut impl RecordChange) {
+fn propagate_sun_again(transmission: &[f32], through: &[u32], light: &mut [f32], values: &mut [u8], dims: [usize; 3], sun: Vec3, change: &mut Changes<'_>) {
 	let [nx, ny, nz] = dims;
 	let size = nx * nz;
 	let Sweep { w, step_x, step_z, xs, zs, ys } = sweep(dims, sun);
@@ -3765,6 +3724,16 @@ pub(super) mod tests {
 			collision: None,
 			adorned: None,
 			referent: None,
+		}
+	}
+
+	/// Shares from 0 to 1, the same ones every run for a `seed`.
+	pub(in crate::render) fn random_shares(mut seed: u32) -> impl FnMut() -> f32 {
+		move || {
+			seed ^= seed << 13;
+			seed ^= seed >> 17;
+			seed ^= seed << 5;
+			seed as f32 / u32::MAX as f32
 		}
 	}
 
@@ -3892,15 +3861,6 @@ pub(super) mod tests {
 		}
 	}
 
-	#[test]
-	fn roof_closes_the_layer_below_its_own() {
-		// lg-height: a 48-stud roof at 8-9; the voxel under it (4-8) is closed, its own layer open
-		let scene = Scene { parts: vec![Arc::new(block(Vec3::new(-24.0, 8.0, -24.0), Vec3::new(24.0, 9.0, 24.0)))], ..Default::default() };
-		let grid = build(&scene).unwrap();
-		assert_eq!(at(&grid, Vec3::new(2.0, 6.0, 2.0)), 0.0);
-		assert_eq!(at(&grid, Vec3::new(2.0, 10.0, 2.0)), 1.0);
-	}
-
 	/// A block across a grid line fills each layer by its share of its height there (lg-layer in Studio 0.750; the board's
 	/// camera fuzz cases, a 1-stud floor with its top 0.2-0.8 over a grid line, closed the layer over the line in full and
 	/// left the ball on the floor black underneath), turned a little or not; one within a layer closes it whatever its
@@ -3921,9 +3881,10 @@ pub(super) mod tests {
 			// its top 0.8 over 8
 			let grid = build(&roof(7.8, 8.8, turn)).unwrap();
 			assert!((at(&grid, Vec3::new(2.0, 6.0, 2.0)) - open(0.8)).abs() < 0.01, "turn {turn}: {}", at(&grid, Vec3::new(2.0, 6.0, 2.0)));
-			// within the layer 8-12 it closes it, however thin
+			// within the layer 8-12 it closes it, however thin: the voxel under it (4-8) dark, its own open (lg-height)
 			let grid = build(&roof(8.0, 8.1, turn)).unwrap();
 			assert_eq!(at(&grid, Vec3::new(2.0, 6.0, 2.0)), 0.0, "turn {turn}");
+			assert_eq!(at(&grid, Vec3::new(2.0, 10.0, 2.0)), 1.0, "turn {turn}");
 			// 8 thick across two layers: both closed
 			let grid = build(&roof(4.0, 12.0, turn)).unwrap();
 			assert_eq!(at(&grid, Vec3::new(2.0, 6.0, 2.0)), 0.0, "turn {turn}");
@@ -4373,7 +4334,7 @@ pub(super) mod tests {
 		assert_eq!(values, [255, 128, 192, 224, 240, 248, 252, 254, 255, 255]);
 	}
 
-	/// An upright sheet fills the voxel its top edge stands in by its whole share for the sun (`sunfield`, `sunslice`: walls
+	/// An upright sheet covers the sun by the share of a voxel's height it stands in ([`LocalFiller::box_share`]; `sunfield`, `sunslice`: walls
 	/// 8 x 8 and 0.2, 1 and 2 thick on a floor shade the faces turned from the sun behind them alike, 0.19 / 0.29 / 0.41 /
 	/// 0.59 of the light without the grid 1 / 3 / 5 / 7 studs up): 6 studs behind a 0.2-stud sheet 0.31 / 0.53 of the
 	/// sun 5 / 7 studs up, with the sky's two thirds in its top voxel 0.47 / 0.67. The sky's visibility keeps its two
@@ -4504,32 +4465,6 @@ pub(super) mod tests {
 	}
 
 	#[test]
-	fn propagation_matches_the_plain_loop() {
-		let dims = [7, 5, 6];
-		let [nx, ny, nz] = dims;
-		let mut seed = 7u32;
-		let transmission: Vec<f32> = (0..nx * ny * nz)
-			.map(|_| {
-				seed ^= seed << 13;
-				seed ^= seed >> 17;
-				seed ^= seed << 5;
-				(seed % 1000) as f32 / 999.0
-			})
-			.collect();
-		let mut expected = vec![255u8; nx * ny * nz];
-		let mut entering = vec![OPEN; nx * nz];
-		for y in (0..ny).rev() {
-			if y + 1 < ny {
-				entering = plain_layer(&entering, &transmission[nx * nz * (y + 1)..nx * nz * (y + 2)], dims);
-			}
-			for (voxel, &light) in entering.iter().enumerate() {
-				expected[voxel % nx + nx * (y + ny * (voxel / nx))] = ((1.0 - (1.0 - f32::from(light) / 255.0).powi(4)) * 255.0).round() as u8;
-			}
-		}
-		assert_eq!(propagate(&transmission, dims, &ChunkFloors::none(dims[1]), None), expected);
-	}
-
-	#[test]
 	fn separated_sky_changes_stop_at_an_opaque_layer() {
 		// Move light on both sides of word boundaries and at the two grid edges.
 		let dims = [193, 24, 49];
@@ -4548,11 +4483,11 @@ pub(super) mod tests {
 			}
 			let mut reference = entering.clone();
 			let mut bytes = values.clone();
-			let mut previous = Change::NONE;
+			let mut previous = Changes { overall: Change::NONE, patches: None };
 			update_sky_rectangle(&through, &mut reference, &transmission, &mut bytes, dims, &floors, &mut previous);
-			let mut change = Change::NONE;
+			let mut change = Changes { overall: Change::NONE, patches: None };
 			let visited = update_sky(&through, &mut entering, &transmission, &mut values, dims, &floors, &mut change);
-			assert_eq!(change, previous);
+			assert_eq!(change.overall, previous.overall);
 			assert_eq!(values, bytes);
 			assert_eq!(entering, reference);
 			assert!(visited < plane, "{visited} cells visited for five isolated changes");
@@ -4767,13 +4702,7 @@ pub(super) mod tests {
 	/// voxel, the sky's light and the sun's.
 	#[test]
 	fn random_moves_removals_and_overlaps_update_to_the_grid_built_anew() {
-		let mut seed = 0x2b5f_91c3u32;
-		let mut random = move || {
-			seed ^= seed << 13;
-			seed ^= seed >> 17;
-			seed ^= seed << 5;
-			seed as f32 / u32::MAX as f32
-		};
+		let mut random = random_shares(0x2b5f_91c3);
 		let kinds = [Geometry::Block, Geometry::Ball, Geometry::Cylinder, Geometry::Wedge, Geometry::CornerWedge];
 		// a floor and a tall pillar fix the grid's frame
 		let mut parts = vec![block(Vec3::new(-72.0, -1.0, -72.0), Vec3::new(72.0, 0.0, 72.0)), block(Vec3::new(-2.0, 0.0, -2.0), Vec3::new(2.0, 68.0, 2.0))];
@@ -4875,13 +4804,7 @@ pub(super) mod tests {
 	/// it was.
 	#[test]
 	fn the_sun_propagated_again_is_the_sun_propagated_anew() {
-		let mut seed = 0x9e37_79b9u32;
-		let mut random = move || {
-			seed ^= seed << 13;
-			seed ^= seed >> 17;
-			seed ^= seed << 5;
-			seed as f32 / u32::MAX as f32
-		};
+		let mut random = random_shares(0x9e37_79b9);
 		let dims = [9, 6, 7];
 		let count = dims[0] * dims[1] * dims[2];
 		let mut transmission: Vec<f32> = (0..count).map(|_| if random() < 0.6 { 1.0 } else { random() }).collect();
@@ -4907,8 +4830,9 @@ pub(super) mod tests {
 					}
 				}
 				let before = values.clone();
-				let mut change = Change::NONE;
-				propagate_sun_again(&transmission, &through, &mut light, &mut values, dims, sun, &mut change);
+				let mut changes = Changes { overall: Change::NONE, patches: None };
+				propagate_sun_again(&transmission, &through, &mut light, &mut values, dims, sun, &mut changes);
+				let change = changes.overall;
 				let mut fresh = vec![0.0f32; count];
 				let anew = propagate_sun(&transmission, dims, sun, Some(&mut fresh));
 				assert!(values == anew, "sun {round} step {step}: {} values differ", values.iter().zip(&anew).filter(|(a, b)| a != b).count());
@@ -5061,32 +4985,6 @@ pub(super) mod tests {
 		let start = std::time::Instant::now();
 		let mut state = build_from(&scene, None, true, None).unwrap();
 		eprintln!("{} parts: {:?} voxels built in {:.1} ms", scene.parts.len(), state.dims, start.elapsed().as_secs_f64() * 1000.0);
-		// some parts' voxels combined again, asking every filler (as an update did) and those of the blocks: of the
-		// three parts the updates below move, and of 300 parts (a wave of units walking)
-		for moved in [vec![100usize, 5000, 20000], (0..300).map(|index| 50 + index * 97).collect()] {
-			let fillers: Vec<Filler> = scene.parts.iter().filter_map(|part| fill(part).map(|fill| Filler::new(part, fill))).collect();
-			let detail = state.detail.as_ref().unwrap();
-			let top = tune().sheet;
-			let every: Vec<u32> = (0..fillers.len() as u32).collect();
-			let mut affected: Vec<u32> = moved.iter().flat_map(|&number| detail.filled[number].iter().map(|&(voxel, _)| voxel)).collect();
-			affected.sort_unstable();
-			affected.dedup();
-			let mut by_every = Vec::new();
-			let mut by_blocks = Vec::new();
-			for _ in 0..9 {
-				let start = std::time::Instant::now();
-				let asked: Vec<f32> = affected.par_iter().map(|&voxel| voxel_transmission(voxel, &every, &fillers, &detail.filled, state.origin, state.dims, top)).collect();
-				by_every.push(start.elapsed().as_secs_f64() * 1000.0);
-				let start = std::time::Instant::now();
-				let blocks = Blocks::new(&fillers, &detail.filled, state.origin, state.dims);
-				let near: Vec<f32> = affected.par_iter().map(|&voxel| voxel_transmission(voxel, blocks.near(voxel), &fillers, &detail.filled, state.origin, state.dims, top)).collect();
-				by_blocks.push(start.elapsed().as_secs_f64() * 1000.0);
-				assert!(asked.iter().zip(&near).all(|(a, b)| a.to_bits() == b.to_bits()));
-			}
-			by_every.sort_by(f64::total_cmp);
-			by_blocks.sort_by(f64::total_cmp);
-			eprintln!("{} parts' {} voxels combined again: median {:.3} ms asking every filler, {:.3} ms by blocks (their index made each time)", moved.len(), affected.len(), by_every[4], by_blocks[4]);
-		}
 		let mut times = Vec::new();
 		for step in 0..20 {
 			for index in [100 + step * 37, 5000 + step * 91, 20000 + step * 13] {
@@ -5105,13 +5003,7 @@ pub(super) mod tests {
 	#[ignore]
 	fn lightgrid_cost() {
 		let mut parts = vec![block(Vec3::new(-1024.0, -1.0, -1024.0), Vec3::new(1024.0, 0.0, 1024.0))];
-		let mut seed = 12345u32;
-		let mut random = move || {
-			seed ^= seed << 13;
-			seed ^= seed >> 17;
-			seed ^= seed << 5;
-			seed as f32 / u32::MAX as f32
-		};
+		let mut random = random_shares(12345);
 		for _ in 0..30000 {
 			let position = Vec3::new(random() * 1500.0 - 750.0, random() * 300.0, random() * 1500.0 - 750.0);
 			let size = Vec3::new(1.0 + random() * 12.0, 1.0 + random() * 6.0, 1.0 + random() * 12.0);
@@ -5156,13 +5048,7 @@ pub(super) mod tests {
 	/// from every side, with open voxels, closed ones and every share between.
 	#[test]
 	fn the_sun_propagated_by_layers_is_the_plain_sweep() {
-		let mut seed = 0x2545_f491u32;
-		let mut random = move || {
-			seed ^= seed << 13;
-			seed ^= seed >> 17;
-			seed ^= seed << 5;
-			seed as f32 / u32::MAX as f32
-		};
+		let mut random = random_shares(0x2545_f491);
 		for dims in [[37, 9, 23], [5, 2, 41], [64, 17, 3], [1, 6, 1]] {
 			let count = dims[0] * dims[1] * dims[2];
 			let transmission: Vec<f32> = (0..count).map(|_| match (random() * 4.0) as u32 { 0 | 1 => 1.0, 2 => 0.0, _ => random() }).collect();
@@ -5205,7 +5091,7 @@ pub(super) mod tests {
 					}
 					for z in 0..nz {
 						for x in 0..nx {
-							expected[x + nx * (y + ny * z)] = visibilities()[usize::from(entering[x + nx * z])];
+							expected[x + nx * (y + ny * z)] = ((1.0 - (1.0 - f32::from(entering[x + nx * z]) / 255.0).powi(4)) * 255.0).round() as u8;
 						}
 					}
 					expected_kept[nx * nz * y..nx * nz * (y + 1)].copy_from_slice(&entering);
@@ -5405,13 +5291,7 @@ pub(super) mod tests {
 			covered / (SIDE * SIDE) as f32
 		}
 
-		let mut seed = 0x9e37_79b9u32;
-		let mut rand = || {
-			seed ^= seed << 13;
-			seed ^= seed >> 17;
-			seed ^= seed << 5;
-			seed as f32 / u32::MAX as f32
-		};
+		let mut rand = random_shares(0x9e37_79b9);
 		for origin in [Vec3::ZERO, Vec3::new(12_000.0, -400.0, -8_000.0)] {
 			let mut parts = Vec::new();
 			// Large baseplate (hits overflow list)
@@ -5604,13 +5484,7 @@ pub(super) mod tests {
 			tx
 		}
 
-		let mut seed = 0x51a7_c0deu32;
-		let mut rand = || {
-			seed ^= seed << 13;
-			seed ^= seed >> 17;
-			seed ^= seed << 5;
-			seed as f32 / u32::MAX as f32
-		};
+		let mut rand = random_shares(0x51a7_c0de);
 		let sun_dir = Vec3::new(0.4, 0.85, -0.35).normalize();
 		for origin in [Vec3::ZERO, Vec3::new(16_000.0, -120.0, -12_000.0), Vec3::new(16_777_216.0, 0.0, 16_777_216.0), Vec3::new(1e11, 0.0, -1e11)] {
 			let mut parts = Vec::new();

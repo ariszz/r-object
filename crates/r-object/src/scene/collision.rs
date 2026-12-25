@@ -171,15 +171,6 @@ const SHAPE_COLOR: Vec3 = Vec3::new(0.72, 0.72, 0.74);
 const BOX_COLOR: Vec3 = Vec3::new(0.80, 0.74, 0.62);
 
 
-fn fnv1a(bytes: &[u8]) -> u64 {
-	let mut hash = 0xcbf29ce484222325u64;
-	for &byte in bytes {
-		hash ^= byte as u64;
-		hash = hash.wrapping_mul(0x100000001b3);
-	}
-	hash
-}
-
 /// Whether this r-object can draw the collisions-only view (it decodes saved collision data).
 pub const AVAILABLE: bool = false;
 
@@ -231,7 +222,7 @@ pub fn view(scene: &Scene, filter: Filter) -> (Scene, Summary) {
 			Geometry::MeshPart { initial_size, .. } | Geometry::Union { initial_size, .. } => match &collision.data {
 				Some(data) => {
 					let bytes = data.data();
-					let key = fnv1a(bytes);
+					let key = data_key(data);
 					let (fidelity, mesh) = decoded.entry(key).or_insert_with(|| match decode(bytes, *initial_size) {
 						Ok((fidelity, None)) => (fidelity, None),
 						Ok((fidelity, Some(triangles))) => (fidelity, Some(Arc::new(triangles))),

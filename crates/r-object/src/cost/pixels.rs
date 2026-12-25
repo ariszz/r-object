@@ -9,16 +9,12 @@ use std::collections::HashMap;
 use glam::{Vec3, Vec4};
 
 use super::prices::{Quality, weight};
-use super::{Analysis, Kind};
+use super::{ALPHA_TRANSPARENCY, Analysis, GLASS, Kind, PLASTIC, SMOOTH_PLASTIC};
 use crate::render::camera::Camera;
 use crate::render::Layers;
 use crate::scene::{LightKind, Part, Scene};
 
 const NEON: u32 = 288;
-const PLASTIC: u32 = 256;
-const SMOOTH_PLASTIC: u32 = 272;
-const GLASS: u32 = 1568;
-const ALPHA_TRANSPARENCY: u32 = 1;
 
 /// One view's pixel work.
 #[derive(Clone, Debug, Default)]
@@ -41,7 +37,6 @@ pub struct ViewPixels {
 	/// the quality lights per pixel).
 	pub light_pixels: HashMap<usize, u64>,
 	pub light_units: HashMap<usize, f64>,
-	pub sky_pixels: u64,
 	pub sky_units: f64,
 	/// Per pixel, for the heat images: blended layers (parts, decals and effects), local lights, and
 	/// the pixel's cost in units times the pixel count (1: a viewport of Plastic's worth per pixel).
@@ -50,12 +45,6 @@ pub struct ViewPixels {
 	pub cost: Vec<f32>,
 	/// Per pixel: the frontmost opaque part + 1 (0: none), as the renderer gave it.
 	pub opaque: Vec<u32>,
-}
-
-impl ViewPixels {
-	pub fn total_units(&self) -> f64 {
-		self.part_units.values().sum::<f64>() + self.part_blended_units.values().sum::<f64>() + self.effect_units.values().sum::<f64>() + self.light_units.values().sum::<f64>() + self.sky_units
-	}
 }
 
 /// How an opaque part shades a pixel ([`weight`]).
@@ -175,8 +164,7 @@ fn raster(view: &glam::Mat4, triangle: [Vec3; 3], width: u32, height: u32, depth
 	}
 }
 
-/// A view's pixel work from its layers (`camera` and `aspect` as drawn).
-#[allow(clippy::too_many_arguments)]
+/// A view's pixel work from its layers (`camera` as drawn).
 pub fn view(scene: &Scene, analysis: &Analysis, drawn_items: &[usize], camera: &Camera, layers: &Layers, quality: &Quality, sun_shadows: bool) -> ViewPixels {
 	let (width, height) = (layers.width, layers.height);
 	let count = width as usize * height as usize;
@@ -206,7 +194,6 @@ pub fn view(scene: &Scene, analysis: &Analysis, drawn_items: &[usize], camera: &
 	let weights: Vec<f64> = scene.parts.iter().map(|part| shading_weight(part)).collect();
 	for (index, (&opaque, &depth)) in layers.opaque.iter().zip(&layers.depth).enumerate() {
 		if opaque == 0 || depth <= 0.0 {
-			out.sky_pixels += 1;
 			out.sky_units += weight::SKY * per_pixel;
 			out.cost[index] = weight::SKY as f32;
 			continue;
@@ -254,7 +241,6 @@ pub fn view(scene: &Scene, analysis: &Analysis, drawn_items: &[usize], camera: &
 	}
 	// effects: their quads and ribbons against the opaque depth
 	let view_projection = camera.view_projection(aspect);
-	let back_axis = back;
 	for &index in drawn_items {
 		let item = &analysis.items[index];
 		let mut triangles: Vec<[Vec3; 3]> = Vec::new();
@@ -277,7 +263,7 @@ pub fn view(scene: &Scene, analysis: &Analysis, drawn_items: &[usize], camera: &
 			Kind::Beam => {
 				let Some(beam) = analysis.beams.get(&index) else { continue };
 				let mut vertices = Vec::new();
-				crate::render::beams::triangles(beam, camera.eye, back_axis, &mut vertices);
+				crate::render::beams::triangles(beam, camera.eye, back, &mut vertices);
 				triangles.extend(vertices.as_chunks::<3>().0.iter().map(|t| [Vec3::from(t[0].position), Vec3::from(t[1].position), Vec3::from(t[2].position)]));
 			}
 			Kind::Trail => {

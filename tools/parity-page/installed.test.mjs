@@ -86,7 +86,7 @@ test('a moving scene, read as an average over time or places, needs an install l
 });
 
 test('a scene drawn at a GUI scale of its own needs an install like any scene lit by the default sky', () => {
-	const file = `static SCALED: Shot = Shot::installed_at_gui_scale("tags", [0.0, 50.0, 0.0], [0.0, 50.0, -40.0], 70.0, 3.0);\n\n/// Decides "e". ${NEEDS_SKY}\n#[test]\nfn tags_e() {\n\tSCALED.shows(&[]);\n}\n`;
+	const file = `static SCALED: Shot = Shot::installed("tags", [0.0, 50.0, 0.0], [0.0, 50.0, -40.0], 70.0).with_gui_scale(3.0);\n\n/// Decides "e". ${NEEDS_SKY}\n#[test]\nfn tags_e() {\n\tSCALED.shows(&[]);\n}\n`;
 	const [tags] = sourceTests(file);
 	assert.equal(needsInstall(tags, file), true);
 	assert.throws(() => needsInstall({ ...tags, doc: 'Decides "e".' }, file), /does not say/);

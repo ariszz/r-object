@@ -32,7 +32,6 @@ class Run:
 	def __init__(self, experiment, label):
 		self.dir = os.path.join(ROOT, experiment, label)
 		meta = next(r for r in json.load(open(os.path.join(ROOT, experiment, "samples.json"))) if r["label"] == label)
-		self.meta = meta
 		self.samples = {s["probe"]: s for s in meta["samples"]}
 		c = meta["camera"]
 		self.eye = np.array(c[:3])
@@ -102,15 +101,14 @@ def falloff():
 			ndl = to[..., 1] / dist
 			for channel in range(3):
 				x = radiance(run.studio[..., channel]) / 2**ev
-				xr = radiance(run.r_object[..., channel]) / 2**ev
 				ok = on & (run.studio[..., channel] > 3) & (run.studio[..., channel] < 245)
-				rows.append(np.stack([dist[ok], ndl[ok], x[ok], xr[ok], np.full(ok.sum(), channel), np.full(ok.sum(), ev)], axis=1))
+				rows.append(np.stack([dist[ok], ndl[ok], x[ok], np.full(ok.sum(), channel), np.full(ok.sum(), ev)], axis=1))
 		data = np.concatenate(rows)
 		print(f"== {label}: {json.dumps({k: inputs[k] for k in ('brightness', 'range', 'color', 'height', 'shadows')})}")
 		for channel in range(3):
 			line = []
 			for lo, hi in zip(bins[:-1], bins[1:]):
-				m = (data[:, 4] == channel) & (data[:, 0] >= lo) & (data[:, 0] < hi)
+				m = (data[:, 3] == channel) & (data[:, 0] >= lo) & (data[:, 0] < hi)
 				if m.sum() < 20:
 					continue
 				line.append(f"{(lo + hi) / 2:.1f}:{np.median(data[m, 2] / data[m, 1]):.4f}")
@@ -118,7 +116,7 @@ def falloff():
 
 
 def collect_range(label, ev, channel=1):
-	"""light-range floor pixels: per light the distance, n.l and specular; x measured and r-object's."""
+	"""light-range floor pixels: per light the distance, n.l and specular; x measured."""
 	run = Run("light-range", f"{label}-ev{ev:g}" if ev is not None else label)
 	inputs = run.samples[label if ev is not None else "pair"]["inputs"]
 	origin = np.array(inputs["origin"])
@@ -136,8 +134,7 @@ def collect_range(label, ev, channel=1):
 		l = to / dist[:, None]
 		lights.append(dict(dist=dist, ndl=l[:, 1], spec=spec(n, v, l)))
 	x = radiance(run.studio[..., channel][ok]) / 2**run.ev
-	xr = radiance(run.r_object[..., channel][ok]) / 2**run.ev
-	return dict(x=x, xr=xr, lights=lights, range=inputs["range"], brightness=inputs["brightness"], p=p)
+	return dict(x=x, lights=lights, range=inputs["range"], brightness=inputs["brightness"])
 
 
 def range_fit():

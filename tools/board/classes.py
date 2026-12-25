@@ -28,7 +28,6 @@ cause a change moves, not a test.
 """
 import argparse
 import json
-import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -51,8 +50,8 @@ SUN_SHADE = "fn sun_shade(position: vec3<f32>, normal: vec3<f32>) -> f32 {\n"
 
 def sunless_shaders(folder, r_object):
 	"""A shader folder for R_OBJECT_SHADER_DIR in which sun_shade lets all of the sun through: the build's own shaders (`r-object
-	shaders`, which a build checks its folder against) with shadow.wgsl edited; for a build older than that command, this
-	checkout's shadow.wgsl. One folder per build, kept and reused. The drawing the sun-shadow class is read against."""
+	shaders`, which a build checks its folder against) with shadow.wgsl edited. One folder per build, kept and reused. The
+	drawing the sun-shadow class is read against."""
 	import hashlib
 	import subprocess
 	exe = Path(r_object).resolve()
@@ -62,9 +61,7 @@ def sunless_shaders(folder, r_object):
 	if not wgsl.exists():
 		made = subprocess.run([str(exe), "shaders", str(shaders)], capture_output=True, text=True)
 		if made.returncode != 0 or not wgsl.exists():
-			source = Path(__file__).resolve().parents[2] / "crates" / "r-object" / "shaders" / "shadow.wgsl"
-			shaders.mkdir(parents=True, exist_ok=True)
-			wgsl.write_bytes(source.read_bytes())
+			raise SystemExit(f"classes: `{exe} shaders {shaders}` failed ({made.returncode}): {made.stderr.strip()}")
 	text = wgsl.read_bytes().decode("utf-8").replace("\r\n", "\n")
 	if "fn sun_shade_as_drawn(" not in text:
 		if text.count(SUN_SHADE) != 1:
@@ -74,7 +71,7 @@ def sunless_shaders(folder, r_object):
 	return shaders
 
 
-MATCHING = ("matches", "tolerated")
+MATCHING = ("matches",)
 
 
 def past_mask(frames, r):
@@ -241,7 +238,7 @@ def main():
 	for row in rows:
 		if row.get("status", "").startswith("not judged"):
 			print(f"{row['scene']}: {row['status']}")
-	out = Path(os.environ.get("BOARD_RUNS", board.RUNS)) / f"{a.run}.classes.json"
+	out = board.RUNS / f"{a.run}.classes.json"
 	out.write_text(json.dumps({"run": a.run, "classes": CLASSES, "scenes": rows}, indent=1), encoding="utf-8")
 	print(f"per scene: {out}")
 

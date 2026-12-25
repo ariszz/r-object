@@ -439,9 +439,7 @@ const PI: f32 = 3.14159265359;
 // 0.9767 +- 0.0009 of their maps' decode against SmoothPlastic (with maps packed as BC3, which draws them 0.25 % too light, 0.9742)
 const TEXTURE_ALBEDO_SCALE: f32 = 0.977;
 const MAP_ALBEDO_SCALE: f32 = 0.977;
-// transparent Neon's emission limit (√ 7.84 = 2.8; neon-transparency)
-const NEON_TRANSPARENT_CAP: f32 = 7.84;
-// Studio clamps every surface's exposed radiance at the same 7.84 per channel before it blends or
+// Studio clamps every surface's exposed radiance at 7.84 per channel before it blends or
 // the MSAA resolve averages it: a Neon line's quarter-covered edge row reads 0.50-0.53 (7.84 / 16)
 // at EV -1, 0 and +1 alike, 0.40 (6.44 / 16) at EV -2 (bloom-lines), and the bloom sees the clamped
 // edges (bloom-phase: 2.5 and 3.5 px lines glow alike at EV 0 and -1)
@@ -472,12 +470,6 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
 	let low = c / 12.92;
 	let high = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
 	return select(high, low, c <= vec3<f32>(0.04045));
-}
-
-fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
-	let low = c * 12.92;
-	let high = 1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055;
-	return select(high, low, c <= vec3<f32>(0.0031308));
 }
 
 // The Atmosphere's fog (notes/render.md "Atmosphere"). How much of a surface `distance` studs away

@@ -77,40 +77,12 @@ pub fn shadow_cascades() -> Experiment {
 	let mut model = ModelBuilder::new("ShadowCascades");
 	white_floor(&mut model, towards * 300.0, 1200.0);
 	let mut probes = Vec::new();
-	let (sun, ..) = sun_axes();
-	let tan_elevation = sun.y / Vec3::new(sun.x, 0.0, sun.z).length();
 	for index in 0..10 {
 		let distance = 18.0 * 1.35f32.powi(index);
 		let angle = -0.42 + 0.84 * index as f32 / 9.0;
 		let scale = (distance / 40.0).max(1.0);
-		let (width, height) = (1.6 * scale, 8.0 * scale);
 		let base = (towards * angle.cos() + across * angle.sin()) * distance;
-		let label = format!("p{index}");
-		model.part(&PartSpec {
-			name: label.clone(),
-			cframe: Affine3A::from_cols(across.into(), Vec3::Y.into(), (-towards).into(), (base + Vec3::Y * height * 0.5).into()),
-			size: Vec3::new(width, height, width),
-			color: [160; 3],
-			material: 272,
-			..Default::default()
-		});
-		// the shadow runs from the pillar's camera-side face towards the camera, height / tan(elevation)
-		let length = height / tan_elevation;
-		for (side, sign) in [("l", -1.0f32), ("r", 1.0)] {
-			for fraction in [0.3f32, 0.5, 0.7] {
-				let behind = length * fraction;
-				let point = base - towards * (width * 0.5 + behind) + across * (sign * width * 0.5) + Vec3::Y * 0.001;
-				edge(
-					&mut probes,
-					format!("{label}{side}{fraction}"),
-					point,
-					across * sign,
-					-towards,
-					behind * (1.0 + tan_elevation * tan_elevation).sqrt(),
-					serde_json::json!({"pillar": index, "pillarDistance": distance, "width": width, "half": (width * 0.45).min(1.5)}),
-				);
-			}
-		}
+		sun_pillar(&mut model, &mut probes, &format!("p{index}"), base, (1.6 * scale, 8.0 * scale), &[0.3, 0.5, 0.7], serde_json::json!({"pillar": index, "pillarDistance": distance}));
 	}
 	let eye = Vec3::new(0.0, 15.0, 0.0);
 	let mut runs = Vec::new();
@@ -176,8 +148,8 @@ pub fn shadow_cascade_map() -> Experiment {
 }
 
 /// A pillar facing the sun standing at `base`, with probes on its shadow's two vertical-edge
-/// shadows at a third and two thirds of the shadow's length.
-fn sun_pillar(model: &mut ModelBuilder, probes: &mut Vec<Probe>, label: &str, base: Vec3, width: f32, height: f32, extra: serde_json::Value) {
+/// shadows at these fractions of the shadow's length.
+fn sun_pillar(model: &mut ModelBuilder, probes: &mut Vec<Probe>, label: &str, base: Vec3, (width, height): (f32, f32), fractions: &[f32], extra: serde_json::Value) {
 	let (sun, towards, across, _) = sun_axes();
 	let tan_elevation = sun.y / Vec3::new(sun.x, 0.0, sun.z).length();
 	model.part(&PartSpec {
@@ -188,9 +160,10 @@ fn sun_pillar(model: &mut ModelBuilder, probes: &mut Vec<Probe>, label: &str, ba
 		material: 272,
 		..Default::default()
 	});
+	// the shadow runs from the pillar's camera-side face towards the camera, height / tan(elevation)
 	let length = height / tan_elevation;
 	for (side, sign) in [("l", -1.0f32), ("r", 1.0)] {
-		for fraction in [0.35f32, 0.65] {
+		for fraction in fractions {
 			let behind = length * fraction;
 			let point = base - towards * (width * 0.5 + behind) + across * (sign * width * 0.5) + Vec3::Y * 0.001;
 			let mut inputs = serde_json::json!({"half": (width * 0.45).min(1.5), "length": length, "width": width});
@@ -214,7 +187,7 @@ pub fn shadow_softness() -> Experiment {
 	for (group, distance, angles, width, height) in [(0, 20.0f32, [-0.3f32, -0.18], 1.6f32, 8.0f32), (1, 58.0, [-0.06, 0.06], 2.0, 10.0), (2, 110.0, [0.18, 0.3], 3.0, 14.0)] {
 		for (index, angle) in angles.iter().enumerate() {
 			let base = (towards * angle.cos() + across * angle.sin()) * distance;
-			sun_pillar(&mut model, &mut probes, &format!("g{group}p{index}"), base, width, height, serde_json::json!({"group": group, "pillarDistance": distance}));
+			sun_pillar(&mut model, &mut probes, &format!("g{group}p{index}"), base, (width, height), &[0.35, 0.65], serde_json::json!({"group": group, "pillarDistance": distance}));
 		}
 	}
 	let eye = Vec3::new(0.0, 10.0, 0.0);
@@ -314,15 +287,7 @@ pub fn shadow_texels() -> Experiment {
 /// A model's sun term from a camera (close-ups: hair over a face): the model under the sun alone
 /// with shadows and without, and under the default lighting, from `eye` looking along `look`.
 pub fn shadow_view(path: &std::path::Path, eye: Vec3, look: Vec3, fov: f32) -> anyhow::Result<Experiment> {
-	let document = crate::scene::load::read_file(path)?;
-	let mut model = ModelBuilder::new("ShadowView");
-	model.dom = document.dom;
-	let roots = document.roots.clone();
-	let container = model.dom.insert(model.dom.root_ref(), rbx_dom_weak::InstanceBuilder::new("Model").with_name("ShadowView"));
-	for root in roots {
-		model.dom.transfer_within(root, container);
-	}
-	model.model = container;
+	let model = super::from_document("ShadowView", crate::scene::load::read_file(path)?);
 	let camera = CameraSpec::LookAt { eye: eye.into(), target: (eye + look.normalize() * 10.0).into(), fov };
 	let runs = vec![
 		Run { label: "sun".into(), environment: sun_shadows(0.2), camera: camera.clone() },
@@ -365,16 +330,14 @@ pub fn shadow_gap() -> Experiment {
 				material: 272,
 				..Default::default()
 			});
-			if gap > 0.0 {
-				model.part(&PartSpec {
-					name: format!("{label}-plate"),
-					cframe: Affine3A::from_cols((-across).into(), rise.into(), normal.into(), (board + rise * 0.6 + normal * (gap + thickness * 0.5)).into()),
-					size: Vec3::new(2.4, 1.2, thickness),
-					color: [160; 3],
-					material: 272,
-					..Default::default()
-				});
-			}
+			model.part(&PartSpec {
+				name: format!("{label}-plate"),
+				cframe: Affine3A::from_cols((-across).into(), rise.into(), normal.into(), (board + rise * 0.6 + normal * (gap + thickness * 0.5)).into()),
+				size: Vec3::new(2.4, 1.2, thickness),
+				color: [160; 3],
+				material: 272,
+				..Default::default()
+			});
 			// the plate's lower edge seen along the board's normal; lit side downwards (-rise)
 			edge(
 				&mut probes,

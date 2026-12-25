@@ -13,7 +13,6 @@ NIGHT = lighting(ClockTime=0, Brightness=0, Ambient=c3(0.02, 0.02, 0.03), Outdoo
 DUSK = lighting(ClockTime=17.6)
 MORNING = lighting(ClockTime=8.5)
 FACE = "rbxasset://textures/face.png"
-GRID = "rbxasset://textures/SurfacesDefault.png"
 CIRCLE = "rbxasset://textures/whiteCircle.png"
 
 

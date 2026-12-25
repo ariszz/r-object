@@ -32,21 +32,21 @@ impl Light {
 	}
 }
 
+/// `light` as an instance, its Angle and Face (a PointLight has none) left out.
+fn light_instance(light: &Light) -> InstanceBuilder {
+	InstanceBuilder::new(light.class)
+		.with_name(light.class)
+		.with_property("Brightness", light.brightness)
+		.with_property("Range", light.range)
+		.with_property("Color", Color3::new(light.color[0], light.color[1], light.color[2]))
+		.with_property("Shadows", light.shadows)
+		.with_property("Enabled", true)
+}
+
 /// An invisible carrier part (fully transparent, no shadow) of `size` holding `light`.
 fn carrier(model: &mut ModelBuilder, name: &str, cframe: Affine3A, size: Vec3, light: Light) {
 	let part = model.part(&PartSpec { name: name.into(), cframe, size, transparency: 1.0, cast_shadow: false, ..Default::default() });
-	model.child(
-		part,
-		InstanceBuilder::new(light.class)
-			.with_name(light.class)
-			.with_property("Brightness", light.brightness)
-			.with_property("Range", light.range)
-			.with_property("Color", Color3::new(light.color[0], light.color[1], light.color[2]))
-			.with_property("Angle", light.angle)
-			.with_property("Face", Enum::from_u32(light.face))
-			.with_property("Shadows", light.shadows)
-			.with_property("Enabled", true),
-	);
+	model.child(part, light_instance(&light).with_property("Angle", light.angle).with_property("Face", Enum::from_u32(light.face)));
 }
 
 fn light_inputs(light: &Light) -> serde_json::Value {
@@ -57,11 +57,6 @@ fn light_inputs(light: &Light) -> serde_json::Value {
 fn floor(model: &mut ModelBuilder, name: &str, origin: Vec3, x0: f32, x1: f32, z0: f32, z1: f32, gray: u8) {
 	let center = origin + Vec3::new((x0 + x1) * 0.5, -0.5, (z0 + z1) * 0.5);
 	model.part(&PartSpec { name: name.into(), cframe: Affine3A::from_translation(center), size: Vec3::new(x1 - x0, 1.0, z1 - z0), color: [gray; 3], material: 272, ..Default::default() });
-}
-
-/// Straight down onto the floor around `center` (+Z up in the image, +X to the left).
-fn down(center: Vec3, height: f32) -> CameraSpec {
-	CameraSpec::LookAt { eye: (center + Vec3::new(0.0, height, -0.05)).into(), target: center.into(), fov: 40.0 }
 }
 
 /// PointLight falloff: a light at height h above a white floor strip that runs 64 studs from under
@@ -90,7 +85,7 @@ pub fn light_falloff() -> Experiment {
 		inputs["height"] = serde_json::json!(height);
 		probes.push(Probe { label: (*label).into(), position: origin.into(), inputs });
 		for exposure in [0.0f32, -3.0] {
-			runs.push(Run { label: format!("{label}-ev{exposure}"), environment: Environment { exposure_compensation: exposure, ..dark() }, camera: down(origin + Vec3::new(29.0, 0.0, 0.0), 66.0) });
+			runs.push(Run { label: format!("{label}-ev{exposure}"), environment: Environment { exposure_compensation: exposure, ..dark() }, camera: above(origin + Vec3::new(29.0, 0.0, 0.0), 66.0, 40.0) });
 		}
 	}
 	Experiment { name: "light-falloff".into(), model, probes, runs }
@@ -129,11 +124,11 @@ pub fn light_range() -> Experiment {
 		inputs["offsets"] = serde_json::json!(offsets);
 		probes.push(Probe { label: (*label).into(), position: origin.into(), inputs });
 		for exposure in [0.0f32, -2.0] {
-			runs.push(Run { label: format!("{label}-ev{exposure}"), environment: Environment { exposure_compensation: exposure, ..dark() }, camera: down(origin, *camera) });
+			runs.push(Run { label: format!("{label}-ev{exposure}"), environment: Environment { exposure_compensation: exposure, ..dark() }, camera: above(origin, *camera, 40.0) });
 		}
 		if *label == "pair" {
 			let ambient = Environment { ambient: Vec3::splat(0.5), ..dark() };
-			runs.push(Run { label: "pair-ambient".into(), environment: ambient, camera: down(origin, *camera) });
+			runs.push(Run { label: "pair-ambient".into(), environment: ambient, camera: above(origin, *camera, 40.0) });
 		}
 	}
 	Experiment { name: "light-range".into(), model, probes, runs }
@@ -377,10 +372,7 @@ pub fn light_shadows() -> Experiment {
 		match *label {
 			"own-ball" => {
 				let part = model.part(&PartSpec { name: "Bulb".into(), cframe: Affine3A::from_translation(at), size: Vec3::splat(1.0), color: [255; 3], material: 272, shape: Some(0), ..Default::default() });
-				model.child(
-					part,
-					InstanceBuilder::new("PointLight").with_name("PointLight").with_property("Brightness", light.brightness).with_property("Range", light.range).with_property("Color", Color3::new(1.0, 1.0, 1.0)).with_property("Shadows", true).with_property("Enabled", true),
-				);
+				model.child(part, light_instance(&light));
 			}
 			"other-ball" | "other-ball-noshadow" => {
 				model.part(&PartSpec { name: format!("Ball-{label}"), cframe: Affine3A::from_translation(at), size: Vec3::splat(1.5), color: [255; 3], material: 272, shape: Some(0), cast_shadow: *label == "other-ball", ..Default::default() });
@@ -402,7 +394,7 @@ pub fn light_shadows() -> Experiment {
 			}
 		}
 		probes.push(Probe { label: (*label).into(), position: origin.into(), inputs: serde_json::json!({"origin": origin.to_array(), "light": at.to_array()}) });
-		runs.push(Run { label: (*label).into(), environment: dark(), camera: down(origin, 40.0) });
+		runs.push(Run { label: (*label).into(), environment: dark(), camera: above(origin, 40.0, 40.0) });
 	}
 	Experiment { name: "light-shadows".into(), model, probes, runs }
 }
@@ -459,8 +451,8 @@ pub fn light_materials() -> Experiment {
 	Experiment { name: "light-materials".into(), model, probes, runs }
 }
 
-/// Straight down onto `center` from `height` studs above it.
-fn above(center: Vec3, height: f32, fov: f32) -> CameraSpec {
+/// Straight down onto `center` from `height` studs above it (+Z up in the image, +X to the left).
+pub(super) fn above(center: Vec3, height: f32, fov: f32) -> CameraSpec {
 	CameraSpec::LookAt { eye: (center + Vec3::new(0.0, height, -0.05)).into(), target: center.into(), fov }
 }
 
@@ -945,19 +937,18 @@ pub fn light_particle_voxels() -> Experiment {
 
 
 
-/// What lights a scene at night besides its local lights: a white SmoothPlastic floor, a white ball
-/// and white tiles turned 0, 30, 60 and 90 degrees towards +X and towards -X, at ClockTime 0, 3, 21
-/// and 23 (the moon at its highest over the equator and lower) and at 14 for the sun, Brightness 1
-/// and 3, with no Ambient, OutdoorAmbient or sky light; at Brightness 3 through the night to dawn and
-/// dusk, and at midnight at latitudes -30, 23.5 and 60; and ClockTime 0 under the default Lighting.
-/// Seen from 40 studs, 35 degrees up.
-pub fn light_night() -> Experiment {
-	let mut model = ModelBuilder::new("LightNight");
+/// The night experiments' scene, its probes and its camera (40 studs off, 35 degrees up): a white floor, a white ball and
+/// white tiles leaning by `angles` (degrees) towards +X, `spacing` studs apart; with `back` a white wall facing the camera.
+fn night_scene(name: &str, angles: &[f32], spacing: f32, back: bool) -> (ModelBuilder, Vec<Probe>, CameraSpec) {
+	let mut model = ModelBuilder::new(name);
 	let mut probes = Vec::new();
 	floor(&mut model, "Floor", Vec3::ZERO, -30.0, 30.0, -30.0, 30.0, 255);
 	model.part(&PartSpec { name: "Ball".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, 3.0, 6.0)), size: Vec3::splat(6.0), color: [255; 3], material: 272, shape: Some(0), ..Default::default() });
-	for (index, degrees) in [-90.0f32, -60.0, -30.0, 0.0, 30.0, 60.0, 90.0].iter().enumerate() {
-		let x = (index as f32 - 3.0) * 6.0;
+	if back {
+		model.part(&PartSpec { name: "Back".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, 6.0, 26.5)), size: Vec3::new(30.0, 12.0, 1.0), color: [255; 3], material: 272, ..Default::default() });
+	}
+	for (index, degrees) in angles.iter().enumerate() {
+		let x = (index as f32 - (angles.len() as f32 - 1.0) * 0.5) * spacing;
 		// a tile whose normal leans `degrees` from up towards +X
 		let normal = Vec3::new(degrees.to_radians().sin(), degrees.to_radians().cos(), 0.0);
 		let center = Vec3::new(x, 3.0, -6.0);
@@ -967,6 +958,17 @@ pub fn light_night() -> Experiment {
 	probes.push(Probe { label: "floor".into(), position: [12.0, 0.0, 12.0], inputs: serde_json::json!({"normal": [0.0, 1.0, 0.0]}) });
 	let target = Vec3::new(0.0, 2.0, 0.0);
 	let camera = CameraSpec::LookAt { eye: (target + Vec3::new(0.0, 35f32.to_radians().sin(), -35f32.to_radians().cos()) * 40.0).into(), target: target.into(), fov: 50.0 };
+	(model, probes, camera)
+}
+
+/// What lights a scene at night besides its local lights: a white SmoothPlastic floor, a white ball
+/// and white tiles turned 0, 30, 60 and 90 degrees towards +X and towards -X, at ClockTime 0, 3, 21
+/// and 23 (the moon at its highest over the equator and lower) and at 14 for the sun, Brightness 1
+/// and 3, with no Ambient, OutdoorAmbient or sky light; at Brightness 3 through the night to dawn and
+/// dusk, and at midnight at latitudes -30, 23.5 and 60; and ClockTime 0 under the default Lighting.
+/// Seen from 40 studs, 35 degrees up.
+pub fn light_night() -> Experiment {
+	let (model, probes, camera) = night_scene("LightNight", &[-90.0, -60.0, -30.0, 0.0, 30.0, 60.0, 90.0], 6.0, false);
 	let bare = Environment { ambient: Vec3::ZERO, outdoor_ambient: Vec3::ZERO, environment_diffuse_scale: 0.0, environment_specular_scale: 0.0, global_shadows: false, ..Environment::default() };
 	let mut runs = Vec::new();
 	for clock in [0.0f32, 3.0, 21.0, 23.0, 14.0] {
@@ -1224,23 +1226,8 @@ pub fn light_far() -> Experiment {
 /// Ambient alone and the sun or moon alone (no Ambient, OutdoorAmbient or sky light); the sun alone
 /// near the horizon at latitudes 30 and 60; ColorShift_Top and _Bottom at midnight and noon.
 pub fn light_night_sky() -> Experiment {
-	let mut model = ModelBuilder::new("LightNightSky");
-	let mut probes = Vec::new();
-	floor(&mut model, "Floor", Vec3::ZERO, -30.0, 30.0, -30.0, 30.0, 255);
-	model.part(&PartSpec { name: "Ball".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, 3.0, 6.0)), size: Vec3::splat(6.0), color: [255; 3], material: 272, shape: Some(0), ..Default::default() });
-	model.part(&PartSpec { name: "Back".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, 6.0, 26.5)), size: Vec3::new(30.0, 12.0, 1.0), color: [255; 3], material: 272, ..Default::default() });
-	for (index, degrees) in [-60.0f32, -30.0, 0.0, 30.0, 60.0].iter().enumerate() {
-		let x = (index as f32 - 2.0) * 7.0;
-		// a tile whose normal leans `degrees` from up towards +X
-		let normal = Vec3::new(degrees.to_radians().sin(), degrees.to_radians().cos(), 0.0);
-		let center = Vec3::new(x, 3.0, -6.0);
-		model.part(&PartSpec { name: format!("Tile{degrees}"), cframe: crate::scene::build::facing(center, normal), size: Vec3::new(4.0, 4.0, 0.2), color: [255; 3], material: 272, ..Default::default() });
-		probes.push(Probe { label: format!("tile{degrees}"), position: (center + normal * 0.1).into(), inputs: serde_json::json!({"normal": normal.to_array()}) });
-	}
-	probes.push(Probe { label: "floor".into(), position: [12.0, 0.0, 12.0], inputs: serde_json::json!({"normal": [0.0, 1.0, 0.0]}) });
+	let (model, mut probes, camera) = night_scene("LightNightSky", &[-60.0, -30.0, 0.0, 30.0, 60.0], 7.0, true);
 	probes.push(Probe { label: "back".into(), position: [0.0, 6.0, 25.9], inputs: serde_json::json!({"normal": [0.0, 0.0, -1.0]}) });
-	let target = Vec3::new(0.0, 2.0, 0.0);
-	let camera = CameraSpec::LookAt { eye: (target + Vec3::new(0.0, 35f32.to_radians().sin(), -35f32.to_radians().cos()) * 40.0).into(), target: target.into(), fov: 50.0 };
 	let mut runs = Vec::new();
 	let base = Environment::default();
 	let terms = [
@@ -1270,41 +1257,24 @@ pub fn light_night_sky() -> Experiment {
 	Experiment { name: "light-night-sky".into(), model, probes, runs }
 }
 
-/// SpotLight and SurfaceLight cones on particles and beams: light-particle-field's lattices of small
-/// white squares (Size 0.4, LightInfluence 1, a stud apart in the plane z = 2) around a light at a
-/// voxel centre in their plane, Range 16, Brightness 2: SpotLights of Angle 60, 120 and 180 facing +X
-/// (along the lattice), one of Angle 60 facing the camera (-Z), SurfaceLights on 4-stud faces facing
-/// +X at Angle 90 and 180; FaceCamera beams 0, 2 and 4 studs over a SpotLight of Angle 60 facing +X.
-/// In the dark at EV -2, from the front.
-pub fn light_particle_cones() -> Experiment {
+/// Lattices of small white squares (Size 0.4, LightInfluence 1, a stud apart in the plane z = 2, from x0 to x1 and y0
+/// to y1), one around each (label, light, carrier size) in their plane, between two black walls; a probe and a run
+/// (`<label>-front`, in the dark at EV -2, `distance` studs off) each.
+fn particle_lattices(name: &str, model: &mut ModelBuilder, lattices: &[(&str, Light, Vec3)], (x0, x1, y0, y1): (i32, i32, i32, i32), distance: f32) -> (Vec<Probe>, Vec<Run>) {
 	use super::particles::{add_emitter, constant, freeze, register};
-	let name = "light-particle-cones";
-	let mut model = ModelBuilder::new("LightParticleCones");
 	let mut probes = Vec::new();
 	let mut runs = Vec::new();
-	let spot = |angle: f32, face: u32| Light { class: "SpotLight", angle, face, ..Light::point(2.0, 16.0) };
-	let surface = |angle: f32| Light { class: "SurfaceLight", angle, face: 0, ..Light::point(2.0, 16.0) };
-	// (label, light, carrier size)
-	let lattices: [(&str, Light, Vec3); 6] = [
-		("spot60", spot(60.0, 0), Vec3::splat(0.2)),
-		("spot120", spot(120.0, 0), Vec3::splat(0.2)),
-		("spot180", spot(180.0, 0), Vec3::splat(0.2)),
-		("spot60-camera", spot(60.0, 5), Vec3::splat(0.2)),
-		("surface90", surface(90.0), Vec3::new(0.2, 4.0, 4.0)),
-		("surface180", surface(180.0), Vec3::new(0.2, 4.0, 4.0)),
-	];
-	let (x0, x1, y0, y1) = (-10i32, 18i32, -6i32, 10i32);
 	for (index, (label, light, size)) in lattices.iter().enumerate() {
 		let origin = Vec3::new(index as f32 * 200.0, 400.0, 0.0);
 		let light_at = origin + Vec3::new(2.0, 2.0, 2.0);
-		carrier(&mut model, &format!("Light-{label}"), Affine3A::from_translation(light_at), *size, *light);
+		carrier(model, &format!("Light-{label}"), Affine3A::from_translation(light_at), *size, *light);
 		for (side, z) in [("far", 60.0f32), ("near", -100.0)] {
 			model.part(&PartSpec { name: format!("Wall-{label}-{side}"), cframe: Affine3A::from_translation(origin + Vec3::new(4.0, 0.0, z)), size: Vec3::new(300.0, 160.0, 1.0), color: [0; 3], material: 272, cast_shadow: false, ..Default::default() });
 		}
 		for row in 0..=(y1 - y0) {
 			for column in 0..=(x1 - x0) {
 				let at = origin + Vec3::new((x0 + column) as f32, (y0 + row) as f32, 2.0);
-				add_emitter(&mut model, &format!("{label}-{row}-{column}"), Affine3A::from_translation(at), &[("LightInfluence", 1.0f32.into()), ("Size", constant(0.4))]);
+				add_emitter(model, &format!("{label}-{row}-{column}"), Affine3A::from_translation(at), &[("LightInfluence", 1.0f32.into()), ("Size", constant(0.4))]);
 			}
 		}
 		let middle = origin + Vec3::new((x0 + x1) as f32 * 0.5, (y0 + y1) as f32 * 0.5, 2.0);
@@ -1320,8 +1290,32 @@ pub fn light_particle_cones() -> Experiment {
 		probes.push(Probe { label: (*label).into(), position: origin.into(), inputs });
 		let run = format!("{label}-front");
 		register(name, &run, freeze(0.0, &[]));
-		runs.push(Run { label: run, environment: Environment { exposure_compensation: -2.0, ..dark() }, camera: CameraSpec::LookAt { eye: (middle - Vec3::Z * 40.0).into(), target: middle.into(), fov: 40.0 } });
+		runs.push(Run { label: run, environment: Environment { exposure_compensation: -2.0, ..dark() }, camera: CameraSpec::LookAt { eye: (middle - Vec3::Z * distance).into(), target: middle.into(), fov: 40.0 } });
 	}
+	(probes, runs)
+}
+
+/// SpotLight and SurfaceLight cones on particles and beams: light-particle-field's lattices of small
+/// white squares (Size 0.4, LightInfluence 1, a stud apart in the plane z = 2) around a light at a
+/// voxel centre in their plane, Range 16, Brightness 2: SpotLights of Angle 60, 120 and 180 facing +X
+/// (along the lattice), one of Angle 60 facing the camera (-Z), SurfaceLights on 4-stud faces facing
+/// +X at Angle 90 and 180; FaceCamera beams 0, 2 and 4 studs over a SpotLight of Angle 60 facing +X.
+/// In the dark at EV -2, from the front.
+pub fn light_particle_cones() -> Experiment {
+	let name = "light-particle-cones";
+	let mut model = ModelBuilder::new("LightParticleCones");
+	let spot = |angle: f32, face: u32| Light { class: "SpotLight", angle, face, ..Light::point(2.0, 16.0) };
+	let surface = |angle: f32| Light { class: "SurfaceLight", angle, face: 0, ..Light::point(2.0, 16.0) };
+	// (label, light, carrier size)
+	let lattices: [(&str, Light, Vec3); 6] = [
+		("spot60", spot(60.0, 0), Vec3::splat(0.2)),
+		("spot120", spot(120.0, 0), Vec3::splat(0.2)),
+		("spot180", spot(180.0, 0), Vec3::splat(0.2)),
+		("spot60-camera", spot(60.0, 5), Vec3::splat(0.2)),
+		("surface90", surface(90.0), Vec3::new(0.2, 4.0, 4.0)),
+		("surface180", surface(180.0), Vec3::new(0.2, 4.0, 4.0)),
+	];
+	let (mut probes, mut runs) = particle_lattices(name, &mut model, &lattices, (-10, 18, -6, 10), 40.0);
 	let origin = Vec3::new(lattices.len() as f32 * 200.0, 400.0, 0.0);
 	let light_at = origin + Vec3::new(2.0, 2.0, 2.0);
 	carrier(&mut model, "Light-beams", Affine3A::from_translation(light_at), Vec3::splat(0.2), spot(60.0, 0));
@@ -1343,11 +1337,8 @@ pub fn light_particle_cones() -> Experiment {
 /// Angle 0, 1, 3, 10, 30 and 90 on 4-stud faces (Range 16, Brightness 2), and at Angle 0 on an 8-stud face
 /// at Range 24 (a cutscene rim light's shape). In the dark at EV -2, from the front.
 pub fn light_particle_narrow() -> Experiment {
-	use super::particles::{add_emitter, constant, freeze, register};
 	let name = "light-particle-narrow";
 	let mut model = ModelBuilder::new("LightParticleNarrow");
-	let mut probes = Vec::new();
-	let mut runs = Vec::new();
 	let surface = |angle: f32, range: f32| Light { class: "SurfaceLight", angle, face: 0, ..Light::point(2.0, range) };
 	let lattices: [(&str, Light, Vec3); 10] = [
 		("surface0", surface(0.0, 16.0), Vec3::new(0.2, 4.0, 4.0)),
@@ -1361,30 +1352,7 @@ pub fn light_particle_narrow() -> Experiment {
 		("surface90", surface(90.0, 16.0), Vec3::new(0.2, 4.0, 4.0)),
 		("surface0-big", surface(0.0, 24.0), Vec3::new(0.2, 8.0, 8.0)),
 	];
-	let (x0, x1, y0, y1) = (-10i32, 26i32, -8i32, 12i32);
-	for (index, (label, light, size)) in lattices.iter().enumerate() {
-		let origin = Vec3::new(index as f32 * 200.0, 400.0, 0.0);
-		let light_at = origin + Vec3::new(2.0, 2.0, 2.0);
-		carrier(&mut model, &format!("Light-{label}"), Affine3A::from_translation(light_at), *size, *light);
-		for (side, z) in [("far", 60.0f32), ("near", -100.0)] {
-			model.part(&PartSpec { name: format!("Wall-{label}-{side}"), cframe: Affine3A::from_translation(origin + Vec3::new(4.0, 0.0, z)), size: Vec3::new(300.0, 160.0, 1.0), color: [0; 3], material: 272, cast_shadow: false, ..Default::default() });
-		}
-		for row in 0..=(y1 - y0) {
-			for column in 0..=(x1 - x0) {
-				let at = origin + Vec3::new((x0 + column) as f32, (y0 + row) as f32, 2.0);
-				add_emitter(&mut model, &format!("{label}-{row}-{column}"), Affine3A::from_translation(at), &[("LightInfluence", 1.0f32.into()), ("Size", constant(0.4))]);
-			}
-		}
-		let middle = origin + Vec3::new((x0 + x1) as f32 * 0.5, (y0 + y1) as f32 * 0.5, 2.0);
-		let mut inputs = light_inputs(light);
-		inputs["origin"] = serde_json::json!(origin.to_array());
-		inputs["light"] = serde_json::json!(light_at.to_array());
-		inputs["size"] = serde_json::json!(size.to_array());
-		probes.push(Probe { label: (*label).into(), position: origin.into(), inputs });
-		let run = format!("{label}-front");
-		register(name, &run, freeze(0.0, &[]));
-		runs.push(Run { label: run, environment: Environment { exposure_compensation: -2.0, ..dark() }, camera: CameraSpec::LookAt { eye: (middle - Vec3::Z * 50.0).into(), target: middle.into(), fov: 40.0 } });
-	}
+	let (probes, runs) = particle_lattices(name, &mut model, &lattices, (-10, 26, -8, 12), 50.0);
 	Experiment { name: name.into(), model, probes, runs }
 }
 
@@ -1475,7 +1443,7 @@ pub fn light_graze_more() -> Experiment {
 				inputs["origin"] = serde_json::json!(origin.to_array());
 				inputs["height"] = serde_json::json!(height);
 				probes.push(Probe { label: label.clone(), position: origin.into(), inputs });
-				runs.push(Run { label, environment: dark(), camera: down(origin, half * 2.6) });
+				runs.push(Run { label, environment: dark(), camera: above(origin, half * 2.6, 40.0) });
 			}
 		}
 	}
@@ -1788,7 +1756,7 @@ pub fn light_knife_edge() -> Experiment {
 		inputs["board"] = serde_json::json!(board);
 		inputs["look"] = serde_json::json!(look);
 		probes.push(Probe { label: label.clone(), position: (origin + Vec3::X * look).into(), inputs });
-		runs.push(Run { label, environment: dark(), camera: down(origin + Vec3::X * look, 10.0) });
+		runs.push(Run { label, environment: dark(), camera: above(origin + Vec3::X * look, 10.0, 40.0) });
 	}
 	Experiment { name: "light-knife-edge".into(), model, probes, runs }
 }
@@ -1861,16 +1829,7 @@ pub fn light_graze_pairs() -> Experiment {
 				None if which > 0 => second.unwrap_or(part),
 				None => part,
 			};
-			model.child(
-				holder,
-				InstanceBuilder::new(light.class)
-					.with_name(light.class)
-					.with_property("Brightness", light.brightness)
-					.with_property("Range", light.range)
-					.with_property("Color", Color3::new(light.color[0], light.color[1], light.color[2]))
-					.with_property("Shadows", light.shadows)
-					.with_property("Enabled", true),
-			);
+			model.child(holder, light_instance(light));
 		}
 		probes.push(Probe { label: label.into(), position: origin.into(), inputs: serde_json::json!({"origin": origin.to_array(), "height": 3.0, "lights": lights.iter().map(light_inputs).collect::<Vec<_>>()}) });
 		let height = if label.starts_with("single") { 90.0 } else { 62.0 };

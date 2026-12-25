@@ -1,8 +1,6 @@
 //! Persistent live-frame GPU scene fast path (`LiveGpuCache`), O(dirty) transform-only part
 //! patching, incremental bit-exact framing bounds, zero-alloc effect signature check, and
 //! conservative frustum pre-filtering for particle simulation.
-//!
-//! Gated by `gpu_scene::enabled()` (`R_OBJECT_GPU_SCENE=0` restores full per-frame `prepare_geometry`).
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -15,7 +13,7 @@ use glam::{Affine3A, Mat4, Vec3, Vec3A};
 use parking_lot::Mutex;
 
 use super::culling::{Bounds, Frustum, hollow_in};
-use super::gpu_scene::{self, GpuScene, InstanceSlot, SlotBounds};
+use super::gpu_scene::GpuScene;
 use super::highlights::PreparedHighlights;
 use super::ids::IdPipelines;
 use super::{
@@ -77,9 +75,6 @@ impl CachedHighlights {
 		prepared
 	}
 }
-
-/// Hold window for permanent/stand-in asset failures on live views (matches `resources::FAILURE_TTL`).
-const LIVE_RETRY_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The groups of the emitters that read one texture, by their detail's and warp's textures.
 type ParticleGroupEntries = Vec<(Option<String>, Option<String>, particles::ParticleGroup)>;
@@ -401,15 +396,6 @@ impl FastEffectBindings {
 			}
 		}
 
-		let find_reason = |path: &str, fallback: &str| -> String {
-			let prefix = format!("{path}: ");
-			bindings
-				.missing
-				.iter()
-				.find_map(|line| line.strip_prefix(&prefix).map(str::to_string))
-				.unwrap_or_else(|| fallback.to_string())
-		};
-
 		for (emitter, group) in scene.particles.iter().zip(&bindings.particles) {
 			fast.particle_missing.push(!group.reasons.is_empty());
 			let (detail, warp) = emitter.layer_textures();
@@ -423,10 +409,8 @@ impl FastEffectBindings {
 			}
 		}
 		for (beam, group) in scene.beams.iter().zip(&bindings.beams) {
-			let reason = if group.is_none() {
-				beam.texture.as_ref().map(|_| find_reason(&beam.path, "missing beam texture (not drawn)"))
-			} else if let Some(loaded_map) = loaded_by_uri {
-				beam.texture.as_deref().map(str::to_string).and_then(|key| loaded_map.get(&key)).and_then(|t| t.stand_in.as_deref().map(str::to_string))
+			let reason = if let Some(loaded_map) = loaded_by_uri {
+				beam.texture.as_deref().and_then(|key| loaded_map.get(key)).and_then(|t| t.stand_in.as_deref().map(str::to_string))
 			} else {
 				None
 			};
@@ -440,10 +424,8 @@ impl FastEffectBindings {
 			}
 		}
 		for (trail, group) in scene.trails.iter().zip(&bindings.trails) {
-			let reason = if group.is_none() {
-				trail.texture.as_ref().map(|_| find_reason(&trail.path, "missing trail texture (not drawn)"))
-			} else if let Some(loaded_map) = loaded_by_uri {
-				trail.texture.as_deref().map(str::to_string).and_then(|key| loaded_map.get(&key)).and_then(|t| t.stand_in.as_deref().map(str::to_string))
+			let reason = if let Some(loaded_map) = loaded_by_uri {
+				trail.texture.as_deref().and_then(|key| loaded_map.get(key)).and_then(|t| t.stand_in.as_deref().map(str::to_string))
 			} else {
 				None
 			};
@@ -730,11 +712,6 @@ fn can_fast_patch_transparency_from_old(old_transparency: f32, new: &Part, prev:
 		&& crate::scene::casts_shadow(old_transparency) == crate::scene::casts_shadow(new.transparency)
 }
 
-#[inline]
-fn can_fast_patch_transparency(old: &Part, new: &Part, prev: &prepared::PreparedPart, viewport: bool, flag: u8) -> bool {
-	can_fast_patch_transparency_from_old(old.transparency, new, prev, viewport, flag)
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PartDiff {
 	Same,
@@ -896,7 +873,6 @@ pub(super) struct LiveGpuCache {
 	pub last_materials: crate::scene::Materials,
 	pub last_neon_share: f32,
 	pub last_viewport: bool,
-	pub last_surface_maps: bool,
 	pub last_play: bool,
 	pub offline_view: bool,
 	pub retry: Option<prepared::Retry>,
@@ -916,28 +892,12 @@ pub(super) struct LiveGpuCache {
 	pub offsets: Vec<(u32, u32)>,
 	pub bounds_cache: BoundsCache,
 	pub maps_ready: bool,
-	pub maps_levels_version: u64,
 	pub(super) grid: Option<Box<super::LiveGrid>>,
 	pub last_grid_sun: Option<Vec3>,
 	pub last_global_shadows: bool,
 	pub any_organic: bool,
 	pub any_detail_lobe: bool,
 	pub any_missing: bool,
-}
-
-#[inline]
-fn slot_from_draw(draw: &DrawItem, inst: &InstanceData, skinned: bool) -> (InstanceSlot, SlotBounds) {
-	let flags = gpu_scene::draw_flags(draw, skinned);
-	let (center, extent) = draw.drawn_bounds.center_extent();
-	let radius = extent.length();
-	let mesh_id = (Arc::as_ptr(&draw.mesh) as usize >> 4) as u32;
-	let material_id = (Arc::as_ptr(&draw.material) as usize >> 4) as u32;
-	let slot = InstanceSlot::from_instance(inst, material_id, mesh_id, flags, draw.instance, radius);
-	let bounds = SlotBounds {
-		center_radius: [center.x, center.y, center.z, radius],
-		extent_pad: [extent.x, extent.y, extent.z, 0.0],
-	};
-	(slot, bounds)
 }
 
 impl LiveGpuCache {
@@ -973,14 +933,6 @@ impl LiveGpuCache {
 		gpu_scene.clusters.rebuild(&mut instances);
 		gpu_scene.dirty_instances.mark_range(0..instances.len());
 		let instance_buffer = gpu_scene.sync_instances(gpu, &instances);
-		for (draw_idx, draw) in geometry.draws.iter().enumerate() {
-			let inst = &instances[draw.instance as usize];
-			let part_idx = geometry.draw_parts[draw_idx] as usize;
-			let skinned = scene.parts.get(part_idx).is_some_and(|p| p.skeleton.is_some());
-			let (slot, bounds) = slot_from_draw(draw, inst, skinned);
-			gpu_scene.write_slot(draw_idx, slot, bounds);
-		}
-		gpu_scene.truncate_slots(geometry.draws.len());
 		let no_lights = gpu.device.create_buffer(&wgpu::BufferDescriptor {
 			label: Some("gpu_scene no lights"),
 			size: std::mem::size_of::<LightData>() as u64,
@@ -994,9 +946,8 @@ impl LiveGpuCache {
 		let any_organic = geometry.parts.iter().any(|p| p.organic);
 		let any_detail_lobe = !scene.materials.use_2022 && instances.iter().any(|inst| inst.lobe[2] > 0.0);
 		let any_missing = had_failures.iter().any(|&f| f);
-		let live_retry = (any_missing && retry.is_none() && !offline_view).then(|| (Instant::now() + LIVE_RETRY_WINDOW, dropped_failures));
+		let live_retry = (any_missing && retry.is_none() && !offline_view).then(|| (Instant::now() + resources::FAILURE_TTL, dropped_failures));
 		let bounds_cache = BoundsCache::from_scene(scene, &drawn);
-		let last_surface_maps = geometry.surface_maps.is_some();
 		let geometry = Arc::new(geometry);
 		let prev_highlight_parts: Vec<usize> = scene.highlights.iter().flat_map(|h| h.parts.iter().copied()).collect();
 		let skinned_cache: Vec<Option<CachedSkin>> = (0..scene.parts.len()).map(|_| None).collect();
@@ -1016,7 +967,6 @@ impl LiveGpuCache {
 			last_materials: scene.materials.clone(),
 			last_neon_share: neon_share,
 			last_viewport: scene.environment.viewport.is_some(),
-			last_surface_maps,
 			last_play: scene.play,
 			offline_view,
 			retry,
@@ -1036,7 +986,6 @@ impl LiveGpuCache {
 			offsets,
 			bounds_cache,
 			maps_ready,
-			maps_levels_version: resources::levels_version(),
 			grid: None,
 			last_grid_sun,
 			last_global_shadows: scene.environment.global_shadows,
@@ -1123,22 +1072,14 @@ fn patch_part_transform_in_place(
 					gdraw.runs.clone_from(&draw.runs);
 				}
 			}
-			let (slot, sbounds) = slot_from_draw(gdraw, &instances[gdraw.instance as usize], false);
-			gpu_scene.write_slot(global_d, slot, sbounds);
 		}
 	}
 
 	if tiling_changed {
-		let mut decal_iter = part.decals.iter();
-		for (local_i, inst) in prev.instances.iter_mut().enumerate() {
-			if inst.flags[1] & TEX_DECAL == 0 {
-				continue;
-			}
-			let Some(decal) = decal_iter.next() else {
-				break;
-			};
-			// (a file mesh's Texture does not tile)
-			if let Some(t) = decal.tiling.as_ref().filter(|_| inst.flags[1] & TEX_DECAL_TILED != 0) {
+		// (the part's decals' instances in their order, each tiled one drawn tiled: can_fast_patch_tiling)
+		let decal_insts = prev.instances.iter_mut().enumerate().filter(|(_, inst)| inst.flags[1] & TEX_DECAL != 0);
+		for ((local_i, inst), decal) in decal_insts.zip(&part.decals) {
+			if let Some(t) = &decal.tiling {
 				let mesh_uv = (inst.flags[1] & TEX_DECAL_MESH_UV != 0) && (inst.flags[1] & TEX_DECAL_FACE_ONLY == 0);
 				let tiling = super::decal_tiling(part, decal.face, t, mesh_uv);
 				inst.tiling = tiling;
@@ -1157,10 +1098,6 @@ fn patch_part_transform_in_place(
 		instances[first_inst].color[3] = opacity;
 		instances[first_inst].texture[2] = opacity;
 		gpu_scene.dirty_instances.mark(first_inst);
-		if !cframe_changed {
-			let (slot, sbounds) = slot_from_draw(&draws[first_draw], &instances[first_inst], false);
-			gpu_scene.write_slot(first_draw, slot, sbounds);
-		}
 	}
 }
 
@@ -1178,18 +1115,23 @@ pub(super) fn frustum_prepare_particles(
 	if views.is_empty() || scene.particles.is_empty() {
 		return None;
 	}
-	let frustums: Vec<Frustum> = views
+	let frustums = view_frustums(views, bounds);
+	let mut cache = sim_cache.lock();
+	Some(cache.prepare_filtered(&scene.particles, groups, |_idx, emitter| {
+		!emitter_strictly_outside_frustums(emitter, &frustums)
+	}))
+}
+
+/// Each view's frustum, a camera that frames the scene placed by `bounds`.
+fn view_frustums(views: &[ViewRequest], bounds: Option<(Vec3, Vec3)>) -> Vec<Frustum> {
+	views
 		.iter()
 		.map(|view| {
 			let camera = view.camera.place(bounds, view.width.max(1), view.height.max(1));
 			let aspect = view.width.max(1) as f32 / view.height.max(1) as f32;
 			Frustum::new(camera.view_projection(aspect))
 		})
-		.collect();
-	let mut cache = sim_cache.lock();
-	Some(cache.prepare_filtered(&scene.particles, groups, |_idx, emitter| {
-		!emitter_strictly_outside_frustums(emitter, &frustums)
-	}))
+		.collect()
 }
 
 #[inline]
@@ -1299,8 +1241,8 @@ impl Renderer {
 	/// Fast O(dirty) live geometry preparation backed by [`LiveGpuCache`] and [`GpuScene`].
 	/// Handles transform-only updates, tiled-`Texture` offset updates, full per-part re-preparation,
 	/// and incremental part-count changes (spawn/despawn) without falling back to whole-scene
-	/// preparation. Returns `Ok(None)` only on first frame, offline-mode flip, context change,
-	/// new surface-map introduction, or `R_OBJECT_GPU_SCENE=0`.
+	/// preparation. Returns `Ok(None)` only on first frame, offline-mode flip, context change or
+	/// new surface-map introduction.
 	#[allow(clippy::too_many_arguments)]
 	pub(super) fn prepare_live_fast(
 		&self,
@@ -1312,15 +1254,12 @@ impl Renderer {
 		defer_maps: bool,
 		clip: &ClipKept,
 	) -> Result<Option<Arc<prepared::PreparedGeometry>>> {
-		if !clip.live_gpu || !gpu_scene::enabled() {
+		if !clip.live_gpu {
 			return Ok(None);
 		}
 		let Some(mut cache) = clip.live_cache.lock().take() else {
 			return Ok(None);
 		};
-		static PROFILE_GEOM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-		let profile = *PROFILE_GEOM.get_or_init(|| std::env::var_os("R_OBJECT_PROFILE_GEOMETRY").is_some());
-		let started = Instant::now();
 		let offline_view = self.assets.is_offline_view();
 		if clip.maps.refresh() {
 			if clip.maps.retry_geometry() {
@@ -1420,7 +1359,6 @@ impl Renderer {
 		let surface_maps_present = cache.geometry.surface_maps.is_some();
 		if cache.last_neon_share.to_bits() != neon_share.to_bits()
 			|| cache.last_viewport != viewport
-			|| cache.last_surface_maps != surface_maps_present
 			|| cache.last_play != scene.play
 			|| cache.last_materials != scene.materials
 		{
@@ -1437,7 +1375,6 @@ impl Renderer {
 		let mut local_filler_touched = false;
 		let mut layout_changed = !same_len;
 
-		let mut deferred_skinned_count = 0usize;
 		let explicit_frustums_cell: std::cell::OnceCell<Option<Vec<Frustum>>> = std::cell::OnceCell::new();
 		let explicit_frustums = || -> Option<&[Frustum]> {
 			explicit_frustums_cell
@@ -1445,16 +1382,7 @@ impl Renderer {
 					if !views.is_empty()
 						&& views.iter().all(|v| matches!(v.camera, super::camera::CameraSpec::LookAt { .. } | super::camera::CameraSpec::CFrame { .. }))
 					{
-						Some(
-							views
-								.iter()
-								.map(|view| {
-									let camera = view.camera.place(None, view.width.max(1), view.height.max(1));
-									let aspect = view.width.max(1) as f32 / view.height.max(1) as f32;
-									Frustum::new(camera.view_projection(aspect))
-								})
-								.collect(),
-						)
+						Some(view_frustums(views, None))
 					} else {
 						None
 					}
@@ -1573,7 +1501,6 @@ impl Renderer {
 			if any_new_surface && !surface_maps_present {
 				return Ok(None);
 			}
-			let looked_up = Instant::now();
 
 			// Zero-dirty super fast path!
 			stats.any_missing |= cache.any_missing;
@@ -1590,13 +1517,6 @@ impl Renderer {
 				}
 				let geometry = cache.geometry.clone();
 				*clip.live_cache.lock() = Some(cache);
-				if profile {
-					let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
-					eprintln!(
-						"profile: geometry split lookup {:.2}, loads and parts 0.00, maps 0.00, buffers 0.00, grid 0.00, rest 0.00 (gpu_scene 0 dirty)",
-						ms(looked_up - started)
-					);
-				}
 				return Ok(Some(geometry));
 			}
 
@@ -1629,7 +1549,7 @@ impl Renderer {
 					if let Some(edit) = edit {
 						edit.old_transparency.is_some_and(|old_t| can_fast_patch_transparency_from_old(old_t, new_part, prev_part, viewport, flag_at(&cache.prev_flags, pos)))
 					} else if live_edits.is_none() {
-						can_fast_patch_transparency(&cache.prev_parts[pos], new_part, prev_part, viewport, flag_at(&cache.prev_flags, pos))
+						can_fast_patch_transparency_from_old(cache.prev_parts[pos].transparency, new_part, prev_part, viewport, flag_at(&cache.prev_flags, pos))
 					} else {
 						false
 					}
@@ -1678,7 +1598,6 @@ impl Renderer {
 							if live_edits.is_none() {
 								cache.prev_parts[pos] = new_part.clone();
 							}
-							deferred_skinned_count += 1;
 						} else {
 							cache.skin_deferred[pos] = false;
 							skinned_patches.push((pos, cframe));
@@ -1716,7 +1635,6 @@ impl Renderer {
 				cache.any_skin_deferred = still_deferred;
 			}
 		}
-		let looked_up = Instant::now();
 		stats.any_missing |= cache.any_missing;
 
 		// Take ownership of previous geometry vectors with ZERO clones when strong_count == 1.
@@ -1911,8 +1829,6 @@ impl Renderer {
 		// material resolution, texture loading, or full prepare_part. Remote live parts use per-part
 		// `CachedSkin` with persistent scratch buffers and trimmed LOD0 GPU uploads (zero cache locks,
 		// zero heap allocs, zero cross-core scratch bouncing).
-		let mut cached_skinned_count = 0usize;
-		let mut fallback_skinned_count = 0usize;
 		if !skinned_patches.is_empty() {
 			let mut cached_jobs: Vec<(usize, bool)> = Vec::new();
 			let mut fallback_jobs: Vec<(usize, bool)> = Vec::new();
@@ -1963,8 +1879,6 @@ impl Renderer {
 				}
 				cached_jobs.push((pos, cframe_changed));
 			}
-			cached_skinned_count = cached_jobs.len();
-			fallback_skinned_count = fallback_jobs.len();
 
 			// Helper to commit a posed mesh back onto `parts[pos]`, `draws[fd]`, and `cache.gpu_scene`.
 			let keep_prev_parts = live_edits.is_none();
@@ -2026,8 +1940,6 @@ impl Renderer {
 				draws[fd].center = sort_center;
 				draws[fd].drawn_bounds = drawn_bounds;
 				draws[fd].hollow = hollow;
-				let (slot, sbounds) = slot_from_draw(&draws[fd], &cache_instances[fi], true);
-				cache_gpu_scene.write_slot(fd, slot, sbounds);
 				// The pose can move the drawn centre even when the pivot stays put.
 				if prepared::draw_group(prep) != old_group {
 					crossings.push((pos, old_group));
@@ -2085,24 +1997,8 @@ impl Renderer {
 							}
 							let up_ns = t_up.elapsed().as_nanos() as u64;
 							self.record_live_skin_stats(skin_ns, up_ns, bytes_len);
-							let bind = &cached.bind;
-							let mesh = Arc::new(super::GpuMesh {
-								vertex_buffer: cached.vertex_buffer.clone(),
-								index_buffer: bind.index_buffer.clone(),
-								lods: bind.lods.clone(),
-								high_quality: bind.high_quality,
-								bounds: bind.bounds,
-								drawn: drawn.unwrap_or(bind.drawn),
-								lod_bounds: None,
-								hollow: (Vec3::ZERO, 0.0),
-								shadow_clusters: Arc::from([]),
-								bind: Some(bind.vertex_buffer.clone()),
-								decal_faces: None,
-								vertex_alpha: bind.vertex_alpha,
-								bytes: (cached.scratch_verts.len() * std::mem::size_of::<super::geometry::Vertex>()) as u64,
-								proof: resources::StampProof::Remote,
-								_pooled: None,
-							});
+							let posed_bytes = (cached.scratch_verts.len() * std::mem::size_of::<super::geometry::Vertex>()) as u64;
+							let mesh = Arc::new(super::skinning::posed_copy(&cached.bind, cached.vertex_buffer.clone(), posed_bytes, drawn, resources::StampProof::Remote, None));
 							cached.pose = Some(pose);
 							cached.mesh = Some(mesh.clone());
 							Some(mesh)
@@ -2265,13 +2161,7 @@ impl Renderer {
 				}));
 				material_missing.push(missing);
 			}
-			for material in &keys {
-				for (uri, usage) in material.key.textures() {
-					if let Ok(tex) = self.load_texture_in(uri, usage, stand_ins) {
-						preloaded.lock().push(tex);
-					}
-				}
-			}
+			// (asked for here: prepare_part asks for a decal's image only once the part's mesh and the decal's own maps are in)
 			for &pos in &full_reprepare {
 				let part = &scene.parts[pos];
 				if !part.shadow_only {
@@ -2325,17 +2215,9 @@ impl Renderer {
 						cache.gpu_scene.dirty_instances.mark(gi);
 						dirty_inst_indices.push(gi);
 					}
-					let skinned = scene.parts[pos].skeleton.is_some();
 					for (local_d, item) in new_part.draws.iter().enumerate() {
-						let mut placed_item = item.clone();
-						placed_item.instance += first_inst;
-						if placed_item.decal {
-							placed_item.decal_order.0 += first_draw;
-						}
 						let gd = fd + local_d;
-						let (slot, sbounds) = slot_from_draw(&placed_item, &cache.instances[placed_item.instance as usize], skinned);
-						cache.gpu_scene.write_slot(gd, slot, sbounds);
-						draws[gd] = placed_item;
+						draws[gd] = prepared::placed(item, first_inst, fd);
 						new_draw_indices.push(gd);
 					}
 					part_draws[pos] = new_part.main.map(|(main, idx)| (main + first_inst, idx + fd));
@@ -2363,7 +2245,7 @@ impl Renderer {
 				let after = self.failures(offline_view);
 				let before = prepared::Failures { retried: None, dropped: dropped_before };
 				cache.retry = prepared::Retry::of(before, after);
-				cache.live_retry = (cache.retry.is_none() && !offline_view).then(|| (Instant::now() + LIVE_RETRY_WINDOW, after.dropped));
+				cache.live_retry = (cache.retry.is_none() && !offline_view).then(|| (Instant::now() + resources::FAILURE_TTL, after.dropped));
 			}
 			// (a live frame draws what fit: ClipKept::live)
 			if !clip.room_degrades
@@ -2391,7 +2273,6 @@ impl Renderer {
 			}
 		}
 		cache.has_flags = has_flags_now;
-		let parts_at = Instant::now();
 
 		// 3. Rebuild the flat layout when counts or draw order changed.
 		layout_changed = layout_changed || crossings.into_iter().any(|(pos, old)| !prepared::fits_draw_slot(&parts, &draw_parts, pos, cache.offsets[pos].1, old));
@@ -2405,14 +2286,6 @@ impl Renderer {
 			cache.offsets = laid.offsets;
 			cache.gpu_scene.clusters.rebuild(&mut cache.instances);
 			cache.gpu_scene.dirty_instances.mark_range(0..cache.instances.len());
-			for (draw_idx, draw) in draws.iter().enumerate() {
-				let inst = &cache.instances[draw.instance as usize];
-				let p_idx = draw_parts[draw_idx] as usize;
-				let skinned = scene.parts.get(p_idx).is_some_and(|p| p.skeleton.is_some());
-				let (slot, sbounds) = slot_from_draw(draw, inst, skinned);
-				cache.gpu_scene.write_slot(draw_idx, slot, sbounds);
-			}
-			cache.gpu_scene.truncate_slots(draws.len());
 			if cache.maps_ready {
 				// Reused parts already have resident base-0 maps (immutable once held); only check newly prepared parts' draws.
 				new_draw_indices.clear();
@@ -2421,8 +2294,6 @@ impl Renderer {
 					let count = parts[pos].draws.len();
 					new_draw_indices.extend(first_draw..first_draw + count);
 				}
-			} else {
-				cache.maps_ready = false;
 			}
 		} else if !dirty_inst_indices.is_empty() {
 			cache.gpu_scene.clusters.update_dirty(&mut cache.instances, &dirty_inst_indices, &mut cache.gpu_scene.dirty_instances);
@@ -2441,7 +2312,6 @@ impl Renderer {
 		} else {
 			cache.bounds_cache.update_dirty(scene, &cache.drawn, &bounds_dirty)
 		};
-		let bounds_at = Instant::now();
 		if !defer_maps {
 			if !cache.maps_ready {
 				// `ClipKept::live()` (`whole_maps == true`) always loads textures whole and never uses
@@ -2459,7 +2329,6 @@ impl Renderer {
 					// (a frame the GPU has no room for leaves them at the levels they hold, read again next frame)
 					if whole.is_empty() || self.read_maps(&whole, scene, stats, clip.room_degrades)? {
 						cache.maps_ready = true;
-						cache.maps_levels_version = resources::levels_version();
 					}
 				}
 			} else if !new_draw_indices.is_empty() {
@@ -2470,23 +2339,15 @@ impl Renderer {
 					.filter(|map| map.id != 0 && map.held().is_none_or(|held| held.base > 0) && seen.insert(map.id))
 					.map(|map| (map, 0))
 					.collect();
-				if !whole.is_empty() {
-					if self.read_maps(&whole, scene, stats, clip.room_degrades)? {
-						cache.maps_levels_version = resources::levels_version();
-					} else {
-						// (every map not whole read again next frame)
-						cache.maps_ready = false;
-					}
+				if !whole.is_empty() && !self.read_maps(&whole, scene, stats, clip.room_degrades)? {
+					// (every map not whole read again next frame)
+					cache.maps_ready = false;
 				}
 			}
 		}
-		let maps_at = Instant::now();
 
 		// 6. Sync dirty ranges to the persistent `InstanceData` GPU storage buffer.
-		// Compact `InstanceSlot`/`SlotBounds` remain synchronized on CPU with dirty bits ready for
-		// WP-X2 GPU culling (`GpuScene::sync_slots`), avoiding redundant GPU writes until consumed.
 		let instance_buffer = cache.gpu_scene.sync_instances(&self.gpu, &cache.instances);
-		let buffers_at = Instant::now();
 
 		// 7. Light grid: skip completely when no dirty part is a lightgrid filler and sun/global_shadows unchanged.
 		let light_grid_start = Instant::now();
@@ -2548,25 +2409,6 @@ impl Renderer {
 		});
 		cache.geometry = prepared_geom.clone();
 		*clip.live_cache.lock() = Some(cache);
-		if profile {
-			let ms = |from: Instant, to: Instant| (to - from).as_secs_f64() * 1000.0;
-			eprintln!(
-				"profile: geometry split lookup {:.2}, loads and parts {:.2}, bounds {:.2}, maps {:.2}, buffers {:.2}, grid {:.2}, rest {:.2} (gpu_scene {} fast, {} skin_c/{} skin_def/{} skin_fb, {} full, len_chg={})",
-				ms(started, looked_up),
-				ms(looked_up, parts_at),
-				ms(parts_at, bounds_at),
-				ms(bounds_at, maps_at),
-				ms(maps_at, buffers_at),
-				stats.light_grid_ms,
-				(Instant::now() - buffers_at).as_secs_f64() * 1000.0 - stats.light_grid_ms,
-				fast_patches.len(),
-				cached_skinned_count,
-				deferred_skinned_count,
-				fallback_skinned_count,
-				full_reprepare.len(),
-				!same_len,
-			);
-		}
 		Ok(Some(prepared_geom))
 	}
 }
@@ -2575,7 +2417,8 @@ impl Renderer {
 mod tests {
 	use super::*;
 	use crate::render::fixture_state::FixtureState;
-	use crate::scene::{Geometry, Part, Scene};
+	use crate::render::lightgrid::tests::block;
+	use crate::scene::{Part, Scene};
 
 	/// A particle keeps the Speed it was emitted with, so a live view draws one sent into it from outside also once a script has set its
 	/// emitter's Speed to 0: 60 studs left of the view, sent right at 60 studs/s, in its middle after a second.
@@ -2644,34 +2487,7 @@ mod tests {
 			lo + (hi - lo) * u
 		}
 		let make_part = |pos: Vec3, size: Vec3| {
-			Arc::new(Part {
-				path: "P".into(),
-				class: "Part".into(),
-				cframe: Affine3A::from_translation(pos),
-				size,
-				geometry: Geometry::Block,
-				color: Vec3::ONE,
-				material: 256,
-				material_variant: String::new(),
-				transparency: 0.0,
-				reflectance: 0.0,
-				cast_shadow: true,
-				shadow_only: false,
-				double_sided: false,
-				texture: None,
-				vertex_color: Vec3::ONE,
-				surface_appearance: None,
-				decals: Vec::new(),
-				surfaces: [0; 6],
-				skeleton: None,
-				body_part: None,
-				composite: None,
-				in_character: false,
-				seed: 1,
-				collision: None,
-				adorned: None,
-				referent: None,
-			})
+			Arc::new(Part { path: "P".into(), cframe: Affine3A::from_translation(pos), size, seed: 1, ..block(Vec3::ZERO, Vec3::ONE) })
 		};
 		let n = 64usize;
 		let mut scene = Scene::default();
@@ -2712,9 +2528,6 @@ mod tests {
 	fn live_decal_runs_follow_the_projection_box() {
 		use crate::scene::build::{ModelBuilder, PartSpec};
 
-		if !gpu_scene::enabled() {
-			return;
-		}
 		let state = FixtureState::new("live-decal-runs");
 		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
 		let renderer = Renderer::new(crate::render::test_gpu(), assets).unwrap();
@@ -2765,9 +2578,6 @@ mod tests {
 		use rbx_dom_weak::InstanceBuilder;
 		use rbx_dom_weak::types::{Color3, ContentId, Enum};
 
-		if !gpu_scene::enabled() {
-			return;
-		}
 		let state = FixtureState::new("live-mesh-sort");
 		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
 		let renderer = Renderer::new(crate::render::test_gpu(), assets).expect("a renderer");
@@ -2802,9 +2612,6 @@ mod tests {
 		use crate::scene::build::{ModelBuilder, PartSpec};
 		use crate::scene::{LivePartEdit, LiveSceneEdits};
 
-		if !gpu_scene::enabled() {
-			return;
-		}
 		let state = FixtureState::new("live-cell-order");
 		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
 		let renderer = Renderer::new(crate::render::test_gpu(), assets).expect("a renderer");
@@ -2860,11 +2667,6 @@ mod tests {
 				assert_eq!(cache.offsets, fresh.offsets);
 				assert_eq!(cache.geometry.draw_parts, fresh.draw_parts);
 				assert_eq!(cache.geometry.part_draws, fresh.part_draws);
-				for (i, draw) in fresh.draws.iter().enumerate() {
-					let (slot, bounds) = slot_from_draw(draw, &fresh.instances[draw.instance as usize], false);
-					assert_eq!(cache.gpu_scene.slots[i], slot);
-					assert_eq!(cache.gpu_scene.bounds[i], bounds);
-				}
 				let rgb = &images[0].rgba[(32 * 64 + 32) * 4..][..3];
 				let delta = i16::from(rgb[0]) - i16::from(rgb[2]);
 				assert!(if x >= 128.0 { delta > 40 } else { delta < -40 }, "recorded {recorded}, x {x}: {rgb:?}");
@@ -2917,34 +2719,7 @@ mod tests {
 		make_tex("fx_b.tex", fx_uri_b, [80, 220, 255, 255], [200, 255, 255, 200]);
 
 		let make_part = |name: &str, pos: Vec3, size: Vec3, color: Vec3, transparency: f32, material: u32| {
-			Arc::new(Part {
-				path: format!("Workspace.{name}"),
-				class: "Part".into(),
-				cframe: Affine3A::from_translation(pos),
-				size,
-				geometry: Geometry::Block,
-				color,
-				material,
-				material_variant: String::new(),
-				transparency,
-				reflectance: 0.0,
-				cast_shadow: true,
-				shadow_only: false,
-				double_sided: false,
-				texture: None,
-				vertex_color: Vec3::ONE,
-				surface_appearance: None,
-				decals: Vec::new(),
-				surfaces: [0; 6],
-				skeleton: None,
-				body_part: None,
-				composite: None,
-				in_character: false,
-				seed: 7,
-				collision: None,
-				adorned: None,
-				referent: None,
-			})
+			Arc::new(Part { path: format!("Workspace.{name}"), cframe: Affine3A::from_translation(pos), size, color, material, transparency, seed: 7, ..block(Vec3::ZERO, Vec3::ONE) })
 		};
 
 		for scene_live in [false, true] {
@@ -2984,41 +2759,15 @@ mod tests {
 				cframe: Affine3A::from_translation(pos),
 				size: Vec3::splat(2.0),
 				attachment: false,
-				enabled: true,
 				rate: 20.0,
 				lifetime: (1.0, 1.0),
 				speed: (2.0, 3.0),
 				spread_angle: glam::Vec2::new(10.0, 10.0),
-				acceleration: Vec3::ZERO,
-				drag: 0.0,
-				velocity_inheritance: 0.0,
-				locked_to_part: false,
-				emission_direction: 1,
-				shape: 0,
-				shape_in_out: 0,
-				shape_style: 0,
-				shape_partial: 1.0,
-				rotation: (0.0, 0.0),
-				rot_speed: (0.0, 0.0),
-				size_keys: vec![(0.0, 1.0, 0.0), (1.0, 1.0, 0.0)],
-				squash: vec![(0.0, 0.0, 0.0), (1.0, 0.0, 0.0)],
 				transparency: vec![(0.0, 0.0, 0.0), (1.0, 1.0, 0.0)],
 				color: vec![(0.0, Vec3::ONE), (1.0, Vec3::ONE)],
-				light_emission: 0.0,
 				light_influence: 1.0,
-				brightness: 1.0,
 				texture: tex.map(str::to_string),
-				orientation: 0,
-				z_offset: 0.0,
-				time_scale: 1.0,
-				flipbook_layout: 0,
-				flipbook_mode: 0,
-				flipbook_framerate: (1.0, 1.0),
-				flipbook_start_random: false,
 				flipbook_blend_frames: false,
-				flipbook_size: (1, 1),
-				bursts: Vec::new(),
-				referent: None,
 				births: Some(std::sync::Arc::new(std::collections::VecDeque::from([Birth {
 					at: 0.0,
 					born: 0.0,
@@ -3031,19 +2780,8 @@ mod tests {
 					index: 0,
 				}]))),
 				clocks: (0.25, 0.25),
-				follow: None,
 				seed: 42,
-				emit_count: None,
-				mount: None,
-				cap: crate::scene::particles::EMISSION_CAP,
-				linear: false,
-				white_share: 0.0,
-				size_seconds: None,
-				alpha_ramp: (0.0, 0.0),
-				spin_texture: false,
-				wind: Vec3::ZERO,
-				layers: None,
-				born_with: None,
+				..particles::tests::emitter()
 			};
 			// One visible textured emitter, one far behind the camera, and one visible Beam whose texture cycles.
 			scene.particles.push(make_emitter("Workspace.VisibleFx", Vec3::new(0.0, 3.0, 0.0), Some(fx_uri_a)));
@@ -3276,8 +3014,8 @@ mod tests {
 	}
 
 	/// A kept view whose parts move every frame keeps its GPU-driven draws' caches at what the scene draws: a part prepared
-	/// again (a new id each frame it moves) forgets its old id's draw records and occluder. Kept (`R_OBJECT_KEEP_REPLACED_DRAWS=1`),
-	/// they grow by every moving part's draws a frame, as they did without bound in a live session.
+	/// again (a new id each frame it moves) forgets its old id's draw records and occluder, which
+	/// would grow by every moving part's draws a frame.
 	#[test]
 	fn moving_parts_leave_the_draw_caches_at_the_scenes_size() {
 		use super::super::{CameraSpec, ClipKept, Renderer, ViewRequest};
@@ -3292,64 +3030,27 @@ mod tests {
 			return;
 		}
 		let part = |name: String, pos: Vec3| {
-			Arc::new(Part {
-				path: format!("Workspace.{name}"),
-				class: "Part".into(),
-				cframe: Affine3A::from_translation(pos),
-				size: Vec3::splat(2.0),
-				geometry: Geometry::Block,
-				color: Vec3::new(0.8, 0.3, 0.2),
-				material: 256,
-				material_variant: String::new(),
-				transparency: 0.0,
-				reflectance: 0.0,
-				cast_shadow: true,
-				shadow_only: false,
-				double_sided: false,
-				texture: None,
-				vertex_color: Vec3::ONE,
-				surface_appearance: None,
-				decals: Vec::new(),
-				surfaces: [0; 6],
-				skeleton: None,
-				body_part: None,
-				composite: None,
-				in_character: false,
-				seed: 7,
-				collision: None,
-				adorned: None,
-				referent: None,
-			})
+			Arc::new(Part { path: format!("Workspace.{name}"), cframe: Affine3A::from_translation(pos), size: Vec3::splat(2.0), color: Vec3::new(0.8, 0.3, 0.2), seed: 7, ..block(Vec3::ZERO, Vec3::ONE) })
 		};
 		let views = [ViewRequest { width: 64, height: 36, camera: CameraSpec::LookAt { eye: [14.0, 11.0, -14.0], target: [0.0, 1.5, 0.0], fov: 65.0 }, ..Default::default() }];
 		let movers = 8;
-		let frames = 90;
-		let run = |keep: bool| {
-			super::super::keep_replaced_draws(keep);
-			let mut scene = Scene { live: true, play: true, ..Default::default() };
-			scene.parts.push(Arc::new(Part { size: Vec3::new(40.0, 2.0, 40.0), ..(*part("Floor".into(), Vec3::new(0.0, -1.0, 0.0))).clone() }));
-			for i in 0..movers {
-				scene.parts.push(part(format!("Mover{i}"), Vec3::new(i as f32 * 2.0 - 8.0, 2.0, 0.0)));
+		let mut scene = Scene { live: true, play: true, ..Default::default() };
+		scene.parts.push(Arc::new(Part { size: Vec3::new(40.0, 2.0, 40.0), ..(*part("Floor".into(), Vec3::new(0.0, -1.0, 0.0))).clone() }));
+		for i in 0..movers {
+			scene.parts.push(part(format!("Mover{i}"), Vec3::new(i as f32 * 2.0 - 8.0, 2.0, 0.0)));
+		}
+		let kept = ClipKept::live();
+		// (the most it held: a texture's residency changing, as other tests' loads do, clears the cache at any frame)
+		let mut most = 0;
+		for frame in 0..90 {
+			for (i, mover) in scene.parts.iter_mut().enumerate().skip(1) {
+				// Exercise both unchanged ranges and swaps across the floor's cell boundary.
+				let shift = if frame % 4 < 2 { 0.0 } else { 8.0 };
+				Arc::make_mut(mover).cframe = Affine3A::from_translation(Vec3::new(i as f32 * 2.0 - 8.0 + shift, 2.0 + frame as f32 * 0.05, 0.0));
 			}
-			let kept = ClipKept::live();
-			// (the most it held: a texture's residency changing, as other tests' loads do, clears the cache at any frame)
-			let mut most = 0;
-			for frame in 0..frames {
-				for (i, mover) in scene.parts.iter_mut().enumerate().skip(1) {
-					// Exercise both unchanged ranges and swaps across the floor's cell boundary.
-					let shift = if frame % 4 < 2 { 0.0 } else { 8.0 };
-					Arc::make_mut(mover).cframe = Affine3A::from_translation(Vec3::new(i as f32 * 2.0 - 8.0 + shift, 2.0 + frame as f32 * 0.05, 0.0));
-				}
-				renderer.render_kept(&scene, &views, &kept).expect("a frame");
-				most = most.max(kept.indirect.cache_lens().0);
-			}
-			most
-		};
-		let kept = run(true);
-		let forgotten = run(false);
-		super::super::keep_replaced_draws(false);
-		eprintln!("draw cache over {frames} frames of {movers} moving parts, at most: kept {kept} records, forgotten {forgotten}");
-		assert!(forgotten <= (movers + 1) * 4, "the cache holds the scene's draws, not every frame's ({forgotten} records)");
-		assert!(kept > forgotten * 4, "kept: the cache grows by the moving parts' draws each frame ({kept} records)");
+			renderer.render_kept(&scene, &views, &kept).expect("a frame");
+			most = most.max(kept.indirect.cache_lens().0);
+		}
+		assert!(most <= (movers + 1) * 4, "the cache holds the scene's draws, not every frame's ({most} records)");
 	}
 }

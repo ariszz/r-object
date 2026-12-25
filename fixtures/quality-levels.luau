@@ -63,8 +63,16 @@ return function(Context)
 	local function Shadow(Point)
 		return Point - Sun * (Point.Y / Sun.Y)
 	end
+	-- a camera looking along the sun's bearing (towards it), 26 degrees down: the sun's glare on a floor's
+	-- parts lies near the view's middle
+	local Ahead = Vector3.new(Sun.X, 0, Sun.Z).Unit
+	local Down = math.rad(26)
+	local Back = (-Ahead * math.cos(Down) + Vector3.new(0, math.sin(Down), 0))
+	-- one on the side away from the sun
+	local Toward = (Vector3.new(Sun.Z, 0, -Sun.X).Unit - Sun).Unit
 
 	local GREY = Color3.fromRGB(163, 162, 165)
+	local WHITE, PALE = Color3.fromRGB(230, 230, 230), Color3.fromRGB(200, 200, 200)
 	local function Block(Name, Size, Position, Colour, Material, Parent)
 		local Part = Instance.new("Part")
 		Part.Name = Name
@@ -118,6 +126,12 @@ return function(Context)
 	local DARK = With(DAY, { Brightness = 0, Ambient = Color3.fromRGB(25, 25, 25), OutdoorAmbient = Color3.fromRGB(25, 25, 25),
 		EnvironmentDiffuseScale = 0, EnvironmentSpecularScale = 0 })
 	local BLACK = With(DARK, { Ambient = Color3.new(0, 0, 0), OutdoorAmbient = Color3.new(0, 0, 0), Sky = "dark" })
+	-- the sky alone, its diffuse light and its specular (no sun, no flat ambient)
+	local SKY = With(DAY, { Brightness = 0, Ambient = Color3.new(0, 0, 0), OutdoorAmbient = Color3.new(0, 0, 0) })
+	-- (a view given 6 s: the client's grid follows a focus moved hundreds of studs within a few)
+	local function Settled(Lighting)
+		return With(Lighting, { Settle = 6 })
+	end
 
 	local Captures = {}
 	local After = {}
@@ -601,15 +615,8 @@ return function(Context)
 		end
 		Sample("floor-near", Vector3.new(-12, 0, 0))
 		Sample("floor-glare", Vector3.new(0, 0, 0))
-		-- the camera looks along the sun's bearing (towards it), 26 degrees down: the sun's glare on the
-		-- plates lies near the view's middle
-		local Ahead = Vector3.new(Sun.X, 0, Sun.Z).Unit
-		local Down = math.rad(26)
-		local Back = (-Ahead * math.cos(Down) + Vector3.new(0, math.sin(Down), 0))
 		local Near = Camera(Back * 30, Vector3.new(0, 0, 0), 70)
 		local Far = Camera(Back * 520, Vector3.new(0, 0, 0), 7)
-		-- the sky alone, its diffuse light and its specular (no sun, no flat ambient)
-		local SKY = With(DAY, { Brightness = 0, Ambient = Color3.new(0, 0, 0), OutdoorAmbient = Color3.new(0, 0, 0) })
 		Capture("shading-day-near", DAY, Near)
 		Capture("shading-day-far", DAY, Far)
 		Capture("shading-sun-near", SUN_ONLY, Near)
@@ -623,7 +630,6 @@ return function(Context)
 		-- MeshPart card and a SpecialMesh card on the glare's line, and a block, ball, cylinder, wedge and a
 		-- block with a SpecialMesh sphere behind them, to tell which kinds of part a level lights by vertex
 		Block("Floor", Vector3.new(200, 1, 200), Vector3.new(0, -0.5, 0), Color3.fromRGB(120, 120, 120))
-		local WHITE = Color3.fromRGB(230, 230, 230)
 		for Index, Width in { 1, 2, 4, 8 } do
 			local Position = Vector3.new(0, 0.1, -20 + (Index - 1) * 8)
 			Block(`Plate{Width}`, Vector3.new(Width, 0.2, Width), Position, WHITE)
@@ -676,10 +682,6 @@ return function(Context)
 			Sample(`{Spec[1]}-top`, Position + Vector3.new(0.4, 1.9, 0))
 			Sample(`{Spec[1]}-side`, Position + Vector3.new(1.9, 0.4, 0))
 		end
-		local Ahead = Vector3.new(Sun.X, 0, Sun.Z).Unit
-		local Down = math.rad(26)
-		local Back = (-Ahead * math.cos(Down) + Vector3.new(0, math.sin(Down), 0))
-		local SKY = With(DAY, { Brightness = 0, Ambient = Color3.new(0, 0, 0), OutdoorAmbient = Color3.new(0, 0, 0) })
 		Capture("kinds-sun", SUN_ONLY, Camera(Back * 30, Vector3.new(0, 0, 0), 70))
 		Capture("kinds-sky", SKY, Camera(Back * 30, Vector3.new(0, 0, 0), 70))
 		Capture("kinds-day", DAY, Camera(Back * 30, Vector3.new(0, 0, 0), 70))
@@ -702,7 +704,6 @@ return function(Context)
 		-- wedge, in a grid across the sun so no part stands in another's voxel shadow; and a ball, a block and a plate
 		-- in a 24-stud block's shadow. Seen from between the side away from the sun and across it (both sides of the
 		-- balls), from 70 studs (within every level's shadow maps from 12) and 700 (past them at every level)
-		local WHITE = Color3.fromRGB(230, 230, 230)
 		local Ahead = Vector3.new(Sun.X, 0, Sun.Z).Unit
 		local Across = Vector3.new(Ahead.Z, 0, -Ahead.X)
 		local Up = Sun:Cross(Across).Unit
@@ -792,8 +793,6 @@ return function(Context)
 		-- 4-stud white balls in the middles of 64-stud cells of the world ((32, 32, 32) and its neighbours along X, Y and
 		-- Z) and one across a cell's corner (64, 64, 64), seen from the side away from the sun: which focus positions
 		-- leave a ball's far side the light it takes far from the focus
-		local WHITE = Color3.fromRGB(230, 230, 230)
-		local Toward = (Vector3.new(Sun.Z, 0, -Sun.X).Unit - Sun).Unit
 		for _, Spec in { { "c", Vector3.new(32, 32, 32) }, { "x", Vector3.new(96, 32, 32) }, { "y", Vector3.new(32, 96, 32) }, { "z", Vector3.new(32, 32, 96) }, { "k", Vector3.new(64, 64, 64) } } do
 			local Ball = Block(`Ball-{Spec[1]}`, Vector3.new(4, 4, 4), Spec[2], WHITE)
 			Ball.Shape = Enum.PartType.Ball
@@ -835,8 +834,6 @@ return function(Context)
 		-- each with one other part farther along X (none, a like ball, a Plastic block, a Neon block, a half transparent
 		-- block, a MeshPart card, a ball across X = 128, a ball over Y = 64, a 40-stud bar from X 100 to 140, an
 		-- unanchored ball); seen from the side away from the sun
-		local WHITE = Color3.fromRGB(230, 230, 230)
-		local Toward = (Vector3.new(Sun.Z, 0, -Sun.X).Unit - Sun).Unit
 		local Others = { "none", "ball", "plastic", "neon", "glass", "mesh", "acrossx", "overy", "bar", "loose" }
 		for Index, Kind in Others do
 			local Z = 256 * (Index - 1) + 32
@@ -879,7 +876,6 @@ return function(Context)
 		-- studs apart (white, grey, black and a white MeshPart quad, which fills no voxel), each with upright walls
 		-- facing away from the sun and across it, balls 2 to 32 studs up and plates facing down 3 to 16 studs up,
 		-- in a row across the sun, seen from low on the side away from the sun
-		local WHITE = Color3.fromRGB(230, 230, 230)
 		local Ahead = Vector3.new(Sun.X, 0, Sun.Z).Unit
 		local Across = Vector3.new(Ahead.Z, 0, -Ahead.X)
 		local Floors = { { "white", WHITE }, { "grey", Color3.fromRGB(120, 120, 120) }, { "black", Color3.new(0, 0, 0) }, { "mesh", WHITE } }
@@ -948,10 +944,9 @@ return function(Context)
 		-- standing on the floor, plates, slabs and blocks floating 8 studs up, and blocks and walls whose faces turned from
 		-- the sun (+X) are read up their height; seen straight down from far (past every level's shadow maps) under the sun
 		-- 26 and 70 degrees up, straight overhead and 45 degrees up along X, and from the side away from the sun
-		local WHITE = Color3.fromRGB(200, 200, 200)
 		local function Cell(Name, Corner, Size, Floor, Shape)
 			-- a box by its minimum corner (on the 4-stud voxels when the corner and size are multiples of 4)
-			local Part = Block(Name, Size, Corner + Size / 2, WHITE)
+			local Part = Block(Name, Size, Corner + Size / 2, PALE)
 			if Shape then
 				Part.Shape = Shape
 			end
@@ -961,7 +956,7 @@ return function(Context)
 		local function Plain(Name, Middle, Size, Kind)
 			-- a floor as a Part 1 stud thick (its top at y 0) or the install's quad (no voxels)
 			if Kind == "part" then
-				Block(Name, Vector3.new(Size.X, 1, Size.Y), Middle - Vector3.new(0, 0.5, 0), WHITE)
+				Block(Name, Vector3.new(Size.X, 1, Size.Y), Middle - Vector3.new(0, 0.5, 0), PALE)
 				return
 			end
 			pcall(function()
@@ -969,7 +964,7 @@ return function(Context)
 				Part.Name = Name
 				Part.Anchored = true
 				Part.Material = Enum.Material.SmoothPlastic
-				Part.Color = WHITE
+				Part.Color = PALE
 				Part.Size = Vector3.new(Size.X, Size.Y, 0.001)
 				Part.CFrame = CFrame.new(Middle) * CFrame.Angles(-math.pi / 2, 0, 0) * CFrame.new(-Size.X / 2, -Size.Y / 2, 0)
 				Part.Parent = Root
@@ -995,12 +990,12 @@ return function(Context)
 			Cell(`{A}-p4`, At(-140, 0, -36), Vector3.new(4, 0.2, 4))
 			Cell(`{A}-p8`, At(-80, 0, -36), Vector3.new(8, 0.2, 8))
 			Cell(`{A}-p16`, At(-20, 0, -40), Vector3.new(16, 0.2, 16))
-			Block(`{A}-p5`, Vector3.new(5, 0.4, 5), At(44, 0.2, -32), WHITE)
+			Block(`{A}-p5`, Vector3.new(5, 0.4, 5), At(44, 0.2, -32), PALE)
 			Sample(`{A}-p5`, At(44, 0.4, -32))
 			local Ahead = Vector3.new(Sun.X, 0, Sun.Z).Unit
 			for _, Sheet in { { "w8", 8, 110 }, { "w24", 24, 180 } } do
 				local Position = At(Sheet[3], 4, -32)
-				Block(`{A}-{Sheet[1]}`, Vector3.new(Sheet[2], 8, 0.2), CFrame.lookAt(Position, Position - Ahead), WHITE)
+				Block(`{A}-{Sheet[1]}`, Vector3.new(Sheet[2], 8, 0.2), CFrame.lookAt(Position, Position - Ahead), PALE)
 				for _, H in { 1, 3, 5, 7 } do
 					Sample(`{A}-{Sheet[1]}-{H}`, At(Sheet[3], H, -32) - Ahead * 0.1, -Ahead)
 				end
@@ -1020,7 +1015,7 @@ return function(Context)
 				local Zo = -96 + (Index - 1) * 32 + Off
 				-- the walls' middles in the middle of a voxel's column (x 262), the blocks' far faces at x 264 (+ Off)
 				local X = if Thick < Size then 262 - Thick / 2 else 264 - Thick + Off
-				Block(`{A}-{Name}`, Vector3.new(Thick, Size, Size), At(X + Thick / 2, Size / 2, Zo + Size / 2), WHITE)
+				Block(`{A}-{Name}`, Vector3.new(Thick, Size, Size), At(X + Thick / 2, Size / 2, Zo + Size / 2), PALE)
 				for H = 1, Size - 1, 2 do
 					Sample(`{A}-{Name}-{H}`, At(X + Thick + 0.05, H, Zo + Size / 2), Vector3.new(1, 0, 0))
 				end
@@ -1036,10 +1031,7 @@ return function(Context)
 				far = { Eye = Faces + Vector3.new(700, 40, 0), Target = Faces, Fov = 9, Focus = "target" },
 			}
 		end
-		-- grouped by sun (each view given 6 s: the client's grid follows a focus moved hundreds of studs within a few)
-		local function Settled(Lighting)
-			return With(Lighting, { Settle = 6 })
-		end
+		-- grouped by sun
 		local SUN = Settled(SUN_ONLY)
 		local HIGH = Settled(With(SUN_ONLY, { ClockTime = 13 }))
 		for _, A in { "p", "m" } do
@@ -1068,8 +1060,7 @@ return function(Context)
 		-- the voxel sun's field across the sun's path: bars, slabs and walls 32 studs long along Z on a 1-stud Part floor,
 		-- each cut through its middle by an upright MeshPart quad facing +Z (which fills no voxel), so the quad shows the
 		-- field in X and Y behind the caster; two rows 160 studs apart, the sun 26 degrees up, 70 up and 60 up towards +Z
-		local WHITE = Color3.fromRGB(200, 200, 200)
-		Block("Floor", Vector3.new(600, 1, 320), Vector3.new(220, -0.5, -80), WHITE)
+		Block("Floor", Vector3.new(600, 1, 320), Vector3.new(220, -0.5, -80), PALE)
 		local Rows = {
 			{ 0, { { "a1", 0, 16, 4, 4 }, { "a2", 80, 16, 8, 8 }, { "a3", 160, 16, 16, 1 }, { "a4", 240, 0, 4, 4 }, { "a5", 320, 0, 8, 8 }, { "a6", 400, 0, 16, 16 } } },
 			{ -160, { { "b1", 1.9, 0, 0.2, 8 }, { "b2", 81.5, 0, 1, 8 }, { "b3", 161, 0, 2, 8 }, { "b4", 240, 8, 16, 0.2 }, { "b5", 320, 8, 4, 4 }, { "b6", 400, 16, 16, 4 } } },
@@ -1080,7 +1071,7 @@ return function(Context)
 			for _, Spec in Row[2] do
 				-- name, minimum X, bottom, width along X, height; 32 long along Z through the row's plane
 				local Size = Vector3.new(Spec[4], Spec[5], 32)
-				Block(`sl-{Spec[1]}`, Size, Vector3.new(Spec[2], Spec[3], Z - 16) + Size / 2, WHITE)
+				Block(`sl-{Spec[1]}`, Size, Vector3.new(Spec[2], Spec[3], Z - 16) + Size / 2, PALE)
 				Sample(`sl-{Spec[1]}`, Vector3.new(Spec[2] + Spec[4] / 2, Spec[3] + Spec[5] / 2, Z), Vector3.new(0, 0, 1))
 			end
 			pcall(function()
@@ -1088,7 +1079,7 @@ return function(Context)
 				Part.Name = `Screen{Z}`
 				Part.Anchored = true
 				Part.Material = Enum.Material.SmoothPlastic
-				Part.Color = WHITE
+				Part.Color = PALE
 				Part.Size = Vector3.new(480, 48, 0.001)
 				Part.CFrame = CFrame.new(-20, 0, Z)
 				Part.Parent = Root
@@ -1099,9 +1090,6 @@ return function(Context)
 				table.insert(Views, { Tag = `sl{Z == 0 and "a" or "b"}{Index + 1}`, View = { Eye = Middle + Vector3.new(0, 0, 110), Target = Middle, Fov = 50, Focus = "target" } })
 			end
 		end
-		local function Settled(Lighting)
-			return With(Lighting, { Settle = 6 })
-		end
 		for _, Arm in { { "sun", SUN_ONLY }, { "high", With(SUN_ONLY, { ClockTime = 13 }) }, { "z60", With(SUN_ONLY, { ClockTime = 12, GeographicLatitude = 53.5 }) } } do
 			for _, View in Views do
 				Capture(`{View.Tag}-{Arm[1]}`, Settled(Arm[2]), View.View)
@@ -1111,18 +1099,17 @@ return function(Context)
 		-- where a client draws the light grid round Camera.Focus: 8-stud blocks every 64 studs along X and along Z on a
 		-- floor 1,280 studs across, and blocks on 64-stud platforms 48 to 240 studs up; seen straight down from 1,500 studs
 		-- with the focus moved in steps along each axis, under the sun alone and under OutdoorAmbient alone
-		local WHITE = Color3.fromRGB(200, 200, 200)
-		Block("Floor", Vector3.new(1280, 1, 1280), Vector3.new(0, -0.5, 0), WHITE)
+		Block("Floor", Vector3.new(1280, 1, 1280), Vector3.new(0, -0.5, 0), PALE)
 		for Step = -9, 9 do
-			Block(`rx{Step}`, Vector3.new(8, 8, 8), Vector3.new(64 * Step + 4, 4, 4), WHITE)
+			Block(`rx{Step}`, Vector3.new(8, 8, 8), Vector3.new(64 * Step + 4, 4, 4), PALE)
 			if Step ~= 0 then
-				Block(`rz{Step}`, Vector3.new(8, 8, 8), Vector3.new(4, 4, 64 * Step + 4), WHITE)
+				Block(`rz{Step}`, Vector3.new(8, 8, 8), Vector3.new(4, 4, 64 * Step + 4), PALE)
 			end
 		end
 		for Index, Height in { 48, 96, 144, 192, 240 } do
 			local X = -448 + 128 * (Index - 1)
-			Block(`deck{Height}`, Vector3.new(64, 1, 64), Vector3.new(X + 32, Height - 0.5, -320), WHITE)
-			Block(`ry{Height}`, Vector3.new(8, 8, 8), Vector3.new(X + 20, Height + 4, -300), WHITE)
+			Block(`deck{Height}`, Vector3.new(64, 1, 64), Vector3.new(X + 32, Height - 0.5, -320), PALE)
+			Block(`ry{Height}`, Vector3.new(8, 8, 8), Vector3.new(X + 20, Height + 4, -300), PALE)
 		end
 		local function Top(Focus)
 			return { Eye = Vector3.new(0, 1500, 60), Target = Vector3.new(0, 0, 0), Fov = 50, FocusAt = Focus }

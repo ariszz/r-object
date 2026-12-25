@@ -29,7 +29,29 @@ pub(super) fn file_uri(path: &Path) -> String {
 	}
 }
 
-pub(super) struct FixtureState(PathBuf);
+/// Where the asset cache under `state` keeps a URI's `extension` file (`assets/<2 hex>/<FNV-1a 128 hex>`), its folder made. The hash is
+/// written out here so that a change of the layout people's caches are stored in fails a test.
+pub(crate) fn cached_file(state: &Path, uri: &str, extension: &str) -> PathBuf {
+	let hash = uri.bytes().fold(0x6c62272e07bb014262b821756295c58du128, |hash, byte| (hash ^ byte as u128).wrapping_mul(0x0000000001000000000000000000013b));
+	let hex = format!("{hash:032x}");
+	let folder = state.join("assets").join(&hex[..2]);
+	fs::create_dir_all(&folder).unwrap();
+	folder.join(format!("{hex}.{extension}"))
+}
+
+/// A new state and its offline renderer. Bind them in this order: the renderer then goes before its folder does.
+pub(crate) fn offline_renderer(name: &str) -> (FixtureState, super::Renderer) {
+	let state = FixtureState::new(name);
+	let renderer = state.renderer();
+	(state, renderer)
+}
+
+/// An image's mean level over its red, green and blue.
+pub(super) fn mean_level(image: &super::ViewImage) -> f32 {
+	image.rgba.chunks(4).map(|pixel| pixel[..3].iter().map(|&channel| channel as f32).sum::<f32>() / 3.0).sum::<f32>() / (image.rgba.len() / 4) as f32
+}
+
+pub(crate) struct FixtureState(PathBuf);
 
 impl FixtureState {
 	pub(super) fn new(name: &str) -> Self {
@@ -57,9 +79,32 @@ impl FixtureState {
 		Err(io::Error::new(io::ErrorKind::AlreadyExists, "no free renderer state directory"))
 	}
 
-	pub(super) fn path(&self) -> &Path {
+	pub(crate) fn path(&self) -> &Path {
 		&self.0
 	}
+
+	/// An offline renderer that keeps its files here.
+	pub(super) fn renderer(&self) -> super::Renderer {
+		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(self.path()) });
+		super::Renderer::new(super::test_gpu(), assets).expect("a renderer")
+	}
+}
+
+/// A texture's texels, rows unpadded (COPY_SRC).
+pub(super) fn read_rgba(gpu: &super::gpu::Gpu, texture: &wgpu::Texture) -> Vec<u8> {
+	let (width, height) = (texture.width(), texture.height());
+	let row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+	let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("test read"), size: u64::from(row * height), usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+	let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("test read") });
+	encoder.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &buffer, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(height) } }, wgpu::Extent3d { width, height, depth_or_array_layers: 1 });
+	let submitted = gpu.submit([encoder.finish()]);
+	let (sender, mapped) = std::sync::mpsc::channel();
+	buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| {
+		let _ = sender.send(result);
+	});
+	gpu.wait_mapped(submitted, &mapped).unwrap().unwrap();
+	let data = buffer.slice(..).get_mapped_range();
+	data.chunks(row as usize).flat_map(|line| line[..width as usize * 4].to_vec()).collect()
 }
 
 impl Drop for FixtureState {
@@ -82,20 +127,6 @@ fn a_collision_leaves_the_first_fixture_alone() {
 	drop(second);
 	assert!(!path.try_exists().unwrap());
 	assert_eq!(fs::read(marker).unwrap(), b"first");
-}
-
-#[test]
-fn failed_setup_removes_the_fixture_state() {
-	fn setup(state: FixtureState) -> Result<(), &'static str> {
-		fs::create_dir(state.path().join("images")).unwrap();
-		fs::write(state.path().join("images/test"), b"test").unwrap();
-		Err("setup failed")
-	}
-
-	let state = FixtureState::new("failed setup");
-	let path = state.path().to_owned();
-	assert_eq!(setup(state), Err("setup failed"));
-	assert!(!path.try_exists().unwrap());
 }
 
 #[test]

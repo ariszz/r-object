@@ -241,15 +241,13 @@ mod memory_guard_tests {
 	#[test]
 	fn floor_and_cap_follow_the_machine_and_the_settings() {
 		// floor defaults to a flat 4 GB in every mode (no stricter beside a game); cap is 40 % with a 6 GB minimum
-		assert_eq!(memory_floor(62 * GIB, None), Some(DEFAULT_MEMORY_FLOOR));
-		assert_eq!(memory_floor(128 * GIB, None), Some(DEFAULT_MEMORY_FLOOR));
-		assert_eq!(memory_floor(16 * GIB, None), Some(4 * GIB));
+		assert_eq!(memory_floor(None), Some(4 * GIB));
 		assert_eq!(memory_cap(62 * GIB, None), Some((62.0 * 0.4 * GIB as f64) as u64));
 		assert_eq!(memory_cap(8 * GIB, None), Some(6 * GIB));
 		// settings in gigabytes, 0 turning each off, anything else ignored
-		assert_eq!(memory_floor(62 * GIB, Some("2.5")), Some((2.5 * GIB as f64) as u64));
-		assert_eq!(memory_floor(62 * GIB, Some("0")), None);
-		assert_eq!(memory_floor(62 * GIB, Some("lots")), Some(DEFAULT_MEMORY_FLOOR));
+		assert_eq!(memory_floor(Some("2.5")), Some((2.5 * GIB as f64) as u64));
+		assert_eq!(memory_floor(Some("0")), None);
+		assert_eq!(memory_floor(Some("lots")), Some(DEFAULT_MEMORY_FLOOR));
 		assert_eq!(memory_cap(62 * GIB, Some(" 10 ")), Some(10 * GIB));
 		assert_eq!(memory_cap(62 * GIB, Some("0")), None);
 		assert_eq!(memory_cap(62 * GIB, Some("lots")), Some((62.0 * 0.4 * GIB as f64) as u64));
@@ -328,7 +326,7 @@ pub const DEFAULT_MEMORY_FLOOR: u64 = 4 << 30;
 
 /// How much memory must be free before a job starts: `R_OBJECT_MEMORY_FLOOR_GB` (0: no floor), else
 /// [`DEFAULT_MEMORY_FLOOR`] (4 GB).
-pub fn memory_floor(_total: u64, setting: Option<&str>) -> Option<u64> {
+pub fn memory_floor(setting: Option<&str>) -> Option<u64> {
 	gigabytes(setting).unwrap_or(Some(DEFAULT_MEMORY_FLOOR))
 }
 
@@ -348,6 +346,24 @@ pub trait Caller {
 	fn gone(&self) -> bool;
 	/// The caller's value of an environment variable that shapes its job.
 	fn setting(&self, name: &str) -> Option<String>;
+}
+
+/// A test's caller: keeps what its job says.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct NoteSink(pub(crate) parking_lot::Mutex<Vec<String>>);
+
+#[cfg(test)]
+impl Caller for NoteSink {
+	fn hear(&self, text: &str) {
+		self.0.lock().push(text.to_string());
+	}
+	fn gone(&self) -> bool {
+		false
+	}
+	fn setting(&self, _name: &str) -> Option<String> {
+		None
+	}
 }
 
 thread_local! {

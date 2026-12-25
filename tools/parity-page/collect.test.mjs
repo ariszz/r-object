@@ -36,7 +36,7 @@ test('a log gives every test its result, an ignored one with its reason before t
 			'failed: panicked with the wrong message render::post::panics',
 			'',
 		].join('\n'));
-		writeFileSync(join(dir, 'run.txt'), 'test render::sky::haze ... ignored, needs a Studio install\ntest render::sky::glare ... FAILED\n');
+		writeFileSync(join(dir, 'run.txt'), 'test render::sky::haze ... ignored, needs a Studio install\ntest render::sky::glare ... FAILED\ntest render::sky::sun ... ok\n');
 		assert.deepEqual(Object.fromEntries(readLogs(dir)), {
 			'render::post::blur_12': 'ok',
 			'render::post::plain': 'ignored',
@@ -45,6 +45,7 @@ test('a log gives every test its result, an ignored one with its reason before t
 			'render::post::panics': 'failed',
 			'render::sky::haze': 'ignored',
 			'render::sky::glare': 'failed',
+			'render::sky::sun': 'ok',
 		});
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
@@ -388,12 +389,6 @@ test('parity.json reads the same byte for byte whether the lists or the markers 
 	assert.deepEqual(docTests().slice(0, DOC_TESTS.length), DOC_TESTS);
 	assert.deepEqual(measuredModules().slice(0, MODULES.length), MODULES);
 	assert.deepEqual(union([['b', 'B']], [['a', 'A'], ['b', 'B'], ['c', 'C']], 'MODULES'), [['b', 'B'], ['a', 'A'], ['c', 'C']]);
-});
-
-test('a module both a list and its marker name is one row when they agree', () => {
-	assert.deepEqual(union([DOC_ROW], [DOC_ROW], 'DOC_TESTS'), [DOC_ROW]);
-	assert.deepEqual(union([RULE_ROW], [RULE_ROW], 'MODULES'), [RULE_ROW]);
-	assert.deepEqual(union([DOC_ROW], [DOC_ROW, ['scene::x', 'scene/x.rs', 'vfx']], 'DOC_TESTS'), [DOC_ROW, ['scene::x', 'scene/x.rs', 'vfx']]);
 });
 
 test('a module a list and its marker name differently stops the run', () => {

@@ -34,7 +34,7 @@ fn mesh_bounds(uri: &str) -> Result<(Vec3, Vec3)> {
 }
 
 /// A builder whose root is a Folder (each case then picks its own container).
-fn folder_root(name: &str) -> ModelBuilder {
+pub(super) fn folder_root(name: &str) -> ModelBuilder {
 	let mut model = ModelBuilder::new(name);
 	if let Some(root) = model.dom.get_by_ref_mut(model.model) {
 		root.class = rbx_dom_weak::ustr("Folder");
@@ -42,7 +42,7 @@ fn folder_root(name: &str) -> ModelBuilder {
 	model
 }
 
-fn lit() -> Environment {
+pub(super) fn lit() -> Environment {
 	Environment {
 		brightness: 2.0,
 		ambient: Vec3::splat(0.35),
@@ -150,7 +150,7 @@ pub fn mesh_origin() -> Result<Experiment> {
 }
 
 /// A Part with a SpecialMesh.
-fn special_part(model: &mut ModelBuilder, name: &str, at: Affine3A, size: Vec3, color: [u8; 3], mesh: InstanceBuilder) -> Ref {
+fn special_part(model: &mut ModelBuilder, name: &str, at: Affine3A, size: Vec3, color: [u8; 3], mesh: InstanceBuilder) {
 	let parent = model.model;
 	let part = model.child(
 		parent,
@@ -163,7 +163,6 @@ fn special_part(model: &mut ModelBuilder, name: &str, at: Affine3A, size: Vec3, 
 			.with_property("Anchored", true),
 	);
 	model.child(part, mesh);
-	part
 }
 
 fn file_mesh(uri: &str, scale: Vec3, offset: Vec3) -> InstanceBuilder {

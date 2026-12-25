@@ -4,7 +4,7 @@ hand, faces with their own colour and transparency, head shapes, BodyColors at t
 and knees, body parts of other materials, and under other light. One property changes against a fixed rig where it
 can, so a failure points at that property."""
 
-from kit import KEPT_AT_TEXTURED, c3, camera, case, cf, e, floor, inst, lighting, part, rgb, rng, textured, v3
+from kit import KEPT_AT_TEXTURED, SKIN, c3, camera, case, cf, e, floor, inst, lighting, part, rgb, rng, textured, v3
 
 TITLE = "Avatars: clothing, accessories, faces, poses"
 ORDER = 27
@@ -21,8 +21,6 @@ LEGS = {"R6": camera((0, 1.2, -4.5), (0, 1.1, 0), 40), "R15": camera((0, 1.4, -4
 T = "rbxasset://textures/"
 GRID16, GRID4, GRAD, EDITOR, SHEET = T + "grid16.png", T + "grid4.png", T + "gradient.png", \
 	T + "AvatarEditorImages/AvatarEditor.png", T + "AvatarEditorImages/Sheet.png"
-SKIN = [["HeadColor3", c3(0.96, 0.8, 0.6)], ["TorsoColor3", c3(0.05, 0.4, 0.75)], ["LeftArmColor3", c3(0.96, 0.8, 0.6)],
-	["RightArmColor3", c3(0.96, 0.8, 0.6)], ["LeftLegColor3", c3(0.2, 0.25, 0.3)], ["RightLegColor3", c3(0.2, 0.25, 0.3)]]
 PARTS = ("HeadColor3", "TorsoColor3", "LeftArmColor3", "RightArmColor3", "LeftLegColor3", "RightLegColor3")
 
 

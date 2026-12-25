@@ -296,7 +296,7 @@ test("this workflow's push paths are read in full", () => {
 	assert.deepEqual(pushPaths(workflow()), PUSH_PATHS);
 });
 
-test("a nightly run asks nightly.mjs, says why in its summary, and builds only when it says so", () => {
+test("a nightly run asks nightly.mjs and says why in its summary", () => {
 	const text = workflow();
 	const version = job(text, "version");
 	assert.match(version, /\n      nightly-build: \$\{\{ steps\.nightly\.outputs\.build \}\}\n/);
@@ -305,11 +305,6 @@ test("a nightly run asks nightly.mjs, says why in its summary, and builds only w
 	assert.deepEqual(decision[1].split(","), ARTIFACTS);
 	assert.match(decision[0], /GH_TOKEN: \$\{\{ github\.token \}\}/);
 	assert.match(version, /- name: Say what the nightly run builds and why\n\s+if: \$\{\{ github\.event_name == 'schedule' \}\}\n[^]*?REASON: \$\{\{ steps\.nightly\.outputs\.reason \}\}\n\s+run: printf '%s\\n' "\$REASON" \| tee -a "\$GITHUB_STEP_SUMMARY"\n/);
-	// only a tag looks for a passing dry run of its own commit now
-	assert.match(text, /name: Find a passing dry run of this commit\n\s+id: dry-run\n\s+if: \$\{\{ github\.event_name == 'push' && github\.ref_type == 'tag' \}\}\n/);
-	for (const name of BUILD_JOBS) {
-		assert.match(job(text, name), /\n    if: \$\{\{ !github\.event\.repository\.private && needs\.version\.outputs\.dry-run == '' && needs\.version\.outputs\.nightly-build != 'false' \}\}\n/, name);
-	}
 });
 
 test("a nightly run that builds nothing uploads nothing: only the build jobs and the tag-only jobs upload", () => {

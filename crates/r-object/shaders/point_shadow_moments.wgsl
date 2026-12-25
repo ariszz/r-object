@@ -10,10 +10,8 @@ const POINT_SHADOW_WARP: f32 = 5.54;
 const TILE_W: u32 = 32u;
 const TILE_H: u32 = 64u;
 const STEP_Y: u32 = 4u;
-// the blur's reach each way in moment texels this pass takes (render::point_light_moments draws a face
-// whose reach is longer with the fragment passes), the row buffer's width TILE_W + 2 POINT_SHADOW_MAX_REACH
-// and the ring's rows, at least 2 POINT_SHADOW_MAX_REACH + 1 + STEP_Y
-const POINT_SHADOW_MAX_REACH: i32 = 8;
+// a blur reaches at most 8 moment texels each way (point_shadow_reach): the row buffer's width is TILE_W + 2 x 8,
+// the ring's rows at least 2 x 8 + 1 + STEP_Y
 const MAX_SRC_W: u32 = 48u;
 const RING_H: u32 = 24u;
 
@@ -92,8 +90,8 @@ fn cs_point_shadow_moments(
 	let face = faces[wg_id.z];
 	let moment_size_i = i32(face.layers.y);
 	let out_layer = i32(face.layers.w);
-	let reach = min(point_shadow_reach(face.params.w, 0), POINT_SHADOW_MAX_REACH);
-	let reach_down = min(point_shadow_reach(face.params.w, 1), POINT_SHADOW_MAX_REACH);
+	let reach = point_shadow_reach(face.params.w, 0);
+	let reach_down = point_shadow_reach(face.params.w, 1);
 	var weights: array<f32, 9>;
 	var norm = 0.0;
 	var norm_down = 0.0;

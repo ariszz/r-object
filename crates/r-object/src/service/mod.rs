@@ -130,31 +130,6 @@ pub fn build_of(id: &str) -> &str {
 	id.split('+').next().unwrap_or(id)
 }
 
-/// If `build` carries a legacy `+offline` tag (e.g. spawned as a successor by a pre-unification
-/// `--offline` service after a rebuild), returns the unified service build id without that tag.
-fn unified_build_for_legacy_offline(build: &str) -> Option<String> {
-	let mut parts = build.split('+');
-	let base = parts.next()?;
-	let mut had_offline = false;
-	let mut kept = vec![base];
-	for part in parts {
-		if part == "offline" {
-			had_offline = true;
-		} else {
-			kept.push(part);
-		}
-	}
-	had_offline.then(|| kept.join("+"))
-}
-
-/// Whether `build` is a legacy `+offline` service whose unified service is already live and ready.
-fn legacy_offline_superseded(state_dir: &Path, build: &str) -> bool {
-	let Some(unified) = unified_build_for_legacy_offline(build) else {
-		return false;
-	};
-	client::is_live_ready(state_dir, &unified)
-}
-
 fn id_of(build: &str, _offline: bool, environment: impl Iterator<Item = (String, String)>) -> String {
 	let mut id = build.to_string();
 	let mut settings: Vec<(String, String)> = environment.filter(|(name, _)| changes_output(name)).collect();
@@ -369,9 +344,6 @@ const HANDOVER_GRACE: Duration = Duration::from_secs(2);
 /// The least time between two reliefs of a service short of memory while jobs run.
 const RELIEVE_EVERY: Duration = Duration::from_secs(3);
 
-/// How often the service asks r-interface's render service how it is ([`crate::render::r_interface::keep_alive`]).
-const R_INTERFACE_KEEP_ALIVE: Duration = Duration::from_secs(300);
-
 fn unix_now() -> u64 {
 	SystemTime::now().duration_since(UNIX_EPOCH).map(|time| time.as_secs()).unwrap_or(0)
 }
@@ -510,11 +482,7 @@ pub fn serve(options: ServeOptions) -> Result<()> {
 	}
 	let info = ServiceInfo { port, pid: std::process::id(), build: state.build.clone(), started: started_at(), source: options.source.clone(), nonce };
 	let mut successor = Successor::watching(options.source.clone(), &options.state_dir);
-	let mut info_files = vec![build_info_path(&options.state_dir, &info.build)];
-	// Avoid clobbering `service.json` when a legacy `+offline` successor is already superseded by a live unified service.
-	if !legacy_offline_superseded(&options.state_dir, &info.build) {
-		info_files.push(info_path(&options.state_dir));
-	}
+	let info_files = [build_info_path(&options.state_dir, &info.build), info_path(&options.state_dir)];
 	std::fs::create_dir_all(services_dir(&options.state_dir))?;
 	for file in &info_files {
 		output::write_atomic(file, serde_json::to_string_pretty(&info)?.as_bytes())?;
@@ -535,7 +503,6 @@ pub fn serve(options: ServeOptions) -> Result<()> {
 		let workers = workers.clone();
 		let idle = options.idle;
 		std::thread::spawn(move || {
-			let mut kept_r_interface = Instant::now();
 			// the job end whose leftovers were collected
 			let mut collected = None;
 			let quiet_release = quiet_release();
@@ -577,26 +544,9 @@ pub fn serve(options: ServeOptions) -> Result<()> {
 						eprintln!("r-object: {} MB free, under the floor of {} MB: let go of {} MB of caches while jobs run", free >> 20, floor >> 20, freed >> 20);
 					}
 				}
-				// r-interface's render service is kept up while this one has jobs, never by a quiet or dormant one: a
-				// keep-alive is a request, and r-interface held 409 MB for as long as r-object lived
-				if kept_r_interface.elapsed() > R_INTERFACE_KEEP_ALIVE {
-					kept_r_interface = Instant::now();
-					if state.running.load(Ordering::SeqCst) > 0 || since_job < quiet_release {
-						crate::render::r_interface::keep_alive();
-					}
-				}
 				// idle means no jobs (a status poller must not keep it up); a recent request still holds it for the job it precedes
 				let quiet = state.last_activity.lock().elapsed();
 				let running = state.running.load(Ordering::SeqCst);
-				// A legacy `+offline` successor spawned by an older service retires once the unified service is live.
-				if running == 0
-					&& !state.shutting_down.load(Ordering::SeqCst)
-					&& state.started.elapsed() >= Duration::from_secs(2)
-					&& legacy_offline_superseded(&state.state_dir, &state.build)
-				{
-					eprintln!("r-object: unified service for {} is already up; retiring legacy offline service", build_of(&state.build));
-					state.shutting_down.store(true, Ordering::SeqCst);
-				}
 				// handed over: a client that asked this one's health a moment before still sends its job here
 				let leaving = state.shutting_down.load(Ordering::SeqCst) && (!state.handed_over.load(Ordering::SeqCst) || quiet > HANDOVER_GRACE);
 				// no job running, and none waiting its turn or being read on a job thread
@@ -952,8 +902,7 @@ impl Lender for Alone {
 /// limit has room: the first on this thread, which holds the request's place among the job threads
 /// already, the others on helper threads lent from the same limit ([`Workers`]) while it has room and
 /// nothing that came before waits for it, else on this thread in turn. A `/batch` of a hundred jobs so
-/// runs at most `R_OBJECT_SERVICE_JOBS` of them at once, beside the other requests' jobs, where it started
-/// a thread for each before: a hundred loads, draws and encodes side by side whatever the limit said.
+/// runs at most `R_OBJECT_SERVICE_JOBS` of them at once, beside the other requests' jobs.
 /// It never waits for a thread it holds itself: with no helper to be had, its own thread runs every
 /// job. The results in the jobs' order; `None` for a job that panicked.
 #[doc(hidden)]
@@ -1306,11 +1255,7 @@ fn warm_up(state: &State) {
 	let _reset = Reset(&state.warming);
 	match state.awake() {
 		Ok(awake) => {
-			let (batches, took) = warm::burst(&awake.renderer.gpu, &awake.warmer, || state.running.load(Ordering::SeqCst) > 0 || state.shutting_down.load(Ordering::SeqCst));
-			if std::env::var_os("R_OBJECT_WARM_LOG").is_some() {
-				let times: Vec<String> = batches.iter().map(|batch| format!("{:.1}", batch.as_secs_f64() * 1000.0)).collect();
-				eprintln!("r-object: warm-up {:.0} ms, {} batches (ms): {}", took.as_secs_f64() * 1000.0, batches.len(), times.join(" "));
-			}
+			warm::burst(&awake.renderer.gpu, &awake.warmer, || state.running.load(Ordering::SeqCst) > 0 || state.shutting_down.load(Ordering::SeqCst));
 		}
 		Err(error) => eprintln!("r-object: making the GPU device for a warm-up: {error:#}"),
 	}
@@ -1482,8 +1427,8 @@ mod tests {
 	/// A job request; its answer and the notes heard before it.
 	fn send(port: u16, header: &str, timeout: Duration) -> (Answer, Vec<String>) {
 		let mut heard = Vec::new();
-		let result = http::request_hearing(port, "POST", "/render", header, b"{}", timeout, &mut |note| heard.push(note.to_string()));
-		(result, heard)
+		let result = http::request_hearing_tagged(port, "POST", "/render", header, b"{}", timeout, &mut |note| heard.push(note.to_string()));
+		(result.map(|(status, _, body)| (status, body)), heard)
 	}
 
 	#[test]
@@ -1523,38 +1468,7 @@ mod tests {
 		rbx_binary::to_writer(&mut file, &doc.dom, doc.dom.root().children()).unwrap();
 		drop(file);
 
-		let adapter = GpuAdapter::find().expect("a GPU (or software adapter)");
-		let adapter_info = adapter.adapter.get_info();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig::new(&dir));
-		let state = Arc::new_cyclic(|me| State {
-			me: me.clone(),
-			adapter,
-			adapter_info,
-			assets,
-			awake: RwLock::new(None),
-			waking: Mutex::new(()),
-			wakes: AtomicU64::new(0),
-			wake_ms: AtomicU64::new(0),
-			last_wake: Mutex::new(Instant::now()),
-			scenes: SceneCache::default(),
-			gpu: crate::budget::GpuGate::default(),
-			started: Instant::now(),
-			last_activity: Mutex::new(Instant::now()),
-			last_job: Mutex::new(Instant::now()),
-			running: AtomicU64::new(0),
-			done: AtomicU64::new(0),
-			failed: AtomicU64::new(0),
-			shutting_down: AtomicBool::new(false),
-			build: "test-build".into(),
-			warming: AtomicBool::new(false),
-			state_dir: dir.clone(),
-			offline: false,
-			source: None,
-			idle: Duration::from_secs(60),
-			handed_over: AtomicBool::new(false),
-			nonce: TEST_NONCE.into(),
-			proof: TEST_PROOF.into(),
-		});
+		let state = dormant_state_with(&dir, "test-build", false, false);
 
 		let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
 		let port = listener.local_addr().unwrap().port();
@@ -1688,38 +1602,8 @@ mod tests {
 		let dir = std::env::temp_dir().join(format!("r-object-service-leaving-{}", std::process::id()));
 		let _ = std::fs::remove_dir_all(&dir);
 		std::fs::create_dir_all(&dir).unwrap();
-		let adapter = GpuAdapter::find().expect("a GPU (or software adapter)");
-		let adapter_info = adapter.adapter.get_info();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig::new(&dir));
-		let state = Arc::new_cyclic(|me| State {
-			me: me.clone(),
-			adapter,
-			adapter_info,
-			assets,
-			awake: RwLock::new(None),
-			waking: Mutex::new(()),
-			wakes: AtomicU64::new(0),
-			wake_ms: AtomicU64::new(0),
-			last_wake: Mutex::new(Instant::now()),
-			scenes: SceneCache::default(),
-			gpu: crate::budget::GpuGate::default(),
-			started: Instant::now(),
-			last_activity: Mutex::new(Instant::now()),
-			last_job: Mutex::new(Instant::now()),
-			running: AtomicU64::new(0),
-			done: AtomicU64::new(0),
-			failed: AtomicU64::new(0),
-			shutting_down: AtomicBool::new(true),
-			build: "test-build".into(),
-			warming: AtomicBool::new(false),
-			state_dir: dir.clone(),
-			offline: false,
-			source: None,
-			idle: Duration::from_secs(60),
-			handed_over: AtomicBool::new(false),
-			nonce: TEST_NONCE.into(),
-			proof: TEST_PROOF.into(),
-		});
+		let state = dormant_state_with(&dir, "test-build", false, false);
+		state.shutting_down.store(true, Ordering::SeqCst);
 		let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
 		let port = listener.local_addr().unwrap().port();
 		let server_state = state.clone();
@@ -1800,9 +1684,14 @@ mod tests {
 
 	/// A dormant test service: no device until a job, `build` its build.
 	fn dormant_state(dir: &Path, build: &str) -> Arc<State> {
+		dormant_state_with(dir, build, true, true)
+	}
+
+	/// [`dormant_state`], its assets and the service itself `--offline` or not.
+	fn dormant_state_with(dir: &Path, build: &str, assets_offline: bool, offline: bool) -> Arc<State> {
 		let adapter = GpuAdapter::find().expect("a GPU (or software adapter)");
 		let adapter_info = adapter.adapter.get_info();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(dir) });
+		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: assets_offline, ..r_object_assets::AssetConfig::new(dir) });
 		Arc::new_cyclic(|me| State {
 			me: me.clone(),
 			adapter,
@@ -1825,7 +1714,7 @@ mod tests {
 			build: build.into(),
 			warming: AtomicBool::new(false),
 			state_dir: dir.to_path_buf(),
-			offline: true,
+			offline,
 			source: None,
 			idle: Duration::from_secs(60),
 			handed_over: AtomicBool::new(false),
@@ -1836,8 +1725,7 @@ mod tests {
 
 	/// A `/batch` runs its jobs within the service's job limit, its own place in it included: with two
 	/// job threads, eight jobs of one batch never run more than two at once, and every one is answered
-	/// in its place. (A thread for each started before: all eight counted running while the first made
-	/// the device.)
+	/// in its place.
 	#[test]
 	fn a_batch_runs_within_the_job_limit() {
 		let dir = std::env::temp_dir().join(format!("r-object-service-batch-limit-{}", std::process::id()));
@@ -2026,7 +1914,7 @@ mod tests {
 		});
 		let body = vec![b'{'; 1 << 16];
 		for _ in 0..3 {
-			let (status, answer) = http::request_hearing(port, "POST", "/render", "X-R-Object: 1\r\nX-R-Object-Token: test-proof", &body, Duration::from_secs(10), &mut |_| {}).expect("the refusal is read");
+			let (status, _, answer) = http::request_hearing_tagged(port, "POST", "/render", "X-R-Object: 1\r\nX-R-Object-Token: test-proof", &body, Duration::from_secs(10), &mut |_| {}).expect("the refusal is read");
 			let answer: serde_json::Value = serde_json::from_slice(&answer).unwrap();
 			assert_eq!((status, &answer["busy"]), (503, &serde_json::Value::Bool(true)), "{answer}");
 		}
@@ -2295,38 +2183,7 @@ mod tests {
 		let dir = std::env::temp_dir().join(format!("r-object-service-offline-flag-{}", std::process::id()));
 		let _ = std::fs::remove_dir_all(&dir);
 		std::fs::create_dir_all(&dir).unwrap();
-		let adapter = GpuAdapter::find().expect("a GPU (or software adapter)");
-		let adapter_info = adapter.adapter.get_info();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: false, ..r_object_assets::AssetConfig::new(&dir) });
-		let state = Arc::new_cyclic(|me| State {
-			me: me.clone(),
-			adapter,
-			adapter_info,
-			assets,
-			awake: RwLock::new(None),
-			waking: Mutex::new(()),
-			wakes: AtomicU64::new(0),
-			wake_ms: AtomicU64::new(0),
-			last_wake: Mutex::new(Instant::now()),
-			scenes: SceneCache::default(),
-			gpu: crate::budget::GpuGate::default(),
-			started: Instant::now(),
-			last_activity: Mutex::new(Instant::now()),
-			last_job: Mutex::new(Instant::now()),
-			running: AtomicU64::new(0),
-			done: AtomicU64::new(0),
-			failed: AtomicU64::new(0),
-			shutting_down: AtomicBool::new(false),
-			build: "test-offline-build".into(),
-			warming: AtomicBool::new(false),
-			state_dir: dir.clone(),
-			offline: true,
-			source: None,
-			idle: Duration::from_secs(60),
-			handed_over: AtomicBool::new(false),
-			nonce: TEST_NONCE.into(),
-			proof: TEST_PROOF.into(),
-		});
+		let state = dormant_state_with(&dir, "test-offline-build", false, true);
 		let plain_request = http::Request { method: "POST".into(), path: "/render".into(), headers: vec![("x-r-object".into(), "1".into())], body: Vec::new() };
 		let offline = request_offline(&state, &plain_request);
 		assert!(offline, "service started with offline=true must treat requests without X-R-Object-Offline as offline");
@@ -2335,38 +2192,6 @@ mod tests {
 		assert_eq!(body["offline"], true, "counted must dispatch to the offline renderer when state.offline is true");
 		drop(state);
 		let _ = std::fs::remove_dir_all(&dir);
-	}
-
-	/// A legacy `+offline` successor detects when the unified service for its build is live and ready,
-	/// and does not mistake a shutting-down or unified service as superseded.
-	#[test]
-	fn legacy_offline_successor_detects_live_unified_service() {
-		assert_eq!(unified_build_for_legacy_offline("0.1.0-1-2+offline").as_deref(), Some("0.1.0-1-2"));
-		assert_eq!(unified_build_for_legacy_offline("0.1.0-1-2+deadbeef+offline").as_deref(), Some("0.1.0-1-2+deadbeef"));
-		assert_eq!(unified_build_for_legacy_offline("0.1.0-1-2"), None);
-
-		let state_dir = std::env::temp_dir().join(format!("r-object-legacy-offline-retire-{}", std::process::id()));
-		let _ = std::fs::remove_dir_all(&state_dir);
-		std::fs::create_dir_all(services_dir(&state_dir)).unwrap();
-
-		let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-		let port = listener.local_addr().unwrap().port();
-		let server = std::thread::spawn(move || {
-			for body in [br#"{"ok":true,"shuttingDown":false}"#.as_slice(), br#"{"ok":true,"shuttingDown":true}"#.as_slice()] {
-				let (stream, _) = listener.accept().unwrap();
-				let _ = http::read_request(&stream);
-				let _ = http::write_response(&stream, 200, "application/json", body);
-			}
-		});
-		let info = ServiceInfo { port, pid: std::process::id(), build: "0.1.0-1-2".into(), started: unix_now(), source: None, nonce: String::new() };
-		std::fs::write(build_info_path(&state_dir, &info.build), serde_json::to_string(&info).unwrap()).unwrap();
-
-		assert!(legacy_offline_superseded(&state_dir, "0.1.0-1-2+offline"), "live unified service must supersede legacy +offline");
-		assert!(!legacy_offline_superseded(&state_dir, "0.1.0-1-2"), "unified service must never supersede itself");
-		assert!(!legacy_offline_superseded(&state_dir, "0.1.0-1-2+offline"), "shutting-down unified service must not supersede legacy +offline");
-
-		server.join().unwrap();
-		let _ = std::fs::remove_dir_all(&state_dir);
 	}
 
 	/// Request bodies over the old 64 MiB limit stream cleanly through `http::read_request`, and
@@ -2393,12 +2218,12 @@ mod tests {
 		let mut payload = vec![b'x'; large_len];
 		payload[0] = b'a';
 		payload[large_len - 1] = b'z';
-		let (status, body) = http::request_hearing(port, "POST", "/video", "X-R-Object: 1\r\nX-R-Object-Token: test-proof", &payload, Duration::from_secs(30), &mut |_| {}).expect("65 MiB request must succeed");
+		let (status, _, body) = http::request_hearing_tagged(port, "POST", "/video", "X-R-Object: 1\r\nX-R-Object-Token: test-proof", &payload, Duration::from_secs(30), &mut |_| {}).expect("65 MiB request must succeed");
 		assert_eq!(status, 200);
 		assert_eq!(body, br#"{"ok":true}"#);
 
 		let big_rejected = vec![b'y'; 4 << 20];
-		let (status, body) = http::request_hearing(port, "POST", "/video", "X-R-Object: 1\r\nX-R-Object-Token: test-proof", &big_rejected, Duration::from_secs(10), &mut |_| {}).expect("client must read early refusal response");
+		let (status, _, body) = http::request_hearing_tagged(port, "POST", "/video", "X-R-Object: 1\r\nX-R-Object-Token: test-proof", &big_rejected, Duration::from_secs(10), &mut |_| {}).expect("client must read early refusal response");
 		assert_eq!(status, 413);
 		assert!(String::from_utf8_lossy(&body).contains("refused for test"), "{}", String::from_utf8_lossy(&body));
 		server.join().unwrap();
@@ -2423,38 +2248,7 @@ mod tests {
 		});
 		std::fs::write(&playback_path, playback_json.to_string()).unwrap();
 
-		let adapter = GpuAdapter::find().expect("a GPU (or software adapter)");
-		let adapter_info = adapter.adapter.get_info();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(&dir) });
-		let state = Arc::new_cyclic(|me| State {
-			me: me.clone(),
-			adapter,
-			adapter_info,
-			assets,
-			awake: RwLock::new(None),
-			waking: Mutex::new(()),
-			wakes: AtomicU64::new(0),
-			wake_ms: AtomicU64::new(0),
-			last_wake: Mutex::new(Instant::now()),
-			scenes: SceneCache::default(),
-			gpu: crate::budget::GpuGate::default(),
-			started: Instant::now(),
-			last_activity: Mutex::new(Instant::now()),
-			last_job: Mutex::new(Instant::now()),
-			running: AtomicU64::new(0),
-			done: AtomicU64::new(0),
-			failed: AtomicU64::new(0),
-			shutting_down: AtomicBool::new(false),
-			build: "test-playback-file".into(),
-			warming: AtomicBool::new(false),
-			state_dir: dir.clone(),
-			offline: true,
-			source: None,
-			idle: Duration::from_secs(60),
-			handed_over: AtomicBool::new(false),
-			nonce: TEST_NONCE.into(),
-			proof: TEST_PROOF.into(),
-		});
+		let state = dormant_state(&dir, "test-playback-file");
 
 		let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
 		let port = listener.local_addr().unwrap().port();
@@ -2518,7 +2312,7 @@ mod tests {
 		// 4. An over-limit request body well above Windows' TCP socket buffers (16 MiB against a
 		//    64 KiB server limit) must still return HTTP 413 with a clear refusal naming `playbackFile`.
 		let oversized = vec![b'a'; 16 * 1024 * 1024];
-		let (status, body) = http::request_hearing(port, "POST", "/video", "X-R-Object: 1\r\nX-R-Object-Token: test-proof", &oversized, Duration::from_secs(15), &mut |_| {}).expect("client must read 413 refusal even for 16 MiB body");
+		let (status, _, body) = http::request_hearing_tagged(port, "POST", "/video", "X-R-Object: 1\r\nX-R-Object-Token: test-proof", &oversized, Duration::from_secs(15), &mut |_| {}).expect("client must read 413 refusal even for 16 MiB body");
 		assert_eq!(status, 413, "expected 413 Payload Too Large, got {status}: {}", String::from_utf8_lossy(&body));
 		let refusal: serde_json::Value = serde_json::from_slice(&body).unwrap();
 		let error = refusal["error"].as_str().unwrap_or("");
@@ -2589,38 +2383,7 @@ mod tests {
 		let dir = std::env::temp_dir().join(format!("r-object-quiet-release-{}", std::process::id()));
 		let _ = std::fs::remove_dir_all(&dir);
 		std::fs::create_dir_all(&dir).unwrap();
-		let adapter = GpuAdapter::find().expect("a GPU (or software adapter)");
-		let adapter_info = adapter.adapter.get_info();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(&dir) });
-		let state = Arc::new_cyclic(|me| State {
-			me: me.clone(),
-			adapter,
-			adapter_info,
-			assets,
-			awake: RwLock::new(None),
-			waking: Mutex::new(()),
-			wakes: AtomicU64::new(0),
-			wake_ms: AtomicU64::new(0),
-			last_wake: Mutex::new(Instant::now()),
-			scenes: SceneCache::default(),
-			gpu: crate::budget::GpuGate::default(),
-			started: Instant::now(),
-			last_activity: Mutex::new(Instant::now()),
-			last_job: Mutex::new(Instant::now()),
-			running: AtomicU64::new(0),
-			done: AtomicU64::new(0),
-			failed: AtomicU64::new(0),
-			shutting_down: AtomicBool::new(false),
-			build: "test-quiet-release".into(),
-			warming: AtomicBool::new(false),
-			state_dir: dir.clone(),
-			offline: true,
-			source: None,
-			idle: Duration::from_secs(600),
-			handed_over: AtomicBool::new(false),
-			nonce: TEST_NONCE.into(),
-			proof: TEST_PROOF.into(),
-		});
+		let state = dormant_state(&dir, "test-quiet-release");
 		let awake = state.awake().unwrap();
 		assert_eq!(state.wakes.load(Ordering::SeqCst), 1);
 		// Simulate 5 s idle (before 10 s `R_OBJECT_QUIET_RELEASE`): stays awake.
@@ -2651,38 +2414,7 @@ mod tests {
 		let dir = std::env::temp_dir().join(format!("r-object-shutdown-gen-{}", std::process::id()));
 		let _ = std::fs::remove_dir_all(&dir);
 		std::fs::create_dir_all(&dir).unwrap();
-		let adapter = GpuAdapter::find().expect("a GPU (or software adapter)");
-		let adapter_info = adapter.adapter.get_info();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(&dir) });
-		let state = Arc::new_cyclic(|me| State {
-			me: me.clone(),
-			adapter,
-			adapter_info,
-			assets,
-			awake: RwLock::new(None),
-			waking: Mutex::new(()),
-			wakes: AtomicU64::new(0),
-			wake_ms: AtomicU64::new(0),
-			last_wake: Mutex::new(Instant::now()),
-			scenes: SceneCache::default(),
-			gpu: crate::budget::GpuGate::default(),
-			started: Instant::now(),
-			last_activity: Mutex::new(Instant::now()),
-			last_job: Mutex::new(Instant::now()),
-			running: AtomicU64::new(0),
-			done: AtomicU64::new(0),
-			failed: AtomicU64::new(0),
-			shutting_down: AtomicBool::new(false),
-			build: "test-shutdown-gen".into(),
-			warming: AtomicBool::new(false),
-			state_dir: dir.clone(),
-			offline: true,
-			source: None,
-			idle: Duration::from_secs(60),
-			handed_over: AtomicBool::new(false),
-			nonce: TEST_NONCE.into(),
-			proof: TEST_PROOF.into(),
-		});
+		let state = dormant_state(&dir, "test-shutdown-gen");
 		let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
 		let port = listener.local_addr().unwrap().port();
 		let server_state = state.clone();

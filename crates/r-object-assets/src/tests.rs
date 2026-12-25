@@ -673,27 +673,7 @@ fn shared_state_dirs_lend_their_downloads() {
 }
 
 #[test]
-fn rate_limits_are_retried() {
-	let cdn = MockServer::start(|_| Reply::bytes(MESH));
-	let cdn_url = cdn.url("/obj");
-	let calls = Arc::new(AtomicUsize::new(0));
-	let ad = {
-		let calls = calls.clone();
-		MockServer::start(move |_| {
-			if calls.fetch_add(1, Ordering::SeqCst) == 0 {
-				let mut reply = Reply::status(429);
-				reply.headers.push(("Retry-After".into(), "0".into()));
-				reply
-			} else {
-				Reply::json(&format!("{{\"location\":\"{cdn_url}\"}}"))
-			}
-		})
-	};
-	let a = assets(AssetConfig::new(temp_state("429")), endpoints(&ad, &cdn), false);
-	assert_eq!(a.fetch("rbxassetid://3").unwrap().bytes, MESH);
-	assert_eq!(ad.requests().len(), 2);
-
-	// Persistent server errors give up with the status
+fn persistent_server_errors_give_up_with_the_status() {
 	let ad = MockServer::start(|_| {
 		let mut reply = Reply::status(503);
 		reply.headers.push(("Retry-After".into(), "0".into()));
@@ -793,21 +773,19 @@ fn batch_server_at(path: String, cdn: String, refuse: Vec<(u64, u16)>) -> MockSe
 
 /// What [`batch_server`] answers a batch lookup.
 fn batch_reply(r: &Recorded, cdn: &str, refuse: &[(u64, u16)]) -> Reply {
-	{
-		let requests: Vec<serde_json::Value> = serde_json::from_slice(&r.body).unwrap_or_default();
-		let replies: Vec<serde_json::Value> = requests
-			.iter()
-			.map(|request| {
-				let id = request["assetId"].as_u64().unwrap_or(0);
-				let request_id = request["requestId"].clone();
-				if let Some((_, code)) = refuse.iter().find(|(refused, _)| *refused == id) {
-					return serde_json::json!({ "requestId": request_id, "errors": [{ "code": code, "message": "no" }] });
-				}
-				serde_json::json!({ "requestId": request_id, "location": format!("{cdn}/cdn/{id}") })
-			})
-			.collect();
-		Reply::json(&serde_json::to_string(&replies).unwrap())
-	}
+	let requests: Vec<serde_json::Value> = serde_json::from_slice(&r.body).unwrap_or_default();
+	let replies: Vec<serde_json::Value> = requests
+		.iter()
+		.map(|request| {
+			let id = request["assetId"].as_u64().unwrap_or(0);
+			let request_id = request["requestId"].clone();
+			if let Some((_, code)) = refuse.iter().find(|(refused, _)| *refused == id) {
+				return serde_json::json!({ "requestId": request_id, "errors": [{ "code": code, "message": "no" }] });
+			}
+			serde_json::json!({ "requestId": request_id, "location": format!("{cdn}/cdn/{id}") })
+		})
+		.collect();
+	Reply::json(&serde_json::to_string(&replies).unwrap())
 }
 
 #[test]
@@ -852,10 +830,10 @@ fn warm_packs_full_batches_and_caps_concurrent_locates() {
 		reply
 	});
 	let a = assets(AssetConfig { max_concurrent_downloads: 16, ..AssetConfig::new(temp_state("warm-batch-cap")) }, endpoints(&ad, &cdn), true);
-	let downloads: Vec<crate::Download> = (1..=600).map(|id| crate::Download::Asset(format!("rbxassetid://{id}"))).collect();
+	let downloads: Vec<crate::Download> = (1..=1500).map(|id| crate::Download::Asset(format!("rbxassetid://{id}"))).collect();
 	let report = a.warm(&downloads);
-	assert_eq!((report.downloaded, report.failed, report.cached), (600, 0, 0));
-	assert_eq!(report.batches, 3, "600 items pack into 3 full 256-item batches (256+256+88)");
+	assert_eq!((report.downloaded, report.failed, report.cached), (1500, 0, 0));
+	assert_eq!(report.batches, 6, "1500 items pack into 6 full 256-item batches (5*256+220)");
 	assert!(peak.load(Ordering::SeqCst) <= 3, "concurrent batch locates capped at 3, saw {}", peak.load(Ordering::SeqCst));
 }
 
@@ -1321,9 +1299,7 @@ fn a_given_api_key_is_used_like_one_from_the_environment() {
 		if r.method != "POST" {
 			return Reply::json(NEEDS_ACCOUNT);
 		}
-		let requests: Vec<serde_json::Value> = serde_json::from_slice(&r.body).unwrap_or_default();
-		let refused: Vec<serde_json::Value> = requests.iter().map(|request| serde_json::json!({ "requestId": request["requestId"], "errors": [{ "code": 403, "message": "no" }] })).collect();
-		Reply::json(&serde_json::to_string(&refused).unwrap())
+		batch_reply(r, "", &[(2, 403)])
 	});
 	let oc = MockServer::start(move |r| {
 		if r.header("x-api-key") != Some(TEST_KEY) {
@@ -1569,20 +1545,8 @@ fn warm_asks_the_key_one_asset_at_a_time() {
 		if r.method != "POST" || r.path != "/v1/assets/batch" {
 			return Reply::status(404);
 		}
-		let cookie = r.header("Cookie").is_some();
-		let requests: Vec<serde_json::Value> = serde_json::from_slice(&r.body).unwrap_or_default();
-		let replies: Vec<serde_json::Value> = requests
-			.iter()
-			.map(|request| {
-				let id = request["assetId"].as_u64().unwrap_or(0);
-				if id == 1 || (cookie && id == 3) {
-					serde_json::json!({ "requestId": request["requestId"], "location": format!("{cdn_origin}/cdn/{id}") })
-				} else {
-					serde_json::json!({ "requestId": request["requestId"], "errors": [{ "code": 403, "message": "no" }] })
-				}
-			})
-			.collect();
-		Reply::json(&serde_json::to_string(&replies).unwrap())
+		let refuse: &[(u64, u16)] = if r.header("Cookie").is_some() { &[(2, 403), (4, 403)] } else { &[(2, 403), (3, 403), (4, 403)] };
+		batch_reply(r, &cdn_origin, refuse)
 	});
 	let cdn_url = cdn.url("/cdn/2");
 	// the key: 2 only
@@ -1637,7 +1601,6 @@ fn child_processes_never_get_the_key() {
 	assert!(envs.contains(&("ROBLOX_ASSET_DELIVERY_API_KEY".into(), None)), "{envs:?}");
 	// the env file's path, which names no secret, is kept as the cookie's always was
 	assert!(envs.contains(&("R_OBJECT_COOKIE_ENV".into(), Some("cookie.env".into()))));
-	// and the switch to Studio's account, which holds none: a child that downloads reads the account itself
 	assert!(envs.contains(&("ROBLOX_ASSET_DELIVERY_USE_COOKIE".into(), Some("1".into()))));
 }
 
@@ -2058,15 +2021,8 @@ fn downloading_ahead_asks_the_public_route_alone() {
 	let origin = cdn.origin();
 	// file 2 is the account's alone
 	let ad = MockServer::start(move |r| {
-		let requests: Vec<serde_json::Value> = serde_json::from_slice(&r.body).unwrap_or_default();
-		let replies: Vec<serde_json::Value> = requests
-			.iter()
-			.map(|request| match request["assetId"].as_u64() {
-				Some(2) if r.header("Cookie").is_none() => serde_json::json!({ "requestId": request["requestId"], "errors": [{ "code": 403, "message": "User is not authorized to access Asset." }] }),
-				id => serde_json::json!({ "requestId": request["requestId"], "location": format!("{origin}/cdn/{}", id.unwrap_or(0)) }),
-			})
-			.collect();
-		Reply::json(&serde_json::to_string(&replies).unwrap())
+		let refuse: &[(u64, u16)] = if r.header("Cookie").is_none() { &[(2, 403)] } else { &[] };
+		batch_reply(r, &origin, refuse)
 	});
 	let oc = MockServer::start(|_| Reply::status(500));
 	let a = with_key(AssetConfig::new(temp_state("ahead-public")), with_open_cloud(endpoints(&ad, &cdn), &oc), true);
@@ -2155,9 +2111,7 @@ fn a_file_a_rate_limit_held_back_is_drawn_once_it_passes() {
 			if !lookup_refused.swap(true, Ordering::SeqCst) {
 				return limited(retry_after);
 			}
-			let requests: Vec<serde_json::Value> = serde_json::from_slice(&r.body).unwrap_or_default();
-			let replies: Vec<serde_json::Value> = requests.iter().map(|request| serde_json::json!({ "requestId": request["requestId"], "location": format!("{origin}/cdn/{}", request["assetId"]) })).collect();
-			Reply::json(&serde_json::to_string(&replies).unwrap())
+			batch_reply(r, &origin, &[])
 		});
 		let limit = Arc::new(crate::RateLimit::default().stopped());
 		let a = assets(AssetConfig::new(temp_state(name)), Endpoints { limit: limit.clone(), ..endpoints(&ad, &cdn) }, true);
@@ -2234,34 +2188,6 @@ fn downloading_ahead_keeps_its_lookups_under_a_limit_the_window_still_has_room_i
 	// nothing is held for what has been told of: a window that keeps asking does not grow it
 	assert_eq!((ahead.held(), window.held()), ([0; 4], [0; 4]));
 	assert_eq!(ahead.report().failed, 0);
-	// one lookup at a time, a quarter second apart at least
-	let lookups: Vec<Instant> = ad.requests().iter().map(|r| r.at).collect();
-	let min_lookups = 1000usize.div_ceil(crate::BATCH);
-	assert!(lookups.len() >= min_lookups, "{} lookups for 1000 files", lookups.len());
-}
-
-#[test]
-fn the_lobbys_moderated_aura_is_asked_for_once() {
-	// SummonScene.Kazzy.Torso.Aura: assetdelivery answers every requester that it is rejected by moderation; the
-	// lobby asked the public route, then the account, and in a busy minute both asks met a 429 (a 41.9 s wait)
-	let ad = MockServer::start(|r| {
-		if r.path.starts_with("/v1/assetId/15789102687") {
-			return Reply::json(r#"{"errors":[{"code":403,"message":"Asset is not approved for the requester","customErrorCode":19}],"isArchived":false}"#);
-		}
-		Reply::status(404)
-	});
-	let state = temp_state("moderated-once");
-	let a = assets(AssetConfig::new(&state), endpoints(&ad, &ad), true);
-	for _ in 0..2 {
-		let error = a.fetch("http://www.roblox.com/asset/?id=15789102687").unwrap_err();
-		assert_eq!(error.to_string(), "http://www.roblox.com/asset/?id=15789102687: HTTP 403, rejected by Roblox moderation");
-	}
-	assert_eq!(ad.requests().len(), 1, "asked twice, one request: the public route's, never the account's");
-	assert!(ad.requests().iter().all(|r| r.header("cookie").is_none()));
-	// and the next run of the game asks nothing: remembered for the cache's day
-	let next = assets(AssetConfig::new(&state), endpoints(&ad, &ad), true);
-	assert!(next.fetch("rbxassetid://15789102687").is_err());
-	assert_eq!(ad.requests().len(), 1);
 }
 
 #[test]

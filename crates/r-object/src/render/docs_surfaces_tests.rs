@@ -438,6 +438,7 @@ fn between(shot: &Shot) -> usize {
 /// G:parts/textures-decals: "By default, 3D surfaces blend neighboring pixels, so low-resolution pixel art looks blurry up close. To render
 /// each source pixel as a crisp square, set the ResampleMode property of a Texture, Decal, or SurfaceAppearance to Pixelated. The default
 /// value is Default, so existing surfaces don't change until you opt in."
+/// Decal.ResampleMode: "Pixelated uses nearest-neighbor filtering to preserve the sharp edges of pixels"
 #[test]
 fn pixel_art_is_blurry_until_pixelated() {
 	let studio = Studio::without_an_install("pixel-art");

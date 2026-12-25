@@ -334,10 +334,9 @@ Cases.viewports = {
 	["vp-rotation"] = function()
 		local Gui = Screen("Vp", { IgnoreGuiInset = true })
 		for Index, Angle in { 0, 20 } do
-			local Item, World = Viewport(Gui, "Turned" .. Index, { 60 + (Index - 1) * 560, 100, 440, 320 }, EYE3, 40, { Ambient = Color3.fromRGB(120, 120, 120), BackgroundColor3 = Color3.fromRGB(40, 60, 120), Rotation = Angle })
+			local _, World = Viewport(Gui, "Turned" .. Index, { 60 + (Index - 1) * 560, 100, 440, 320 }, EYE3, 40, { Ambient = Color3.fromRGB(120, 120, 120), BackgroundColor3 = Color3.fromRGB(40, 60, 120), Rotation = Angle })
 			Part("Bar", Vector3.new(10, 1, 1), CFrame.new(), Color3.new(1, 0.8, 0.2), World)
 			Part("Ball", Vector3.new(3, 3, 3), CFrame.new(0, 2, 0), Color3.new(1, 1, 1), World, BALL)
-			local _ = Item
 		end
 		local Group = Instance.new("CanvasGroup")
 		Group.Position = UDim2.fromOffset(1180, 100)
@@ -451,11 +450,9 @@ Cases.viewports = {
 		end
 		return { Gui }
 	end,
-	-- VPF-3: studs on blocks, balls and cylinders in a frame (r-interface's viewport-models), and the same in the world
+	-- VPF-3: studs on blocks, balls and cylinders in a frame (r-interface's viewport-models)
 	["vp-studs"] = function()
 		local Gui = Screen("Vp", { IgnoreGuiInset = true })
-		local Root = Instance.new("Model")
-		Root.Name = "Studs"
 		for Index = 1, 2 do
 			local _, World = Viewport(Gui, "Studs" .. Index, { 40 + (Index - 1) * 540, 60, 500, 580 }, Vector3.new(6, 4, 9) * (Index == 1 and 1 or 0.6), 35, { Ambient = Color3.fromRGB(100, 100, 100), BackgroundColor3 = Color3.fromRGB(30, 36, 50) })
 			for PartIndex, Shape in { Enum.PartType.Block, Enum.PartType.Ball, Enum.PartType.Cylinder } do

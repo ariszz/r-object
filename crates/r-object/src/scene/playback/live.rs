@@ -243,11 +243,8 @@ impl FileOverlay {
 		}
 	}
 
-	/// Restores `doc` to the exact file state, saving the current applied values inside this overlay.
-	pub(crate) fn switch_to_file(&mut self, doc: &mut Document) {
-		if !self.in_applied {
-			return;
-		}
+	/// Swaps the properties and seeds held here with `doc`'s own.
+	fn swap_values(&mut self, doc: &mut Document) {
 		for (&(referent, name), other) in &mut self.props {
 			if let Some(instance) = doc.dom.get_by_ref_mut(referent) {
 				let cur = match other.take() {
@@ -258,6 +255,14 @@ impl FileOverlay {
 			}
 		}
 		doc.swap_seeds(&mut self.seeds);
+	}
+
+	/// Restores `doc` to the exact file state, saving the current applied values inside this overlay.
+	pub(crate) fn switch_to_file(&mut self, doc: &mut Document) {
+		if !self.in_applied {
+			return;
+		}
+		self.swap_values(doc);
 		self.applied_parent.clear();
 		self.applied_moved_in_orders.clear();
 		for (&referent, &orig_parent) in &self.file_parent {
@@ -333,16 +338,7 @@ impl FileOverlay {
 		if self.in_applied {
 			return;
 		}
-		for (&(referent, name), other) in &mut self.props {
-			if let Some(instance) = doc.dom.get_by_ref_mut(referent) {
-				let cur = match other.take() {
-					Some(value) => instance.properties.insert(name, value),
-					None => instance.properties.remove(&name),
-				};
-				*other = cur;
-			}
-		}
-		doc.swap_seeds(&mut self.seeds);
+		self.swap_values(doc);
 		for (&parent, order) in &mut self.file_orders {
 			if let Some(instance) = doc.dom.get_by_ref(parent) {
 				order.clear();
@@ -1079,11 +1075,7 @@ impl LiveState {
 
 	/// The playback's motion `index` forgot its first `count` keys ([`crate::scene::live::Live::forget_before`]): its tracks
 	/// forget theirs before `cut` too ([`forget_track`]). Returns the tracks' keys forgotten.
-	pub(crate) fn forget_motion(&mut self, index: usize, count: usize, cut: f32) -> usize {
-		self.forget_motion_mode(index, count, cut, false)
-	}
-
-	pub(crate) fn forget_motion_mode(&mut self, index: usize, count: usize, cut: f32, eager: bool) -> usize {
+	pub(crate) fn forget_motion(&mut self, index: usize, count: usize, cut: f32, eager: bool) -> usize {
 		if let Some(taken) = self.keys.get_mut(index) {
 			*taken -= count.min(*taken);
 		}
@@ -1200,11 +1192,7 @@ impl LiveState {
 	}
 
 	/// Channel `index` forgets its states before `cut` ([`forget_channel`]). Returns the states forgotten.
-	pub(crate) fn forget_channel(&mut self, document: &Document, index: usize, cut: f32) -> usize {
-		self.forget_channel_mode(document, index, cut, false)
-	}
-
-	pub(crate) fn forget_channel_mode(&mut self, document: &Document, index: usize, cut: f32, eager: bool) -> usize {
+	pub(crate) fn forget_channel(&mut self, document: &Document, index: usize, cut: f32, eager: bool) -> usize {
 		let floor = match (self.resolved.live.as_ref(), self.resolved.channels.get(index)) {
 			(Some(live), Some(channel)) if self.resolved.fast || birth_property(channel.property) => live.needs.lock().floor(cut, None, Some(channel.referent)),
 			_ => cut,
@@ -1887,8 +1875,7 @@ impl LiveState {
 				self.keys[index] = motion.keys.len();
 			}
 		}
-		for (offset, motion) in playback.motion[existing_len..].iter().enumerate() {
-			let _ = offset;
+		for motion in &playback.motion[existing_len..] {
 			let r = &mut self.resolved;
 			let first = r.tracks.len();
 			for referent in paths.get(&motion.target)? {
@@ -2193,11 +2180,7 @@ impl LiveState {
 		}
 		// Keep `r.moving` clean for `apply_history` (zero lock via `get_mut()`).
 		self.resolved.moving.get_mut().clear();
-		self.apply_epoch = self.apply_epoch.wrapping_add(1);
-		if self.apply_epoch == 0 {
-			self.delta_cache.clear();
-			self.apply_epoch = 1;
-		}
+		self.apply_epoch += 1;
 		let epoch = self.apply_epoch;
 		if self.delta_cache.len() < self.resolved.tracks.len() {
 			self.delta_cache.resize(self.resolved.tracks.len(), (0, Affine3A::IDENTITY));
@@ -2439,12 +2422,7 @@ impl LiveState {
 			}
 		};
 		let moved = mover.is_some();
-		let mut value: Option<Variant> = None;
-		let mut value_set = false;
-		if let Some(m) = mover {
-			value = Some(m);
-			value_set = true;
-		}
+		let mut value = mover;
 		if let Some(&index) = r.channel_by_key.get(&(referent, property)) {
 			let channel = &r.channels[index];
 			// (what the document holds there then: the mover's value, else the file's or its class's default)
@@ -2455,7 +2433,6 @@ impl LiveState {
 			};
 			if let Some(converted) = channel_value(applied, channel, time, existing)? {
 				value = Some(converted);
-				value_set = true;
 			}
 		} else if let Some(&index) = self.alias_of.get(&(referent, property)) {
 			let channel = &r.channels[index];
@@ -2463,7 +2440,6 @@ impl LiveState {
 				&& let Some(converted) = alias_value(applied, channel, time, old)?
 			{
 				value = Some(converted);
-				value_set = true;
 			}
 		}
 		if let Some(&index) = r.ref_by_key.get(&(referent, property)) {
@@ -2475,13 +2451,9 @@ impl LiveState {
 			};
 			if pos > 0 {
 				value = Some(Variant::Ref(events[pos - 1].1));
-				value_set = true;
 			}
 		}
-		if !value_set {
-			value = file_value_owned;
-		}
-		file_view.write_property(applied, referent, name, value, changes);
+		file_view.write_property(applied, referent, name, value.or(file_value_owned), changes);
 		Ok(())
 	}
 
@@ -2878,7 +2850,7 @@ impl Resolved<'_> {
 		let version = live.version(referent);
 		let mut views = live.views.lock();
 		let scan = views.entry(view_key_of).or_insert_with(ViewScan::new);
-		scan.advance(self, live, || base, emitter, mount, size_channel, Some(key), version).0
+		scan.advance(self, live, || base, emitter, mount, size_channel, Some(key), version).0.clone()
 	}
 }
 
@@ -2897,40 +2869,7 @@ impl ViewScan {
 	/// either changed) with zero `Arc` refcount churn. The flag says whether a
 	/// previously stepped interval needs its births and clocks rebuilt.
 	#[allow(clippy::too_many_arguments)]
-	pub(super) fn advance_ref<'a, 'b>(
-		&'a mut self,
-		r: &Resolved<'_>,
-		live: &Extra,
-		base: impl FnOnce() -> &'b Timeline,
-		emitter: &crate::scene::particles::ParticleEmitter,
-		mount: super::EmitterFrames<'_>,
-		size_channel: Option<&Channel>,
-		key: Option<Vec<u32>>,
-		version: u64,
-	) -> (&'a Timeline, bool) {
-		let (timeline, revised) = self.advance_arc(r, live, base, emitter, mount, size_channel, key, version);
-		(timeline.as_ref(), revised)
-	}
-
-	/// Like [`ViewScan::advance_ref`], returning a cloned `Arc<Timeline>`.
-	#[allow(clippy::too_many_arguments)]
-	pub(super) fn advance<'b>(
-		&mut self,
-		r: &Resolved<'_>,
-		live: &Extra,
-		base: impl FnOnce() -> &'b Timeline,
-		emitter: &crate::scene::particles::ParticleEmitter,
-		mount: super::EmitterFrames<'_>,
-		size_channel: Option<&Channel>,
-		key: Option<Vec<u32>>,
-		version: u64,
-	) -> (Arc<Timeline>, bool) {
-		let (timeline, revised) = self.advance_arc(r, live, base, emitter, mount, size_channel, key, version);
-		(timeline.clone(), revised)
-	}
-
-	#[allow(clippy::too_many_arguments)]
-	fn advance_arc<'a, 'b>(
+	pub(super) fn advance<'a, 'b>(
 		&'a mut self,
 		r: &Resolved<'_>,
 		live: &Extra,
@@ -3014,11 +2953,7 @@ impl ViewScan {
 							}
 							None => static_radius,
 						};
-						let now_seen = match prepared_viewer.get(v_idx) {
-							Some(pv) => pv.sees(center, radius),
-							None => viewer[v_idx].sees(center, radius),
-						};
-						if now_seen != was_seen {
+						if prepared_viewer[v_idx].sees(center, radius) != was_seen {
 							all_borders_hold = false;
 							break;
 						}
@@ -3110,11 +3045,7 @@ impl ViewScan {
 			let seen = if static_emitter {
 				if scan.viewer != scan.last_viewer {
 					scan.last_viewer = scan.viewer;
-					let visible = match prepared_viewer.get(scan.viewer) {
-						Some(prepared) => prepared.sees(static_center, static_radius),
-						None => viewer[scan.viewer].sees(static_center, static_radius),
-					};
-					scan.last_seen = if visible { 1.0 } else { 0.0 };
+					scan.last_seen = if prepared_viewer[scan.viewer].sees(static_center, static_radius) { 1.0 } else { 0.0 };
 				}
 				scan.last_seen
 			} else if let TrailAnchor::Dynamic { track, inv, cframe } = *anchor
@@ -3131,10 +3062,7 @@ impl ViewScan {
 					}
 					None => static_radius,
 				};
-				let (visible, margin) = match prepared_viewer.get(scan.viewer) {
-					Some(prepared) => prepared.sees_with_margin(center, radius),
-					None => PreparedViewer::of(&viewer[scan.viewer]).sees_with_margin(center, radius),
-				};
+				let (visible, margin) = prepared_viewer[scan.viewer].sees_with_margin(center, radius);
 				if margin <= DYNAMIC_BORDER_BAND {
 					dyn_state.border_frames.push((index, scan.viewer, visible));
 				}
@@ -3147,11 +3075,7 @@ impl ViewScan {
 				};
 				let size = mount.size_at(r, emitter, size_channel, frame);
 				let radius = size.length() * 0.5 + emitter.spawn_spill(size) + reach_a + reach_b + reach_c;
-				let visible = match prepared_viewer.get(scan.viewer) {
-					Some(prepared) => prepared.sees(center, radius),
-					None => viewer[scan.viewer].sees(center, radius),
-				};
-				if visible { 1.0 } else { 0.0 }
+				if prepared_viewer[scan.viewer].sees(center, radius) { 1.0 } else { 0.0 }
 			};
 			let from = if index == 0 { f32::NEG_INFINITY } else { r.grid[index - 1] };
 			if scan.view.last().is_none_or(|&(_, last, _)| last != seen) {

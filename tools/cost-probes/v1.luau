@@ -1,4 +1,3 @@
-P.preload()
 P.look(Vector3.new(0, 50, 70), Vector3.zero)
 P.base()
 local function onBlocks(n, fn) P.blocks(n, 8, {}) for i, p in P.folder:GetChildren() do fn(p, i) end end

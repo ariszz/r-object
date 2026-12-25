@@ -80,8 +80,6 @@ def cases():
 	return out + more()
 
 
-# --- lane 2: images, frames, layout objects, SurfaceGuis on other shapes and in shadow, more billboard placement ---
-
 T = "rbxasset://textures/"
 BOARD_CAM = camera((0, 2.5, -7), (0, 2.5, 0), 50)
 

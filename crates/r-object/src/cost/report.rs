@@ -199,17 +199,16 @@ pub fn opportunities(analysis: &Analysis, batches: &[Batch]) -> Vec<Opportunity>
 
 	// sorted parts: ForceField and transparent parts holding decals draw one at a time (one draw per
 	// depth), ForceField twice
-	let mut sorted: BTreeMap<String, (u64, u64, u64, Vec<String>)> = BTreeMap::new();
+	let mut sorted: BTreeMap<String, (u64, u64, Vec<String>)> = BTreeMap::new();
 	for batch in batches.iter().filter(|batch| batch.sorted && matches!(batch.kind, Kind::Part | Kind::Decal | Kind::Texture) && batch.pass == Pass::Opaque) {
 		let entry = sorted.entry(batch.label.clone()).or_default();
 		entry.0 += batch.draws;
 		entry.1 += batch.instances;
-		entry.2 = batch.draws / batch.instances.max(1);
-		if entry.3.len() < 3 {
-			entry.3.extend(batch.examples.first().cloned());
+		if entry.2.len() < 3 {
+			entry.2.extend(batch.examples.first().cloned());
 		}
 	}
-	for (label, (draws, instances, _, examples)) in sorted {
+	for (label, (draws, instances, examples)) in sorted {
 		let each = if label.contains("ForceField") { 2 } else { 1 };
 		if draws <= each {
 			continue;
@@ -239,17 +238,16 @@ pub fn opportunities(analysis: &Analysis, batches: &[Batch]) -> Vec<Opportunity>
 		});
 	}
 
-	// emitters under one parent with one texture could be one emitter
-	let mut emitters: BTreeMap<(String, String), Vec<&Batch>> = BTreeMap::new();
+	// emitters under one parent could be one emitter
+	let mut emitters: BTreeMap<String, usize> = BTreeMap::new();
 	for batch in batches.iter().filter(|batch| batch.kind == Kind::Emitter) {
 		let path = &analysis.items[batch.items[0]].path;
 		let parent = path.rsplit_once('.').map(|(parent, _)| parent.to_string()).unwrap_or_default();
-		emitters.entry((parent, String::new())).or_default().push(batch);
+		*emitters.entry(parent).or_default() += 1;
 	}
-	let crowded: Vec<(&(String, String), &Vec<&Batch>)> = emitters.iter().filter(|(_, group)| group.len() >= 3).collect();
 	let emitter_count = batches.iter().filter(|batch| batch.kind == Kind::Emitter).count() as u64;
 	if emitter_count > 0 {
-		let mut crowded: Vec<_> = crowded.into_iter().map(|((parent, _), group)| (parent.clone(), group.len())).collect();
+		let mut crowded: Vec<_> = emitters.into_iter().filter(|(_, count)| *count >= 3).collect();
 		crowded.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 		found.push(Opportunity {
 			id: "emitters".into(),
@@ -675,8 +673,7 @@ fn occlusion_lines(report: &CostReport) -> Vec<String> {
 		mesh: bool,
 	}
 	// by path and mesh: meshes named alike ("Model.default") stay apart; named once each (a grid's
-	// 440 views made a key string for each of their ~415,000 uses). A path never ends in " (mesh N)"
-	// (a name with spaces is quoted), so no two keys share a name
+	// 440 views made a key string for each of their ~415,000 uses)
 	let mut by_key: HashMap<(&str, Option<&str>), Use> = HashMap::new();
 	for (index, view) in views.iter().enumerate() {
 		for used in &view.occlusion.used {

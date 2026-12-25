@@ -184,10 +184,6 @@ pub struct Quality {
 }
 
 impl Quality {
-	pub fn of(level: u32, phone: bool) -> Self {
-		Self::of_scale(level, None, phone)
-	}
-
 	pub fn of_scale(level: u32, client_level: Option<u32>, phone: bool) -> Self {
 		let level = level.clamp(1, 21);
 		let client_level = client_level.map(|bar| bar.clamp(1, 10));
@@ -424,8 +420,8 @@ mod tests {
 		assert_eq!((c_fid["pricing"].as_str(), c_fid["gpuCalibrated"].as_bool()), (Some("phone"), Some(true)));
 		assert_eq!((d_fid["cpuCalibrated"].as_bool(), d_fid["cpuBasis"].as_str(), d_fid["gpuCalibrated"].as_bool()), (Some(true), Some("fitted"), Some(false)));
 		assert!(d_fid["gpuRefusal"]["settleWith"].is_string());
-		let d_unm = unmodeled(&desktop, &Quality::of(21, false));
+		let d_unm = unmodeled(&desktop, &Quality::of_scale(21, None, false));
 		assert!(d_unm.iter().any(|item| item["kind"] == "desktopGpuMs"));
-		assert!(!unmodeled(&custom, &Quality::of(21, false)).iter().any(|item| item["kind"] == "desktopGpuMs"));
+		assert!(!unmodeled(&custom, &Quality::of_scale(21, None, false)).iter().any(|item| item["kind"] == "desktopGpuMs"));
 	}
 }

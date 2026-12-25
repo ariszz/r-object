@@ -83,16 +83,7 @@ pub fn read(document: &Document, referent: Ref, instance: &Instance, warnings: &
 		return None;
 	}
 	let path = document.path_of(referent);
-	let attachment = |name: &str| -> Option<Affine3A> {
-		let Some(Variant::Ref(target)) = props::get(instance, name) else {
-			return None;
-		};
-		if target.is_none() || !drawn(document, *target) {
-			return None;
-		}
-		world_cframe(document, *target)
-	};
-	let (Some(attachment0), Some(attachment1)) = (attachment("Attachment0"), attachment("Attachment1")) else {
+	let Some(ends) = ends(document, instance) else {
 		warnings.push(format!("{path}: beam without both attachments (not drawn)"));
 		return None;
 	};
@@ -103,9 +94,28 @@ pub fn read(document: &Document, referent: Ref, instance: &Instance, warnings: &
 		_ => vec![(0.0, 0.5, 0.0)],
 	};
 	props::fade_keys(&mut transparency, props::local_transparency(instance));
-	Some(Beam {
+	Some(between(instance, ends, path, color, transparency, 0.0))
+}
+
+/// The world CFrames of a Beam's two attachments; none when one is missing, outside what is drawn, or not on a part.
+pub(crate) fn ends(document: &Document, instance: &Instance) -> Option<(Affine3A, Affine3A)> {
+	let attachment = |name: &str| -> Option<Affine3A> {
+		let Some(Variant::Ref(target)) = props::get(instance, name) else {
+			return None;
+		};
+		if target.is_none() || !drawn(document, *target) {
+			return None;
+		}
+		world_cframe(document, *target)
+	};
+	Some((attachment("Attachment0")?, attachment("Attachment1")?))
+}
+
+/// The Beam `instance` is between its `ends`, by its scalar properties and what is read of it apart.
+pub(crate) fn between(instance: &Instance, (attachment0, attachment1): (Affine3A, Affine3A), path: String, color: Vec<(f32, Vec3)>, transparency: Vec<(f32, f32, f32)>, texture_offset: f32) -> Beam {
+	Beam {
 		path,
-		referent,
+		referent: instance.referent(),
 		attachment0,
 		attachment1,
 		color,
@@ -117,7 +127,7 @@ pub fn read(document: &Document, referent: Ref, instance: &Instance, warnings: &
 		texture_length: props::f32(instance, "TextureLength", 1.0),
 		texture_mode: props::enum_value(instance, "TextureMode", 0),
 		texture_speed: props::f32(instance, "TextureSpeed", 1.0),
-		texture_offset: 0.0,
+		texture_offset,
 		width0: props::f32(instance, "Width0", 1.0),
 		width1: props::f32(instance, "Width1", 1.0),
 		curve_size0: props::f32(instance, "CurveSize0", 0.0),
@@ -125,7 +135,7 @@ pub fn read(document: &Document, referent: Ref, instance: &Instance, warnings: &
 		segments: props::i32(instance, "Segments", 10).max(1) as u32,
 		face_camera: props::bool(instance, "FaceCamera", false),
 		z_offset: props::f32(instance, "ZOffset", 0.0),
-	})
+	}
 }
 
 /// Whether an instance is part of what is drawn: under one of the document's roots (a model's

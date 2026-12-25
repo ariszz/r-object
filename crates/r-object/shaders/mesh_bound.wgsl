@@ -1,11 +1,5 @@
 // Per-draw @group(1) material bindings (legacy / non-bindless path).
 
-const MAT_COLOR: u32 = 0u;
-const MAT_NORMAL: u32 = 1u;
-const MAT_METALNESS: u32 = 2u;
-const MAT_ROUGHNESS: u32 = 3u;
-const MAT_EMISSIVE: u32 = 4u;
-
 @group(1) @binding(0) var color_map: texture_2d<f32>;
 @group(1) @binding(1) var normal_map: texture_2d<f32>;
 @group(1) @binding(2) var metalness_map: texture_2d<f32>;

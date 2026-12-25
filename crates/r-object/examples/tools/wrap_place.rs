@@ -6,7 +6,6 @@
 //! cargo run -p r-object --release --example tools -- wrap_place <experiment>
 //! ```
 
-#[cfg(windows)]
 pub fn main() -> anyhow::Result<()> {
 	use rbx_dom_weak::{InstanceBuilder, WeakDom};
 
@@ -27,6 +26,3 @@ pub fn main() -> anyhow::Result<()> {
 	println!("{} places in {}", experiment.runs.len(), out.display());
 	Ok(())
 }
-
-#[cfg(not(windows))]
-pub fn main() {}

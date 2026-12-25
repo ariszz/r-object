@@ -1,7 +1,6 @@
 P.reset()
 local L = game:GetService("Lighting")
 table.insert(P.out, "sun dir " .. tostring(L:GetSunDirection()) .. " moon " .. tostring(L:GetMoonDirection()))
-local cam = workspace.CurrentCamera
 for _, pitch in { -90, -60, -30, 0, 30, 60, 89 } do
 	local row = {}
 	for _, yaw in { 0, 45, 90, 135, 180, 225, 270, 315 } do

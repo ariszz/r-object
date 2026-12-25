@@ -214,8 +214,7 @@ fn a_material_override_is_on_the_terrain_too() {
 }
 
 /// The top of a block of a variant with a TerrainDetail there of these properties.
-fn topped(studio: &Studio, properties: &[(&str, Variant)], light: impl FnOnce(&mut Environment)) -> Scene {
-	let _ = studio;
+fn topped(properties: &[(&str, Variant)], light: impl FnOnce(&mut Environment)) -> Scene {
 	let top = properties.iter().fold(detail(0), |detail, (name, value)| detail.with_property(*name, value.clone()));
 	place(&custom("Top", ROCK, [255; 3]), &[], &[], vec![variant("Top", ROCK).with_child(top)], light)
 }
@@ -244,7 +243,7 @@ fn a_terrain_details_tiles_are_studs_per_tile_across() {
 	let studio = Studio::without_an_install("terrain-studs-per-tile");
 	let map = halves(&studio, "stripes.dds", [0, 0, 0, 255], [255; 4]);
 	for (studs, want) in [(2.0f32, 16), (4.0, 8), (8.0, 4)] {
-		let scene = topped(&studio, &[("ColorMap", map.clone().into()), ("StudsPerTile", studs.into())], daylight);
+		let scene = topped(&[("ColorMap", map.clone().into()), ("StudsPerTile", studs.into())], daylight);
 		let got = edges(&top(&studio, &scene, 16.0));
 		assert!(got.abs_diff(want) <= 1, "{studs} studs a tile: {got} edges over 16 studs, not {want}");
 	}
@@ -256,7 +255,7 @@ fn apart_a_tile_on(name: &str, pattern: u32) -> f32 {
 	let studio = Studio::without_an_install(name);
 	let pixels: Vec<[u8; 4]> = (0..256).map(|index| if index % 16 < 6 && index / 16 < 6 { [255; 4] } else { [0, 0, 0, 255] }).collect();
 	let map = studio.image("corner.dds", 16, &pixels);
-	let picture = top(&studio, &topped(&studio, &[("ColorMap", map.into()), ("StudsPerTile", 4.0f32.into()), ("MaterialPattern", Enum::from_u32(pattern).into())], daylight), 16.0);
+	let picture = top(&studio, &topped(&[("ColorMap", map.into()), ("StudsPerTile", 4.0f32.into()), ("MaterialPattern", Enum::from_u32(pattern).into())], daylight), 16.0);
 	// (a tile is 40 pixels)
 	let moved = (0..SIDE * (SIDE - 40)).filter(|index| (picture[*index][0] - picture[index + SIDE * 40][0]).abs() > 60).count();
 	moved as f32 / (SIDE * (SIDE - 40)) as f32
@@ -276,7 +275,7 @@ fn glowing(studio: &Studio, properties: &[(&str, Variant)]) -> [[i32; 3]; 2] {
 	let mask = halves(studio, "mask.dds", [0, 0, 0, 255], [255; 4]);
 	let mut all: Vec<(&str, Variant)> = vec![("EmissiveMaskContent", content(&mask).into()), ("StudsPerTile", 8.0f32.into())];
 	all.extend(properties.iter().cloned());
-	let pixels = top(studio, &topped(studio, &all, |_| {}), 16.0);
+	let pixels = top(studio, &topped(&all, |_| {}), 16.0);
 	let sum = |pixel: &&[i32; 3]| pixel.iter().sum::<i32>();
 	[*pixels.iter().min_by_key(sum).unwrap(), *pixels.iter().max_by_key(sum).unwrap()]
 }
@@ -352,7 +351,7 @@ fn a_metal_terrain_detail_reflects_in_its_own_color() {
 				outdoors(1.0)(environment);
 				(environment.environment_diffuse_scale, environment.brightness) = (0.0, 0.0);
 			};
-			average(&top(&studio, &topped(&studio, &[("ColorMap", colors.red.clone().into()), ("RoughnessMap", smooth.clone().into()), (name, map)], sky), 8.0))
+			average(&top(&studio, &topped(&[("ColorMap", colors.red.clone().into()), ("RoughnessMap", smooth.clone().into()), (name, map)], sky), 8.0))
 		};
 		let (metal, other) = (shown(&colors.white), shown(&black));
 		assert!(metal[0] > 40 && metal[1] < 12 && metal[2] < 12, "{name}: a red metal reflects red alone: {metal:?}");
@@ -370,7 +369,7 @@ fn metalness_does_nothing_without_environment_reflections() {
 	for name in ["MetalnessMap", "MetalnessMapContent"] {
 		let shown = |map: &ContentId, specular: f32| {
 			let map: Variant = if name == "MetalnessMap" { map.clone().into() } else { content(map).into() };
-			average(&top(&studio, &topped(&studio, &[("ColorMap", colors.red.clone().into()), (name, map)], outdoors(specular)), 8.0))
+			average(&top(&studio, &topped(&[("ColorMap", colors.red.clone().into()), (name, map)], outdoors(specular)), 8.0))
 		};
 		let apart = |specular: f32| {
 			let (metal, other) = (shown(&colors.white, specular), shown(&black, specular));
@@ -387,7 +386,7 @@ fn highlight(studio: &Studio, name: &str, roughness: u8) -> [f32; 2] {
 	let map = studio.flat("roughness.dds", [roughness, roughness, roughness, 255]);
 	let black = studio.flat("ground.dds", [10, 10, 10, 255]);
 	let map: Variant = if name == "RoughnessMap" { map.into() } else { content(&map).into() };
-	let scene = topped(studio, &[("ColorMap", black.into()), (name, map)], |environment| {
+	let scene = topped(&[("ColorMap", black.into()), (name, map)], |environment| {
 		environment.brightness = 3.0;
 		(environment.clock_time, environment.geographic_latitude) = (12.0, 0.0);
 	});
@@ -426,7 +425,7 @@ fn a_flat_normal_map_changes_nothing_and_a_tilted_one_the_light() {
 				let map = studio.flat(&format!("normal-{x}-{y}.dds"), [x, y, z, 255]);
 				properties.push((name, if name == "NormalMap" { map.into() } else { content(&map).into() }));
 			}
-			let scene = topped(&studio, &properties, |environment| {
+			let scene = topped(&properties, |environment| {
 				environment.brightness = 1.0;
 				(environment.clock_time, environment.geographic_latitude) = (9.0, 0.0);
 			});

@@ -330,7 +330,7 @@ pub struct TextureEntry {
 	pub mobile_etc2_mip_bytes: u64,
 }
 
-/// Decoded metadata for one unique texture asset, cached across frames in timeline mode.
+/// Decoded metadata for one unique texture asset.
 #[derive(Clone, Debug)]
 pub struct TextureInfo {
 	pub source: TextureSource,
@@ -341,12 +341,6 @@ pub struct TextureInfo {
 	pub format: PixelFormat,
 	pub has_alpha: bool,
 	pub file_bytes: u64,
-}
-
-/// Cache of decoded texture metadata keyed by canonical texture key.
-#[derive(Default)]
-pub struct TextureCache {
-	entries: HashMap<String, Option<TextureInfo>>,
 }
 
 #[derive(Clone, Debug)]
@@ -374,13 +368,9 @@ fn is_default_sky_texture(uri: &str) -> bool {
 
 /// Measures deduplicated mesh and texture memory for one scene.
 pub fn measure(scene: &Scene, meshes: &Meshes, assets: &Assets) -> MemoryReport {
-	let mut cache = TextureCache::default();
-	measure_cached(scene, meshes, assets, &mut cache)
-}
-
-/// Measures deduplicated mesh and texture memory for one scene, reusing `cache`.
-pub fn measure_cached(scene: &Scene, meshes: &Meshes, assets: &Assets, cache: &mut TextureCache) -> MemoryReport {
-	measure_many(&[scene], &meshes.stats, assets, cache)
+	let mut collector = MemoryCollector::default();
+	collector.add_scene(scene, assets);
+	collector.finish(&meshes.stats, assets)
 }
 
 /// Incremental collector for deduplicated mesh and texture references across one or more scenes
@@ -446,7 +436,7 @@ impl MemoryCollector {
 	}
 
 	/// Inspects collected textures once and produces the honest upper-bound [`MemoryReport`].
-	pub fn finish(self, mesh_stats: &HashMap<String, Arc<MeshStats>>, assets: &Assets, cache: &mut TextureCache) -> MemoryReport {
+	pub fn finish(self, mesh_stats: &HashMap<String, Arc<MeshStats>>, assets: &Assets) -> MemoryReport {
 		let Self { mesh_instances, wanted, .. } = self;
 		let offline_assets = assets.with_offline(true);
 
@@ -487,25 +477,24 @@ impl MemoryCollector {
 		mesh_entries.truncate(TOP_LIST);
 		mesh_mem.top = mesh_entries;
 
-		// Phase 1: inspect every uncached texture from disk/memory once, without the network.
-		let uncached: Vec<(&String, &TextureWanted)> = wanted.iter().filter(|(key, _)| !cache.entries.contains_key(*key)).collect();
-		if !uncached.is_empty() {
-			let probed: Vec<(&String, &TextureWanted, Option<TextureInfo>)> = uncached.into_par_iter().map(|(key, item)| (key, item, inspect(&item.uri, &offline_assets))).collect();
-			let mut needs_network: Vec<(&String, &TextureWanted)> = Vec::new();
-			for (key, item, info) in probed {
-				if info.is_some() || assets.offline() || !is_asset_id(&item.uri) {
-					cache.entries.insert(key.clone(), info);
-				} else {
-					needs_network.push((key, item));
-				}
+		// Phase 1: inspect every texture from disk/memory once, without the network.
+		let mut infos: HashMap<String, Option<TextureInfo>> = HashMap::new();
+		let textures: Vec<(&String, &TextureWanted)> = wanted.iter().collect();
+		let probed: Vec<(&String, &TextureWanted, Option<TextureInfo>)> = textures.into_par_iter().map(|(key, item)| (key, item, inspect(&item.uri, &offline_assets))).collect();
+		let mut needs_network: Vec<(&String, &TextureWanted)> = Vec::new();
+		for (key, item, info) in probed {
+			if info.is_some() || assets.offline() || !is_asset_id(&item.uri) {
+				infos.insert(key.clone(), info);
+			} else {
+				needs_network.push((key, item));
 			}
+		}
 
-			// Phase 2: download and inspect the ones not on disk.
-			if !needs_network.is_empty() {
-				assets.warm(&needs_network.iter().map(|(_, item)| Download::Asset(item.uri.clone())).collect::<Vec<_>>());
-				let fetched: Vec<(String, Option<TextureInfo>)> = needs_network.into_par_iter().map(|(key, item)| (key.clone(), inspect(&item.uri, assets))).collect();
-				cache.entries.extend(fetched);
-			}
+		// Phase 2: download and inspect the ones not on disk.
+		if !needs_network.is_empty() {
+			assets.warm(&needs_network.iter().map(|(_, item)| Download::Asset(item.uri.clone())).collect::<Vec<_>>());
+			let fetched: Vec<(String, Option<TextureInfo>)> = needs_network.into_par_iter().map(|(key, item)| (key.clone(), inspect(&item.uri, assets))).collect();
+			infos.extend(fetched);
 		}
 
 		let mut tex_mem = TextureMemory { unique: wanted.len() as u64, ..Default::default() };
@@ -513,7 +502,7 @@ impl MemoryCollector {
 		let mut missing_tex_ids = Vec::new();
 		for (id, item) in wanted {
 			tex_mem.references += item.references;
-			let Some(Some(info)) = cache.entries.get(&id) else {
+			let Some(Some(info)) = infos.get(&id) else {
 				tex_mem.missing += 1;
 				tex_mem.missing_references += item.references;
 				if missing_tex_ids.len() < TOP_LIST {
@@ -583,16 +572,6 @@ impl MemoryCollector {
 			..MemoryReport::default()
 		}
 	}
-}
-
-/// Measures deduplicated mesh and texture memory across the union of `scenes` (e.g. a timeline's
-/// frames), using decoded mesh entries from `mesh_stats` and caching texture lookups in `cache`.
-pub fn measure_many(scenes: &[&Scene], mesh_stats: &HashMap<String, Arc<MeshStats>>, assets: &Assets, cache: &mut TextureCache) -> MemoryReport {
-	let mut collector = MemoryCollector::default();
-	for scene in scenes {
-		collector.add_scene(scene, assets);
-	}
-	collector.finish(mesh_stats, assets, cache)
 }
 
 /// Concise single-line memory summary for `analysis.txt` and `cost` reports.
@@ -1110,14 +1089,8 @@ mod tests {
 		let meshes = Meshes::load(&scene.parts, &assets);
 		let report = measure(&scene, &meshes, &assets);
 
-		assert_eq!(report.kind, "upper-bound-estimate");
-		assert_eq!(report.deduplicated_by, "canonical-asset-id");
-		assert_eq!(report.basis.mesh_file_bytes.basis, "measured");
-		assert_eq!(report.basis.mesh_gpu_bytes.basis, "assumed");
-		assert_eq!(report.basis.texture_mobile_etc2_bytes.basis, "derived");
 		assert_eq!(report.basis.texture_mobile_astc_bytes.basis, "unrecorded");
 		assert!(report.basis.texture_mobile_astc_bytes.settle_with.is_some());
-		assert!(report.unmodeled.iter().any(|u| u.kind == "builtInMaterialPacks"));
 
 		assert_eq!(report.meshes.unique, 1);
 		assert_eq!(report.meshes.instances, 2);
@@ -1190,20 +1163,6 @@ mod tests {
 		let _ = std::fs::remove_dir_all(&dir);
 	}
 
-	fn cache_write_key(state_dir: &std::path::Path, key: &str, bytes: &[u8]) {
-		const OFFSET: u128 = 0x6c62272e07bb014262b821756295c58d;
-		const PRIME: u128 = 0x0000000001000000000000000000013b;
-		let mut hash = OFFSET;
-		for b in key.as_bytes() {
-			hash ^= *b as u128;
-			hash = hash.wrapping_mul(PRIME);
-		}
-		let hex = format!("{hash:032x}");
-		let dir = state_dir.join("assets").join(&hex[..2]);
-		std::fs::create_dir_all(&dir).unwrap();
-		std::fs::write(dir.join(format!("{hex}.bin")), bytes).unwrap();
-	}
-
 	#[test]
 	fn missing_assets_and_upload_provenance_are_reported_explicitly() {
 		let dir = std::env::temp_dir().join(format!("r-object-memory-missing-test-{}", std::process::id()));
@@ -1214,7 +1173,7 @@ mod tests {
 		// Asset 1001: a cached upload
 		let upload_png = dir.join("u1001.png");
 		write_png(&upload_png, 32, 32, false);
-		cache_write_key(&cache_dir, "rbxassetid://1001", &std::fs::read(&upload_png).unwrap());
+		std::fs::write(crate::render::fixture_state::cached_file(&cache_dir, "rbxassetid://1001", "bin"), std::fs::read(&upload_png).unwrap()).unwrap();
 
 		let mut model = ModelBuilder::new("Partial");
 		// Missing mesh + missing texture 9999

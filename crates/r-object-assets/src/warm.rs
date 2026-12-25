@@ -445,9 +445,6 @@ impl Assets {
 
 	/// One item's location from the API key's route (no batch route takes the key).
 	fn locate_with_key(&self, item: &Item, key: &Credential) -> Place {
-		if matches!(item.kind, Kind::Thumbnail(..)) {
-			return Place::Unknown;
-		}
 		match self.asset_location(&self.key_url(item.id, item.version), Some(key), &item.uri) {
 			Ok(Located::Url(location)) => Place::Url(location),
 			Ok(Located::Unauthorized(status, reason)) => Place::Refused(status, reason),

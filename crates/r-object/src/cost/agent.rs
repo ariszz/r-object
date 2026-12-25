@@ -151,13 +151,10 @@ pub struct Setup<'a> {
 }
 
 /// The preset a run counts for: the named one, else the run's size and quality.
-pub fn preset_of(options: &CostOptions, shots: &[(Camera, u32, u32)]) -> Result<Preset> {
+pub fn preset_of(options: &CostOptions, (width, height): (u32, u32)) -> Result<Preset> {
 	let mut preset = match options.preset.as_deref() {
 		Some(name) => Preset::named(name).with_context(|| format!("--preset {name}: phone or desktop"))?,
-		None => {
-			let (width, height) = shots.first().map(|(_, width, height)| (*width, *height)).unwrap_or((1920, 1080));
-			Preset::custom(width, height, options.quality())
-		}
+		None => Preset::custom(width, height, options.quality()),
 	};
 	if let Some(scale) = options.pixel_scale {
 		preset.analysis_scale = scale.clamp(1, 8);
@@ -166,11 +163,7 @@ pub fn preset_of(options: &CostOptions, shots: &[(Camera, u32, u32)]) -> Result<
 }
 
 /// Costs `scene` from every view: the model's counts, the layers' pixels and the attribution.
-pub fn cost(setup: &Setup, scene: &Scene, document: &Document, ids: &InstanceIds, merges: &HashMap<usize, String>) -> Result<Costed> {
-	cost_inner(setup, scene, document, ids, merges, setup.options.memory)
-}
-
-fn cost_inner(setup: &Setup, scene: &Scene, document: &Document, ids: &InstanceIds, merges: &HashMap<usize, String>, measure_memory: bool) -> Result<Costed> {
+pub fn cost(setup: &Setup, scene: &Scene, document: &Document, ids: &InstanceIds, merges: &HashMap<usize, String>, measure_memory: bool) -> Result<Costed> {
 	let options = setup.options;
 	let analysis = Analysis::new_with(scene, document, &setup.renderer.assets, options, merges);
 	let costs: Vec<ViewCost> = setup.names.par_iter().zip(setup.shots.par_iter()).map(|(name, (camera, width, height))| analysis.view(name, camera, *width as f32 / (*height).max(1) as f32, options)).collect();
@@ -287,12 +280,12 @@ fn merge_indices(scene: &Scene, merges: &[(String, Vec<Ref>)]) -> HashMap<usize,
 	out
 }
 
-/// Everything the loop writes for a run, and the lines it prints.
+/// Everything the loop writes for a run, the lines it prints, and how many views are over the budget.
 #[allow(clippy::too_many_arguments)]
-pub fn run(setup: &Setup, scene: &Scene, document: &Document, reload: Option<&dyn Fn() -> Result<Document>>, out: &Path, input: &str) -> Result<(Costed, Vec<String>)> {
+pub fn run(setup: &Setup, scene: &Scene, document: &Document, reload: Option<&dyn Fn() -> Result<Document>>, out: &Path, input: &str) -> Result<(Costed, Vec<String>, usize)> {
 	let options = setup.options;
 	let ids = InstanceIds::new(document);
-	let costed = cost(setup, scene, document, &ids, &HashMap::new())?;
+	let costed = cost(setup, scene, document, &ids, &HashMap::new(), options.memory)?;
 	let budget = options.budget.as_deref().map(Budget::parse).transpose()?;
 	let views: Vec<ViewLine> = costed
 		.costs
@@ -350,13 +343,13 @@ pub fn run(setup: &Setup, scene: &Scene, document: &Document, reload: Option<&dy
 	}
 	crate::output::write_json_atomic(&out.join("analysis.json"), &analysis_json, true)?;
 	crate::output::write_json_atomic(&out.join("tree.json"), &json!({ "schema": TREE_SCHEMA, "views": costed.works.iter().map(|work| work.name.clone()).collect::<Vec<_>>(), "nodes": tree }), false)?;
-	let mut lines = summary_lines(input, setup, &views, &mean, worst_view, costed.memory.as_ref(), &tree, &found, budget.as_ref());
+	let mut lines = summary_lines(input, setup, &views, &mean, worst_view, costed.memory.as_ref(), &tree, &top_nodes, &found, budget.as_ref());
 	if options.heat {
 		write_heat(&costed, out)?;
 		lines.push(format!("heat images: <view>.heat-cost.png, .heat-overdraw.png, .heat-lights.png, .heat-density.png in {}", out.display()));
 	}
 	for id in &options.explain {
-		let explained = explain(&ids, &costed, scene, id)?;
+		let explained = explain(&ids, &costed, id)?;
 		crate::output::write_json_atomic(&out.join(format!("explain-{}.json", file_name(id))), &explained.0, true)?;
 		lines.extend(explained.1);
 	}
@@ -365,10 +358,7 @@ pub fn run(setup: &Setup, scene: &Scene, document: &Document, reload: Option<&dy
 		let reload = reload.context("--edits needs the scene's file or asset id to read it again (not a playback)")?;
 		lines.extend(whatif(setup, scene, &ids, &costed, file, reload, out, input)?);
 	}
-	if budget.is_some() && options.fail_over_budget && !over.is_empty() {
-		lines.push(format!("over budget: {} of {} views", over.len(), views.len()));
-	}
-	Ok((costed, lines))
+	Ok((costed, lines, over.len()))
 }
 
 pub(crate) fn file_name(id: &str) -> String {
@@ -380,7 +370,7 @@ fn ms(value: f64) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn summary_lines(input: &str, setup: &Setup, views: &[ViewLine], mean: &Work, worst: Option<&ViewWork>, memory: Option<&MemoryReport>, tree: &[Node], found: &[Finding], budget: Option<&Budget>) -> Vec<String> {
+fn summary_lines(input: &str, setup: &Setup, views: &[ViewLine], mean: &Work, worst: Option<&ViewWork>, memory: Option<&MemoryReport>, tree: &[Node], top_nodes: &[&Node], found: &[Finding], budget: Option<&Budget>) -> Vec<String> {
 	let mut lines = Vec::new();
 	let quality_label = match setup.quality.client_level {
 		Some(bar) => format!("quality {} (client bar {bar}, {:.0} studs)", setup.quality.level, setup.quality.view_distance),
@@ -441,8 +431,7 @@ fn summary_lines(input: &str, setup: &Setup, views: &[ViewLine], mean: &Work, wo
 		lines.push(line(node, &"  ".repeat(depth)));
 	}
 	lines.push("costliest single instances:".into());
-	let parents: std::collections::HashSet<&str> = tree.iter().filter_map(|node| node.parent.as_deref()).collect();
-	for node in tree.iter().filter(|node| !parents.contains(node.id.as_str()) && node.id != attribute::SHARED).take(6) {
+	for &node in top_nodes.iter().take(6) {
 		lines.push(line(node, ""));
 	}
 	lines.push(format!("top findings ({} in analysis.json, each with its edit):", found.len()));
@@ -503,7 +492,7 @@ fn breakdown<'a>(tree: &'a [Node]) -> Vec<(&'a Node, usize)> {
 }
 
 /// One instance's cost, view by view, and the costliest instances under it.
-fn explain(ids: &InstanceIds, costed: &Costed, scene: &Scene, id: &str) -> Result<(Value, Vec<String>)> {
+fn explain(ids: &InstanceIds, costed: &Costed, id: &str) -> Result<(Value, Vec<String>)> {
 	let root = ids.require(id)?;
 	let under = |referent: Ref| {
 		let mut current = referent;
@@ -558,7 +547,6 @@ fn explain(ids: &InstanceIds, costed: &Costed, scene: &Scene, id: &str) -> Resul
 	for (leaf, work) in ranked.iter().take(10) {
 		lines.push(format!("    {}  {:.2} draws {:.0} tris {:.0} px {:.0} blended  {leaf}", ms(work.ms), work.draws, work.triangles, work.pixels, work.blended));
 	}
-	let _ = scene;
 	let value = json!({
 		"schema": "r-object-cost-explain/1",
 		"id": id,
@@ -693,7 +681,7 @@ fn whatif(setup: &Setup, scene: &Scene, ids: &InstanceIds, baseline: &Costed, fi
 			edited.materials = scene.materials.clone();
 		}
 		let merges = merge_indices(&edited, &applied.merges);
-		let after = cost_inner(setup, &edited, &document, &trial_ids, &merges, false)?;
+		let after = cost(setup, &edited, &document, &trial_ids, &merges, false)?;
 		let after_images = if options.look { Some(setup.renderer.render_gated(&edited, &look_requests, setup.gpu)?.0) } else { None };
 		let folder = out.join("look").join(&folder_name);
 		let mut views = Vec::new();
@@ -897,11 +885,11 @@ mod tests {
 		let shots = vec![(spec.place(None, 320, 180), 320, 180)];
 		let edits = EditsFile::read(r#"{"trials": [{"name": "fog off", "edits": [{"op": "hide", "targets": ["Map.Fog"]}]}]}"#).unwrap();
 		let options = CostOptions { attribute: true, pixels: true, edits: Some(edits), ..Default::default() };
-		let setup = Setup { renderer: &renderer, options: &options, names: vec!["front".into()], shots: &shots, preset: Preset::custom(320, 180, 21), quality: Quality::of(21, false), gpu: None, lent_lighting: false, lent_materials: false };
+		let setup = Setup { renderer: &renderer, options: &options, names: vec!["front".into()], shots: &shots, preset: Preset::custom(320, 180, 21), quality: Quality::of_scale(21, None, false), gpu: None, lent_lighting: false, lent_materials: false };
 		let out = state.join("out");
 		std::fs::create_dir_all(&out).unwrap();
 		let reload = || Ok(map());
-		let (costed, lines) = run(&setup, &scene, &document, Some(&reload), &out, "map").unwrap();
+		let (costed, lines, _) = run(&setup, &scene, &document, Some(&reload), &out, "map").unwrap();
 		let analysis: Value = serde_json::from_slice(&std::fs::read(out.join("analysis.json")).unwrap()).unwrap();
 		assert_eq!(analysis["schema"], SCHEMA);
 		let findings = analysis["findings"].as_array().unwrap();
@@ -967,12 +955,12 @@ mod tests {
 		let phone_preset = Preset::named("phone").unwrap();
 		let custom_preset = Preset::custom(320, 180, 21);
 		let desk_preset = Preset::named("desktop").unwrap();
-		let phone_setup = Setup { renderer: &renderer, options: &options, names: vec!["front".into()], shots: &shots, preset: phone_preset, quality: Quality::of(2, true), gpu: None, lent_lighting: false, lent_materials: false };
-		let custom_setup = Setup { renderer: &renderer, options: &options, names: vec!["front".into()], shots: &shots, preset: custom_preset, quality: Quality::of(21, false), gpu: None, lent_lighting: false, lent_materials: false };
-		let desk_setup = Setup { renderer: &renderer, options: &options, names: vec!["front".into()], shots: &shots, preset: desk_preset, quality: Quality::of(21, false), gpu: None, lent_lighting: false, lent_materials: false };
+		let phone_setup = Setup { renderer: &renderer, options: &options, names: vec!["front".into()], shots: &shots, preset: phone_preset, quality: Quality::of_scale(2, None, true), gpu: None, lent_lighting: false, lent_materials: false };
+		let custom_setup = Setup { renderer: &renderer, options: &options, names: vec!["front".into()], shots: &shots, preset: custom_preset, quality: Quality::of_scale(21, None, false), gpu: None, lent_lighting: false, lent_materials: false };
+		let desk_setup = Setup { renderer: &renderer, options: &options, names: vec!["front".into()], shots: &shots, preset: desk_preset, quality: Quality::of_scale(21, None, false), gpu: None, lent_lighting: false, lent_materials: false };
 		run(&phone_setup, &scene, &document, None, &phone_out, "map").unwrap();
 		run(&custom_setup, &scene, &document, None, &custom_out, "map").unwrap();
-		let (_, desk_lines) = run(&desk_setup, &scene, &document, None, &desk_out, "map").unwrap();
+		let (_, desk_lines, _) = run(&desk_setup, &scene, &document, None, &desk_out, "map").unwrap();
 
 		let phone_json: Value = serde_json::from_slice(&std::fs::read(phone_out.join("analysis.json")).unwrap()).unwrap();
 		let custom_json: Value = serde_json::from_slice(&std::fs::read(custom_out.join("analysis.json")).unwrap()).unwrap();

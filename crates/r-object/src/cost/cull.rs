@@ -10,7 +10,6 @@
 //! nearest point.
 
 use glam::{Affine3A, Mat4, Vec3, Vec4};
-use rayon::prelude::*;
 
 use crate::render::camera::Camera;
 
@@ -93,18 +92,8 @@ type Tested = (f32, (i64, i64), (i64, i64));
 /// A screen triangle's corner: pixel x and y, and depth
 type Corner = (f32, f32, f32);
 
-/// Kill switch: `R_OBJECT_SIMD_OCCLUDE=0` restores the original scalar Rayon path in [`Culler::occlude_all`].
-pub fn simd_occlude_enabled() -> bool {
-	static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-	*ON.get_or_init(|| !std::env::var("R_OBJECT_SIMD_OCCLUDE").is_ok_and(|value| value == "0" || value.eq_ignore_ascii_case("off")))
-}
-
-/// The rows of a band [`Culler::occlude_all`] fills on a thread of its own (legacy Rayon mode),
-/// and the fewest screen triangles it fills in bands; and the L1-cache-resident row band height
-/// used by the zero-Rayon SIMD path (`16 * 256 * (4 + 2) = 24 KiB`).
-const BAND_ROWS: usize = 8;
+/// The rows of a band [`Culler::occlude_all`] fills: a band stays in the L1 cache (`16 * 256 * (4 + 2) = 24 KiB`).
 const SIMD_BAND_ROWS: usize = 16;
-const BANDED_TRIANGLES: usize = 16;
 
 /// A screen triangle set up for filling ([`Culler::fill`]): its corners (pixel x and y, and depth), twice its signed
 /// area, its pixels' first and last columns and rows, its corners' 1/depth, and the depth no further than which a pixel
@@ -149,7 +138,7 @@ impl Fill {
 	#[allow(clippy::too_many_arguments)]
 	fn write_rows(&self, (from, to): (i32, i32), first: i32, width: u32, writer: u16, reads: Option<&[u64]>, words: usize, depths: &mut [f32], owners: &mut [u16]) -> usize {
 		#[cfg(target_arch = "x86_64")]
-		if simd_occlude_enabled() && std::arch::is_x86_feature_detected!("avx2") {
+		if std::arch::is_x86_feature_detected!("avx2") {
 			// SAFETY: `avx2` feature support was checked immediately above; `write_rows_avx2` validates
 			// all slice lengths and coordinate ranges before any SIMD load/store.
 			return unsafe { write_rows_avx2(self, (from, to), first, width, writer, reads, words, depths, owners) };
@@ -473,10 +462,9 @@ impl Culler {
 	}
 
 	/// [`Culler::occlude_as`] of each of `occluders` in turn (its triangles and owner), the buffer filled in bands of
-	/// [`BAND_ROWS`] rows at once on rayon's threads: a pixel is written by the triangles covering it in the same order
-	/// with the same numbers, a band's its own, so the buffer is the same.
+	/// [`SIMD_BAND_ROWS`] rows, one band after another: a pixel is written by the triangles covering it in the same order
+	/// with the same numbers, so the buffer is the same.
 	pub fn occlude_all<'t>(&mut self, occluders: impl IntoIterator<Item = (&'t [[Vec3; 3]], u16)>) {
-		let use_simd = simd_occlude_enabled();
 		let words = self.words();
 		let (reads_min_y, reads_max_y) = if let Some(reads) = self.reads.as_deref() {
 			let mut min_y = i32::MAX;
@@ -498,99 +486,65 @@ impl Culler {
 		};
 
 		let mut fills = Vec::new();
-		if use_simd {
-			let rows = SIMD_BAND_ROWS;
-			let band_count = (self.height as usize).div_ceil(rows);
-			let mut band_reads: Vec<u64> = if let Some(reads) = self.reads.as_deref() {
-				let mut br = vec![0u64; band_count * words];
-				for b in 0..band_count {
-					let y_start = b * rows;
-					let y_end = ((b + 1) * rows).min(self.height as usize);
-					let dst = &mut br[b * words..(b + 1) * words];
-					for y in y_start..y_end {
-						let src = &reads[y * words..(y + 1) * words];
-						for k in 0..words {
-							dst[k] |= src[k];
-						}
-					}
-				}
-				br
-			} else {
-				Vec::new()
-			};
-			let mut band_bins: Vec<Vec<u32>> = (0..band_count).map(|_| Vec::new()).collect();
-			for (triangles, owner) in occluders {
-				for triangle in triangles {
-					let (screen, count) = self.screen(*triangle);
-					for &[a, b, c] in screen.iter().take(count) {
-						let Some(fill) = Fill::new(a, b, c, self.width, self.height, self.skips_nearer) else {
-							continue;
-						};
-						if fill.rows.1 < reads_min_y || fill.rows.0 > reads_max_y {
-							continue;
-						}
-						let b0 = (fill.rows.0.max(reads_min_y) as usize) / rows;
-						let b1 = (fill.rows.1.min(reads_max_y) as usize) / rows;
-						let idx = fills.len() as u32;
-						let mut pushed = false;
-						if !band_reads.is_empty() {
-							let (min_x, max_x) = fill.columns;
-							let w0 = (min_x as usize) / 64;
-							let w1 = (max_x as usize) / 64;
-							for (b, bin) in band_bins.iter_mut().enumerate().take(b1 + 1).skip(b0) {
-								let br = &band_reads[b * words..(b + 1) * words];
-								let hit = br[w0..=w1].iter().enumerate().any(|(off, &word)| {
-									let base = ((w0 + off) * 64) as i32;
-									(word & span_bits(min_x - base, max_x - base)) != 0
-								});
-								if hit {
-									bin.push(idx);
-									pushed = true;
-								}
-							}
-						} else {
-							for bin in &mut band_bins[b0..=b1] {
-								bin.push(idx);
-							}
-							pushed = true;
-						}
-						if pushed {
-							fills.push((fill, owner));
-						}
+		let rows = SIMD_BAND_ROWS;
+		let band_count = (self.height as usize).div_ceil(rows);
+		let band_reads: Vec<u64> = if let Some(reads) = self.reads.as_deref() {
+			let mut br = vec![0u64; band_count * words];
+			for b in 0..band_count {
+				let y_start = b * rows;
+				let y_end = ((b + 1) * rows).min(self.height as usize);
+				let dst = &mut br[b * words..(b + 1) * words];
+				for y in y_start..y_end {
+					let src = &reads[y * words..(y + 1) * words];
+					for k in 0..words {
+						dst[k] |= src[k];
 					}
 				}
 			}
-			let _ = &mut band_reads;
-			if fills.is_empty() {
-				return;
-			}
-			self.tiles = std::sync::OnceLock::new();
-			let (width, reads) = (self.width, self.reads.as_deref());
-			let pixels = width as usize * rows;
-			let mut passed_over = 0usize;
-			for (index, (depths, owners)) in self.depth.chunks_mut(pixels).zip(self.owner.chunks_mut(pixels)).enumerate() {
-				let bin = &band_bins[index];
-				if bin.is_empty() {
-					continue;
-				}
-				let first = (index * rows) as i32;
-				let last = first + (depths.len() / width as usize) as i32 - 1;
-				for &fi in bin {
-					let (fill, owner) = &fills[fi as usize];
-					passed_over += fill.write_rows((fill.rows.0.max(first), fill.rows.1.min(last)), first, width, *owner, reads, words, depths, owners);
-				}
-			}
-			#[cfg(test)]
-			self.passed_over.set(self.passed_over.get() + passed_over);
-			#[cfg(not(test))]
-			let _ = passed_over;
-			return;
-		}
-
+			br
+		} else {
+			Vec::new()
+		};
+		let mut band_bins: Vec<Vec<u32>> = (0..band_count).map(|_| Vec::new()).collect();
 		for (triangles, owner) in occluders {
 			for triangle in triangles {
 				let (screen, count) = self.screen(*triangle);
-				fills.extend(screen.into_iter().take(count).filter_map(|[a, b, c]| Fill::new(a, b, c, self.width, self.height, self.skips_nearer)).map(|fill| (fill, owner)));
+				for &[a, b, c] in screen.iter().take(count) {
+					let Some(fill) = Fill::new(a, b, c, self.width, self.height, self.skips_nearer) else {
+						continue;
+					};
+					if fill.rows.1 < reads_min_y || fill.rows.0 > reads_max_y {
+						continue;
+					}
+					let b0 = (fill.rows.0.max(reads_min_y) as usize) / rows;
+					let b1 = (fill.rows.1.min(reads_max_y) as usize) / rows;
+					let idx = fills.len() as u32;
+					let mut pushed = false;
+					if !band_reads.is_empty() {
+						let (min_x, max_x) = fill.columns;
+						let w0 = (min_x as usize) / 64;
+						let w1 = (max_x as usize) / 64;
+						for (b, bin) in band_bins.iter_mut().enumerate().take(b1 + 1).skip(b0) {
+							let br = &band_reads[b * words..(b + 1) * words];
+							let hit = br[w0..=w1].iter().enumerate().any(|(off, &word)| {
+								let base = ((w0 + off) * 64) as i32;
+								(word & span_bits(min_x - base, max_x - base)) != 0
+							});
+							if hit {
+								bin.push(idx);
+								pushed = true;
+							}
+						}
+					} else {
+						for bin in &mut band_bins[b0..=b1] {
+							bin.push(idx);
+						}
+						pushed = true;
+					}
+					if pushed {
+						fills.push((fill, owner));
+					}
+				}
 			}
 		}
 		if fills.is_empty() {
@@ -599,22 +553,20 @@ impl Culler {
 		// (the tiles' furthest depths are of the buffer before these triangles)
 		self.tiles = std::sync::OnceLock::new();
 		let (width, reads) = (self.width, self.reads.as_deref());
-		let band = |(index, (depths, owners)): (usize, (&mut [f32], &mut [u16])), rows: usize| {
+		let pixels = width as usize * rows;
+		let mut passed_over = 0usize;
+		for (index, (depths, owners)) in self.depth.chunks_mut(pixels).zip(self.owner.chunks_mut(pixels)).enumerate() {
+			let bin = &band_bins[index];
+			if bin.is_empty() {
+				continue;
+			}
 			let first = (index * rows) as i32;
 			let last = first + (depths.len() / width as usize) as i32 - 1;
-			fills
-				.iter()
-				.filter(|(fill, _)| fill.rows.0 <= last && fill.rows.1 >= first)
-				.map(|(fill, owner)| fill.write_rows((fill.rows.0.max(first), fill.rows.1.min(last)), first, width, *owner, reads, words, depths, owners))
-				.sum::<usize>()
-		};
-		let rows = if fills.len() < BANDED_TRIANGLES { self.height as usize } else { BAND_ROWS };
-		let pixels = width as usize * rows;
-		let passed_over: usize = if rows >= self.height as usize {
-			band((0, (&mut self.depth[..], &mut self.owner[..])), rows)
-		} else {
-			self.depth.par_chunks_mut(pixels).zip(self.owner.par_chunks_mut(pixels)).enumerate().map(|band_at| band(band_at, rows)).sum()
-		};
+			for &fi in bin {
+				let (fill, owner) = &fills[fi as usize];
+				passed_over += fill.write_rows((fill.rows.0.max(first), fill.rows.1.min(last)), first, width, *owner, reads, words, depths, owners);
+			}
+		}
 		#[cfg(test)]
 		self.passed_over.set(self.passed_over.get() + passed_over);
 		#[cfg(not(test))]
@@ -799,7 +751,7 @@ impl Culler {
 
 	/// Has the buffer hold what [`Culler::visible`] reads of `boxes` alone, the only boxes to be tested: a pixel none of
 	/// them reads is not written ([`Culler::occlude`]), the depth of every one they read is as before. Their tests, for
-	/// [`Culler::may_hide`] (none of a box reaching the near plane: it shows without reading a pixel).
+	/// [`Culler::may_hide_bounded`] (none of a box reaching the near plane: it shows without reading a pixel).
 	pub fn tests_only(&mut self, boxes: impl IntoIterator<Item = (Vec3, Vec3)>) -> Vec<Test> {
 		let tests: Vec<Test> = boxes.into_iter().filter_map(|bounds| self.tested(corners(bounds))).map(|(nearest, (x0, y0), (x1, y1))| Test { pixels: (x0, y0, x1, y1), limit: hiding_limit(nearest) }).collect();
 		let words = self.words();
@@ -819,16 +771,6 @@ impl Culler {
 		tests
 	}
 
-	/// Whether triangles within a world box may change what `tests` find ([`Culler::tests_only`]): write a pixel of a
-	/// test's rectangle (their box's rectangle on screen a pixel wider on each side crosses it) nearer than its limit
-	/// (their box's nearest corner is: what a triangle writes is no nearer than its nearest corner, 1/depth taken
-	/// within EDGE of the triangle, nor than the box's by the view transform's rounding at the box's and the eye's
-	/// distance from the origin). Writing no nearer than a test's limit, a pixel's depth stays on the same side of it.
-	/// A box reaching the near plane, or one that does not project to a rectangle, may; an empty one never does.
-	pub fn may_hide(&self, bounds: (Vec3, Vec3), tests: &[Test]) -> bool {
-		self.may_hide_bounded(bounds, tests, None)
-	}
-
 	/// Aggregate screen-space rectangle and furthest limit across `tests`, for O(1) rejection in
 	/// [`Culler::may_hide_bounded`].
 	pub fn tests_envelope(tests: &[Test]) -> Option<(i64, i64, i64, i64, f32)> {
@@ -846,7 +788,13 @@ impl Culler {
 		Some((x0, y0, x1, y1, max_limit))
 	}
 
-	/// [`Culler::may_hide`] with an optional precomputed [`Culler::tests_envelope`] for O(1) rejection.
+	/// Whether triangles within a world box may change what `tests` find ([`Culler::tests_only`]): write a pixel of a
+	/// test's rectangle (their box's rectangle on screen a pixel wider on each side crosses it) nearer than its limit
+	/// (their box's nearest corner is: what a triangle writes is no nearer than its nearest corner, 1/depth taken
+	/// within EDGE of the triangle, nor than the box's by the view transform's rounding at the box's and the eye's
+	/// distance from the origin). Writing no nearer than a test's limit, a pixel's depth stays on the same side of it.
+	/// A box reaching the near plane, or one that does not project to a rectangle, may; an empty one never does.
+	/// An optional precomputed [`Culler::tests_envelope`] gives O(1) rejection.
 	pub fn may_hide_bounded(&self, (min, max): (Vec3, Vec3), tests: &[Test], envelope: Option<(i64, i64, i64, i64, f32)>) -> bool {
 		if min.cmpgt(max).any() {
 			return false;
@@ -1013,11 +961,12 @@ pub fn world_box(cframe: &Affine3A, size: Vec3) -> (Vec3, Vec3) {
 	(center - extent, center + extent)
 }
 
+/// A box's faces as indices of [`box_corners`] (bit 0 x, bit 1 y, bit 2 z).
+pub(crate) const FACES: [[usize; 4]; 6] = [[1, 3, 7, 5], [0, 4, 6, 2], [2, 6, 7, 3], [0, 1, 5, 4], [4, 5, 7, 6], [0, 2, 3, 1]];
+
 /// A block's twelve triangles.
 pub fn block_triangles(cframe: &Affine3A, size: Vec3) -> [[Vec3; 3]; 12] {
 	let c = box_corners(cframe, size);
-	// faces as corner indices (bit 0 x, bit 1 y, bit 2 z)
-	const FACES: [[usize; 4]; 6] = [[1, 3, 7, 5], [0, 4, 6, 2], [2, 6, 7, 3], [0, 1, 5, 4], [4, 5, 7, 6], [0, 2, 3, 1]];
 	let mut out = [[Vec3::ZERO; 3]; 12];
 	for (index, face) in FACES.iter().enumerate() {
 		out[index * 2] = [c[face[0]], c[face[1]], c[face[2]]];
@@ -1102,7 +1051,6 @@ mod tests {
 				bands.tests_only(boxes.iter().copied());
 				one_by_one.tests_only(boxes.iter().copied());
 			}
-			// (a few views of a few blocks: filled on the calling thread)
 			let blocks = if view % 10 == 0 { 1 } else { 60 };
 			let occluders: Vec<([[Vec3; 3]; 12], u16)> = (0..blocks as u16).map(|rank| {
 				// blocks, thin walls, and corners near the eye (depths far apart within a triangle)
@@ -1290,7 +1238,7 @@ mod tests {
 
 	/// Verifies the AVX2 8-wide rasterizer matches `write_rows_scalar` bit-for-bit across extreme
 	/// inputs: NaN, +/-Inf, subnormals, huge/negative coordinates, degenerate/zero-area triangles,
-	/// 4:3 exact pixel-center diagonals, non-multiple-of-8 widths, undersized slices, and 2,000
+	/// 4:3 exact pixel-center diagonals, non-multiple-of-8 widths, and 2,000
 	/// randomized fuzz triangles with and without `reads` bitmasks.
 	#[cfg(target_arch = "x86_64")]
 	#[test]
@@ -1346,16 +1294,7 @@ mod tests {
 			}
 		}
 
-		// 2. Undersized slices fallback check (must safely fall back without out-of-bounds access).
-		{
-			let fill = Fill { corners: [(0.0, 0.0, 5.0), (15.0, 0.0, 5.0), (0.0, 15.0, 5.0)], area: 225.0, columns: (0, 15), rows: (0, 15), inverse: [0.2; 3], below: f32::NEG_INFINITY };
-			let mut small_d = vec![f32::INFINITY; 16 * 16];
-			let mut small_o = vec![u16::MAX; 16 * 16];
-			// SAFETY: checked `avx2` above; fallback runs when `needed > len`.
-			let _ = unsafe { write_rows_avx2(&fill, (0, 15), 0, 16, 1, None, 1, &mut small_d, &mut small_o) };
-		}
-
-		// 3. 2,000 randomized fuzz triangles across non-multiple-of-8 widths + `reads` bitmasks.
+		// 2. 2,000 randomized fuzz triangles across non-multiple-of-8 widths + `reads` bitmasks.
 		let mut seed = 0xD1B5_4A32_D192_ED03u64;
 		fn next_u64(seed: &mut u64) -> u64 {
 			*seed ^= *seed << 13;

@@ -146,17 +146,3 @@ pub fn scene(scene: &Scene, analysis: &Analysis, view: &ViewCost, heat: bool) ->
 	environment.outdoor_ambient = Vec3::splat(0.45);
 	Scene { parts, particles, beams, trails, environment, materials: scene.materials.clone(), warnings: Vec::new(), ..Default::default() }
 }
-
-/// The colours of a view's costliest batches, as `#rrggbb` (what `draws.png` shows them in).
-pub fn legend(view: &ViewCost, count: usize) -> Vec<(String, String)> {
-	view.batches
-		.iter()
-		.enumerate()
-		.take(count)
-		.map(|(rank, batch)| {
-			let color = if batch.sorted || batch.items.len() == 1 { label_color(&format!("{}#{rank}", batch.label)) } else { label_color(&batch.label) };
-			let hex = format!("#{:02x}{:02x}{:02x}", (color.x * 255.0) as u8, (color.y * 255.0) as u8, (color.z * 255.0) as u8);
-			(batch.label.clone(), hex)
-		})
-		.collect()
-}

@@ -471,10 +471,7 @@ fn mask_layer(mut image: r_object_image::Image, bc: bool) -> r_object_image::Ima
 	image.levels.truncate(1);
 	let mut layer = if image.format == r_object_image::PixelFormat::Rgba8 { image } else { r_object_image::to_rgba8(&image) };
 	r_object_image::generate_mips(&mut layer);
-	match r_object_image::encode_bc4(&layer).filter(|_| bc) {
-		Some(compressed) => compressed,
-		None => layer,
-	}
+	if bc { r_object_image::encode_bc4(&layer).unwrap_or(layer) } else { layer }
 }
 
 impl super::Renderer {
@@ -600,7 +597,7 @@ impl Rows {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::render::fixture_state::FixtureState;
+	use crate::render::fixture_state::{FixtureState, cached_file};
 
 	#[test]
 	fn layouts_pad_rows_and_round_blocks() {
@@ -623,18 +620,9 @@ mod tests {
 		let renderer = super::super::Renderer::new(super::super::test_gpu(), r_object_assets::Assets::new(config)).expect("a renderer");
 		let png = state.path().join("image.png");
 		crate::output::write_png(&png, 16, 16, rgba, true).unwrap();
-		// the asset cache's layout (r_object_assets: FNV-1a 128 of the URI)
-		let mut hash = 0x6c62272e07bb014262b821756295c58du128;
-		for byte in uri.as_bytes() {
-			hash ^= *byte as u128;
-			hash = hash.wrapping_mul(0x0000000001000000000000000000013b);
-		}
-		let hex = format!("{hash:032x}");
-		let dir = state.path().join("assets").join(&hex[..2]);
-		std::fs::create_dir_all(&dir).unwrap();
 		let bytes = std::fs::read(&png).unwrap();
-		std::fs::write(dir.join(format!("{hex}.bin")), &bytes).unwrap();
-		std::fs::write(dir.join(format!("{hex}.json")), serde_json::json!({"uri": uri, "fetched_at": 1, "source_host": "test", "size": bytes.len(), "kind": "png"}).to_string()).unwrap();
+		std::fs::write(cached_file(state.path(), uri, "bin"), &bytes).unwrap();
+		std::fs::write(cached_file(state.path(), uri, "json"), serde_json::json!({"uri": uri, "fetched_at": 1, "source_host": "test", "size": bytes.len(), "kind": "png"}).to_string()).unwrap();
 		(state, renderer)
 	}
 

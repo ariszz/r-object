@@ -112,6 +112,28 @@ pub(super) enum SkinLiveOutcome {
 	Updated { pose: u64, drawn: Option<(Vec3, Vec3)>, skin_ns: u64 },
 }
 
+/// The mesh `bind` posed: its indices over the posed vertices (`bytes` of them), whose box is `drawn` (none: the bind pose's).
+pub(super) fn posed_copy(bind: &GpuMesh, vertex_buffer: wgpu::Buffer, bytes: u64, drawn: Option<(Vec3, Vec3)>, proof: StampProof, pooled: Option<PooledVertexBuffer>) -> GpuMesh {
+	GpuMesh {
+		vertex_buffer,
+		index_buffer: bind.index_buffer.clone(),
+		lods: bind.lods.clone(),
+		high_quality: bind.high_quality,
+		// the bind pose's bounds: the part's mesh transform stays the bind mesh's
+		bounds: bind.bounds,
+		drawn: drawn.unwrap_or(bind.drawn),
+		lod_bounds: None,
+		hollow: (Vec3::ZERO, 0.0),
+		shadow_clusters: Arc::from([]),
+		bind: Some(bind.vertex_buffer.clone()),
+		decal_faces: None,
+		vertex_alpha: bind.vertex_alpha,
+		bytes,
+		proof,
+		_pooled: pooled,
+	}
+}
+
 /// A skinned mesh's bind-pose vertices (as `geometry::from_mesh` uploads them) and skinning data.
 pub struct SkinSource {
 	vertices: Vec<Vertex>,
@@ -228,7 +250,7 @@ impl Skins {
 }
 
 /// A mesh bone's bind CFrame (mesh space): columns right, up, back (notes/mesh.md "Bones").
-fn bind_cframe(bone: &r_object_mesh::Bone) -> Affine3A {
+pub(crate) fn bind_cframe(bone: &r_object_mesh::Bone) -> Affine3A {
 	let r = bone.rotation;
 	let matrix = Mat3A::from_cols(Vec3A::new(r[0][0], r[1][0], r[2][0]), Vec3A::new(r[0][1], r[1][1], r[2][1]), Vec3A::new(r[0][2], r[1][2], r[2][2]));
 	Affine3A::from_mat3_translation(matrix.into(), Vec3::from(bone.position))
@@ -302,9 +324,7 @@ impl MeshScale {
 /// Each mesh bone's skinning matrix in the part's space: the pose of the skeleton's Bone of its name
 /// (relative to the part) times the inverse of its bind CFrame in the part. A bone without a Bone
 /// moves with its nearest ancestor that has one; a root without one keeps its bind pose (skin-pose
-/// "missing-hand").
-/// Fills `out` with each mesh bone's skinning matrix in the part's space, reusing caller-provided
-/// scratch buffers (`found`, `out`) to avoid per-part heap allocations.
+/// "missing-hand"). `found` and `out` are the caller's buffers, reused so that a part allocates nothing.
 fn fill_bone_matrices(bones: &[SkinBone], skeleton: &Skeleton, part: &Affine3A, mesh_scale: MeshScale, found: &mut Vec<Option<Affine3A>>, out: &mut Vec<Affine3A>) {
 	let to_part = part.inverse();
 	found.clear();
@@ -521,29 +541,8 @@ impl Renderer {
 				});
 				(buffer, None)
 			};
-			let totals = &self.skins.totals;
-			totals[0].fetch_add(1, Ordering::Relaxed);
-			totals[1].fetch_add(skinned.as_nanos() as u64, Ordering::Relaxed);
-			totals[2].fetch_add((start.elapsed() - skinned).as_nanos() as u64, Ordering::Relaxed);
-			totals[3].fetch_add(bytes.len() as u64, Ordering::Relaxed);
-			Ok(GpuMesh {
-				vertex_buffer,
-				index_buffer: bind.index_buffer.clone(),
-				lods: bind.lods.clone(),
-				high_quality: bind.high_quality,
-				// the bind pose's bounds: the part's mesh transform stays the bind mesh's
-				bounds: bind.bounds,
-				drawn: drawn.unwrap_or(bind.drawn),
-				lod_bounds: None,
-				hollow: (Vec3::ZERO, 0.0),
-				shadow_clusters: Arc::from([]),
-				bind: Some(bind.vertex_buffer.clone()),
-				decal_faces: None,
-				vertex_alpha: bind.vertex_alpha,
-				bytes: bytes.len() as u64,
-				proof: proof.clone(),
-				_pooled: guard,
-			})
+			self.record_live_skin_stats(skinned.as_nanos() as u64, (start.elapsed() - skinned).as_nanos() as u64, bytes.len() as u64);
+			Ok(posed_copy(bind, vertex_buffer, bytes.len() as u64, drawn, proof.clone(), guard))
 		};
 		if !stable {
 			self.skins.posed.misses.fetch_add(1, Ordering::Relaxed);
@@ -613,23 +612,7 @@ impl Renderer {
 		// ordered after the draws already submitted with it, before the next submit's
 		self.gpu.write_buffer(&vertex_buffer, 0, bytes);
 		// the part's one buffer, with this pose's box
-		let mesh = Arc::new(GpuMesh {
-			vertex_buffer,
-			index_buffer: bind.index_buffer.clone(),
-			lods: bind.lods.clone(),
-			high_quality: bind.high_quality,
-			bounds: bind.bounds,
-			drawn: drawn.unwrap_or(bind.drawn),
-			lod_bounds: None,
-			hollow: (Vec3::ZERO, 0.0),
-			shadow_clusters: Arc::from([]),
-			bind: Some(bind.vertex_buffer.clone()),
-			decal_faces: None,
-			vertex_alpha: bind.vertex_alpha,
-			bytes: bytes.len() as u64,
-			proof,
-			_pooled: None,
-		});
+		let mesh = Arc::new(posed_copy(bind, vertex_buffer, bytes.len() as u64, drawn, proof, None));
 		if stable {
 			let mut live = self.skins.live.lock();
 			if live.len() >= LIVE_KEPT && !live.contains_key(&slot) {
@@ -637,11 +620,7 @@ impl Renderer {
 			}
 			live.insert(slot, LivePart { pose, mesh: mesh.clone() });
 		}
-		let totals = &self.skins.totals;
-		totals[0].fetch_add(1, Ordering::Relaxed);
-		totals[1].fetch_add(skinned.as_nanos() as u64, Ordering::Relaxed);
-		totals[2].fetch_add((start.elapsed() - skinned).as_nanos() as u64, Ordering::Relaxed);
-		totals[3].fetch_add(bytes.len() as u64, Ordering::Relaxed);
+		self.record_live_skin_stats(skinned.as_nanos() as u64, (start.elapsed() - skinned).as_nanos() as u64, bytes.len() as u64);
 		mesh
 	}
 
@@ -673,7 +652,6 @@ impl Renderer {
 			return Ok(LoadOutcome {
 				value: SkinSource { vertices: Vec::new(), joints: Vec::new(), weights: Vec::new(), bones: Vec::new(), used: Vec::new(), used_bits: Vec::new(), unweighted: false, facs: None, bytes: 64, proof },
 				keep,
-				offline_fallback: false,
 			});
 		};
 		let cpu = geometry::from_mesh(&mesh);
@@ -706,7 +684,6 @@ impl Renderer {
 		Ok(LoadOutcome {
 			value: SkinSource { vertices: cpu.vertices, joints: skinning.joints.clone(), weights: skinning.weights.clone(), bones, used, used_bits, unweighted, facs, bytes, proof },
 			keep,
-			offline_fallback: false,
 		})
 	}
 }
@@ -1133,76 +1110,17 @@ mod tests {
 	fn rewriting_local_skinned_mesh_reloads_skin_source() {
 		use std::sync::Arc;
 		use super::Renderer;
+		use crate::render::docs_meshes_tests::{WHITE, mesh_file, square};
 		use crate::scene::Geometry;
 
-		fn skinned_v4(tip_x: f32) -> Vec<u8> {
-			let mut b = Vec::new();
-			let u16 = |b: &mut Vec<u8>, v: u16| b.extend_from_slice(&v.to_le_bytes());
-			let u32 = |b: &mut Vec<u8>, v: u32| b.extend_from_slice(&v.to_le_bytes());
-			let f32 = |b: &mut Vec<u8>, v: f32| b.extend_from_slice(&v.to_le_bytes());
-			let vec3 = |b: &mut Vec<u8>, v: [f32; 3]| {
-				f32(b, v[0]);
-				f32(b, v[1]);
-				f32(b, v[2]);
-			};
-			let names = b"Root\0Child\0";
-			b.extend_from_slice(b"version 4.01\n");
-			u16(&mut b, 24);
-			u16(&mut b, 3);
-			u32(&mut b, 4); // num_verts
-			u32(&mut b, 2); // num_faces
-			u16(&mut b, 0); // num_lods
-			u16(&mut b, 2); // num_bones
-			u32(&mut b, names.len() as u32);
-			u16(&mut b, 1); // num_subsets
-			b.push(1); // num_hq_lods
-			b.push(0); // unused
-			// 4 vertices (40 bytes each: pos[3], norm[3], uv[2], tangent[4], color[4])
-			let verts = [[0.0, 0.0, 0.0], [tip_x, 1.0, 0.0], [tip_x, 2.0, 0.0], [0.0, 2.0, 0.0]];
-			for pos in verts {
-				vec3(&mut b, pos);
-				vec3(&mut b, [0.0, 0.0, 1.0]);
-				f32(&mut b, 0.0);
-				f32(&mut b, 0.0);
-				b.extend_from_slice(&[254, 127, 127, 254]);
-				b.extend_from_slice(&[255, 255, 255, 255]);
+		// a square `stretch` times as wide, its upper corners on the bone Tip
+		let skinned = |stretch: f32| {
+			let mut face = square(WHITE);
+			for corner in &mut face.corners {
+				corner.x *= stretch;
 			}
-			// 4 envelopes (8 bytes each: 4 bone slots, 4 weights): all weighted 100% to subset slot 0 (bone 1 = Child)
-			for _ in 0..4 {
-				b.extend_from_slice(&[0, 0, 0, 0, 255, 0, 0, 0]);
-			}
-			// 2 faces
-			for [i0, i1, i2] in [[0u32, 1, 2], [0, 2, 3]] {
-				u32(&mut b, i0);
-				u32(&mut b, i1);
-				u32(&mut b, i2);
-			}
-			// 2 bones: Root (parent 0xFFFF, pos 0), Child (parent 0, pos (0,1,0)), identity rotation
-			for (name_off, parent, pos) in [(0u32, 0xFFFFu16, [0.0, 0.0, 0.0]), (5, 0, [0.0, 1.0, 0.0])] {
-				u32(&mut b, name_off);
-				u16(&mut b, parent);
-				u16(&mut b, 0xFFFF);
-				f32(&mut b, 2.0);
-				vec3(&mut b, [1.0, 0.0, 0.0]);
-				vec3(&mut b, [0.0, 1.0, 0.0]);
-				vec3(&mut b, [0.0, 0.0, 1.0]);
-				vec3(&mut b, pos);
-			}
-			b.extend_from_slice(names);
-			// 1 subset: faces_begin=0, faces_len=2, verts_begin=0, verts_len=4, num_bones=2, table=[1, 0, 0xFFFF..]
-			u32(&mut b, 0);
-			u32(&mut b, 2);
-			u32(&mut b, 0);
-			u32(&mut b, 4);
-			u32(&mut b, 2);
-			let mut table = [0xFFFFu16; 26];
-			table[0] = 1;
-			table[1] = 0;
-			for entry in table {
-				u16(&mut b, entry);
-			}
-			b
-		}
+			mesh_file(&[vec![face]], true)
+		};
 
 		let state = FixtureState::new("skin-source-stamp");
 		let mesh_path = state.path().join("rig.mesh");
@@ -1217,17 +1135,17 @@ mod tests {
 		let mut scene = crate::scene::extract::extract(&model.into_document());
 		let part = Arc::make_mut(&mut scene.parts[0]);
 		part.geometry = Geometry::MeshPart { mesh: uri.clone(), initial_size: Vec3::splat(2.0), fidelity: 0 };
-		// Rotate Child bone 90 degrees about Z (moves vertex (tip_x, 1, 0) to (0, 1 + tip_x, 0)).
+		// Rotate the Tip bone 90 degrees about Z (moves vertex (x, 2, 0) to (-2, 1 + x, 0)).
 		part.skeleton = Some(Arc::new(skeleton(&[
 			("Root", Affine3A::IDENTITY),
-			("Child", Affine3A::from_translation(Vec3::Y) * Affine3A::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+			("Tip", Affine3A::from_translation(Vec3::Y) * Affine3A::from_rotation_z(std::f32::consts::FRAC_PI_2)),
 		])));
 
-		std::fs::write(&mesh_path, skinned_v4(1.0)).unwrap();
+		std::fs::write(&mesh_path, skinned(1.0)).unwrap();
 		let bind_a = renderer.load_mesh(&uri).unwrap();
 		let (posed_a, _, _) = renderer.skinned(part, (bind_a, Affine3A::IDENTITY, false), None);
 
-		std::fs::write(&mesh_path, skinned_v4(5.0)).unwrap();
+		std::fs::write(&mesh_path, skinned(5.0)).unwrap();
 		let bind_b = renderer.load_mesh(&uri).unwrap();
 		let (posed_b, _, _) = renderer.skinned(part, (bind_b, Affine3A::IDENTITY, false), None);
 
@@ -1237,7 +1155,6 @@ mod tests {
 			posed_a.drawn,
 			posed_b.drawn
 		);
-		drop(renderer);
 	}
 
 	#[test]

@@ -118,8 +118,6 @@ return function(Context)
 	Floor.CFrame = CFrame.new(0, -0.5, 0)
 	Floor.Parent = Root
 
-	local T = Enum.AlphaMode.Transparency
-
 	-- Context.Phase "forest": Context.Shrubs (20) shrubs a side, 8 studs apart, of the shrub's 12 tilted
 	-- leaf cards each (what the cut-out shadows cost)
 	local TILTS = {
@@ -221,11 +219,8 @@ return function(Context)
 	local Lower = Upper - Sun * (3 / Sun.Y)
 	Card({ Name = "crown-upper", Map = Checker() }, Upper, 6)
 	Card({ Name = "crown-lower", Map = Flat(255) }, Lower, 6)
-	do
-		local Offset = Lower - Upper
-		Entry("crown", "square", Upper + Vector3.new(-2.25, 0, -2.25) + Offset)
-		Entry("crown", "hole", Upper + Vector3.new(-0.75, 0, -2.25) + Offset)
-	end
+	Entry("crown", "square", Lower + Vector3.new(-2.25, 0, -2.25))
+	Entry("crown", "hole", Lower + Vector3.new(-0.75, 0, -2.25))
 
 	-- a shrub: leaf cards tilted every way between 2.5 and 5.5 studs up
 	local ShrubAt = Vector3.new(-35, 0, 40)

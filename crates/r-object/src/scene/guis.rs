@@ -687,11 +687,6 @@ fn player_side(document: &Document, model: Ref) -> Option<Side> {
 }
 
 impl Viewer {
-	/// Whether a part on the camera's line hides the name of the Humanoid in `model`.
-	pub fn occludes(&self, model: Ref) -> bool {
-		self.occludes_for(model, Occlusion::All)
-	}
-
 	/// Whether a wall may hide `model`'s name, `subject` being that humanoid's own NameOcclusion
 	pub fn occludes_for(&self, model: Ref, subject: Occlusion) -> bool {
 		let rule = if self.occlusion == Occlusion::Subject { subject } else { self.occlusion };
@@ -716,7 +711,7 @@ pub fn viewer(document: &Document) -> Option<Viewer> {
 	let character = props::reference(player, "Character").filter(|&model| beams::drawn(document, model));
 	let holder = character.and_then(|model| dom.get_by_ref(model));
 	let child = |test: &dyn Fn(&Instance) -> bool| holder.and_then(|holder| holder.children().iter().filter_map(|&child| dom.get_by_ref(child)).find(|child| test(child)));
-	let head = child(&|child| child.name == "Head" && props::is_a(child, "BasePart")).and_then(part_box).map(|(centre, _)| centre);
+	let head = child(&|child| child.name == "Head" && props::is_a(child, "BasePart")).and_then(|head| props::cframe(head, "CFrame")).map(|cframe| Vec3::from(cframe.translation));
 	let humanoid = child(&|child| child.class == "Humanoid");
 	// Enum.NameOcclusion: NoOcclusion 0, EnemyOcclusion 1, OccludeAll 2
 	let (name_distance, health_distance, occlusion) = match humanoid {
@@ -1088,7 +1083,7 @@ pub fn name_tag(document: &Document, referent: Ref, instance: &Instance, warning
 		return None;
 	}
 	let head = holder.children().iter().filter_map(|&child| document.dom.get_by_ref(child)).find(|child| child.name == "Head" && props::is_a(child, "BasePart"))?;
-	let (centre, _) = part_box(head)?;
+	let centre = Vec3::from(props::cframe(head, "CFrame")?.translation);
 	// a Viewer is shown within the viewer's distances (a default Humanoid's without a local player;
 	// render::guis takes the Viewer's own when the scene names one)
 	let subject = kind == 1;
@@ -1124,29 +1119,9 @@ pub fn name_tag(document: &Document, referent: Ref, instance: &Instance, warning
 		}
 	};
 	let canvases = NAME_SIZES.map(|size| name_canvas(&display, size));
-	let (content, base_content_hash) = contents[0].clone();
-	Some(Gui {
-		path,
-		referent,
-		kind: GuiKind::NameTag(NameTag { head: centre, name_distance, health_distance, subject, viewer: None, health: share, model, canvases, contents, text: display.clone(), color, occluders: Arc::new(Vec::new()), occlusion: Occlusion::of(instance) }),
-		content,
-		dom: None,
-		base_content_hash,
-		content_hash: base_content_hash,
-		local_files: Vec::new(),
-		light_influence: 0.0,
-		brightness: 1.0,
-		always_on_top: true,
-		max_distance: 0.0,
-		clips: true,
-		z_index_behavior: 1,
-		viewports: Vec::new(),
-		solid: None,
-		scale_invariant: false,
-		text: None,
-		text_stroke: None,
-		under: 0,
-	})
+	let (content, hash) = contents[0].clone();
+	let tag = NameTag { head: centre, name_distance, health_distance, subject, viewer: None, health: share, model, canvases, contents, text: display.clone(), color, occluders: Arc::new(Vec::new()), occlusion: Occlusion::of(instance) };
+	Some(own_gui(path, referent, GuiKind::NameTag(tag), content, hash))
 }
 
 /// Roblox's own GUI as a GUI the view draws over every other ([`GuiKind::Chrome`]): its content what it shows
@@ -1154,11 +1129,16 @@ pub fn name_tag(document: &Document, referent: Ref, instance: &Instance, warning
 pub fn chrome(chrome: super::chrome::Chrome) -> Gui {
 	let content = chrome.picture().into_bytes();
 	let hash = fnv1a(&content);
+	own_gui("CoreGui".into(), Ref::none(), GuiKind::Chrome(chrome), Arc::new(content), hash)
+}
+
+/// A GUI with no GUI instance behind it ([`name_tag`], [`chrome`]): its content over everything, plain.
+fn own_gui(path: String, referent: Ref, kind: GuiKind, content: Arc<Vec<u8>>, hash: u64) -> Gui {
 	Gui {
-		path: "CoreGui".into(),
-		referent: Ref::none(),
-		kind: GuiKind::Chrome(chrome),
-		content: Arc::new(content),
+		path,
+		referent,
+		kind,
+		content,
 		dom: None,
 		base_content_hash: hash,
 		content_hash: hash,
@@ -1189,6 +1169,18 @@ pub(crate) fn hides_names(instance: &Instance) -> bool {
 		&& props::f32(instance, "Transparency", 0.0) <= 0.99
 }
 
+/// What `instance` hides names as, a part that can ([`hides_names`]); `owner`: the Humanoid's model it belongs to.
+pub(crate) fn occluder(instance: &Instance, owner: impl FnOnce() -> Ref) -> Option<Occluder> {
+	if !hides_names(instance) {
+		return None;
+	}
+	let frame = props::cframe(instance, "CFrame")?;
+	let size = props::vec3(instance, "Size", Vec3::new(4.0, 1.0, 2.0)).abs();
+	// Enum.PartType.Ball 0
+	let ball = instance.class == "Part" && props::enum_value(instance, "Shape", 1) == 0;
+	Some(Occluder { frame, half: size * 0.5, ball, owner: owner() })
+}
+
 pub fn occluders(document: &Document, roots: &[Ref]) -> Vec<Occluder> {
 	let mut found = Vec::new();
 	let mut stack: Vec<(Ref, Ref)> = roots.iter().map(|&root| (root, Ref::none())).collect();
@@ -1197,14 +1189,7 @@ pub fn occluders(document: &Document, roots: &[Ref]) -> Vec<Occluder> {
 			continue;
 		};
 		let owner = if instance.class == "Model" && instance.children().iter().any(|&child| document.dom.get_by_ref(child).is_some_and(|child| child.class == "Humanoid")) { referent } else { owner };
-		if hides_names(instance)
-			&& let Some(cframe) = props::cframe(instance, "CFrame")
-		{
-			let size = props::vec3(instance, "Size", Vec3::new(4.0, 1.0, 2.0)).abs();
-			// Enum.PartType.Ball 0
-			let ball = instance.class == "Part" && props::enum_value(instance, "Shape", 1) == 0;
-			found.push(Occluder { frame: cframe, half: size * 0.5, ball, owner });
-		}
+		found.extend(occluder(instance, || owner));
 		stack.extend(instance.children().iter().map(|&child| (child, owner)));
 	}
 	found
@@ -1322,7 +1307,7 @@ impl BillboardGui {
 	}
 }
 
-fn fnv1a(bytes: &[u8]) -> u64 {
+pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
 	fnv1a_extend(0xcbf29ce484222325u64, bytes)
 }
 
@@ -1392,6 +1377,27 @@ fn collect_font_json_files(json_path: &Path, out: &mut Vec<PathBuf>) {
 	}
 }
 
+/// Adds the local files a property's `value` names to `files`.
+fn push_local_files(value: &Variant, files: &mut Vec<PathBuf>) {
+	match value {
+		Variant::Content(content) => {
+			if let ContentType::Uri(uri) = content.value() {
+				files.extend(local_file_from_uri(uri));
+			}
+		}
+		Variant::ContentId(id) => files.extend(local_file_from_uri(id.as_str())),
+		Variant::Font(font) => {
+			for uri in std::iter::once(font.family.as_str()).chain(font.cached_face_id.as_deref()) {
+				if let Some(path) = local_file_from_uri(uri) {
+					collect_font_json_files(&path, files);
+					files.push(path);
+				}
+			}
+		}
+		_ => {}
+	}
+}
+
 /// Walks an already-pruned GUI DOM subtree and returns every local file path referenced by any
 /// `Content`, `ContentId`, or `Font` property (images, sprite sheets, local fonts), sorted and
 /// deduplicated.
@@ -1403,29 +1409,7 @@ fn collect_local_files(dom: &WeakDom, root: Ref) -> Vec<PathBuf> {
 			continue;
 		};
 		for value in instance.properties.values() {
-			match value {
-				Variant::Content(content) => {
-					if let ContentType::Uri(uri) = content.value()
-						&& let Some(path) = local_file_from_uri(uri)
-					{
-						files.push(path);
-					}
-				}
-				Variant::ContentId(id) => {
-					if let Some(path) = local_file_from_uri(id.as_str()) {
-						files.push(path);
-					}
-				}
-				Variant::Font(font) => {
-					for uri in std::iter::once(font.family.as_str()).chain(font.cached_face_id.as_deref()) {
-						if let Some(path) = local_file_from_uri(uri) {
-							collect_font_json_files(&path, &mut files);
-							files.push(path);
-						}
-					}
-				}
-				_ => {}
-			}
+			push_local_files(value, &mut files);
 		}
 		stack.extend(instance.children().iter().copied());
 	}
@@ -1666,7 +1650,7 @@ fn hash_str_gui(h: u64, s: &str) -> u64 {
 	fnv1a_extend(h, s.as_bytes())
 }
 
-/// Canonical per-instance FNV-1a step shared by [`hash_gui_dom_and_local_files`] and
+/// Canonical per-instance FNV-1a step shared by [`hash_gui_dom_full`] and
 /// [`GuiPatchCache::patch_props`] so incremental hashes are guaranteed bit-identical.
 #[allow(clippy::too_many_arguments)]
 fn hash_gui_node<'a>(
@@ -1688,6 +1672,9 @@ fn hash_gui_node<'a>(
 	h = fnv1a_extend(h, &(props_buf.len() as u32).to_le_bytes());
 	for &(k, val) in props_buf.iter() {
 		h = hash_str_gui(h, k);
+		if let Some(files) = local_files.as_deref_mut() {
+			push_local_files(val, files);
+		}
 		match val {
 			Variant::Bool(b) => {
 				h = fnv1a_extend(h, &[1, u8::from(*b)]);
@@ -1715,11 +1702,6 @@ fn hash_gui_node<'a>(
 			Variant::ContentId(c) => {
 				h = fnv1a_extend(h, &[7]);
 				h = hash_str_gui(h, c.as_str());
-				if let Some(files) = local_files.as_deref_mut()
-					&& let Some(path) = local_file_from_uri(c.as_str())
-				{
-					files.push(path);
-				}
 			}
 			Variant::Content(c) => {
 				h = fnv1a_extend(h, &[8]);
@@ -1728,11 +1710,6 @@ fn hash_gui_node<'a>(
 					ContentType::Uri(u) => {
 						h = fnv1a_extend(h, &[1]);
 						h = hash_str_gui(h, u);
-						if let Some(files) = local_files.as_deref_mut()
-							&& let Some(path) = local_file_from_uri(u)
-						{
-							files.push(path);
-						}
 					}
 					ContentType::Object(r) => {
 						h = fnv1a_extend(h, &[2]);
@@ -1800,14 +1777,6 @@ fn hash_gui_node<'a>(
 					h = hash_str_gui(h, cached);
 				} else {
 					h = fnv1a_extend(h, &[0]);
-				}
-				if let Some(files) = local_files.as_deref_mut() {
-					for uri in std::iter::once(f.family.as_str()).chain(f.cached_face_id.as_deref()) {
-						if let Some(path) = local_file_from_uri(uri) {
-							collect_font_json_files(&path, files);
-							files.push(path);
-						}
-					}
 				}
 			}
 			Variant::ColorSequence(seq) => {
@@ -1955,11 +1924,6 @@ impl GuiPatchCache {
 /// Independent of arbitrary `Ref` IDs (internal `Ref` targets are hashed by DFS ordinal),
 /// matching identical GUI trees deterministically without running `rbx_binary::to_writer` LZ4
 /// compression.
-fn hash_gui_dom_and_local_files(dom: &WeakDom, root: Ref) -> (u64, Vec<PathBuf>) {
-	let (h, local_files, _, _, _) = hash_gui_dom_full(dom, root, false);
-	(h, local_files)
-}
-
 #[allow(clippy::type_complexity)]
 fn hash_gui_dom_full(
 	dom: &WeakDom,
@@ -2092,7 +2056,7 @@ pub(crate) fn kept_world_form(gui: &mut Gui) {
 	if !gui.viewports.is_empty() || !matches!(gui.kind, GuiKind::Surface(_) | GuiKind::Billboard(_)) {
 		return;
 	}
-	let base = gui.dom.as_ref().map_or(0, |dom| hash_gui_dom_and_local_files(&dom.dom, dom.root).0);
+	let base = gui.dom.as_ref().map_or(0, |dom| hash_gui_dom_full(&dom.dom, dom.root, false).0);
 	gui.base_content_hash = base;
 	gui.content_hash = if gui.dom.is_some() { stamp_gui_hash(base, &gui.local_files).0 } else { 0 };
 	gui.content = Arc::new(Vec::new());
@@ -3006,14 +2970,6 @@ fn corner_radius(document: &Document, frame: &Instance) -> Option<[f32; 2]> {
 	Some(held("TopLeftRadius").or_else(|| held("CornerRadius")).unwrap_or([0.0, 8.0]))
 }
 
-/// A world-space bounding box's half size and centre of a part.
-fn part_box(instance: &Instance) -> Option<(Vec3, Vec3)> {
-	let cframe = props::cframe(instance, "CFrame")?;
-	let size = props::vec3(instance, "Size", Vec3::new(4.0, 1.0, 2.0));
-	let extent = Vec3::from(cframe.matrix3.abs() * glam::Vec3A::from(size * 0.5));
-	Some((Vec3::from(cframe.translation), extent))
-}
-
 /// A Model's box as a Roblox client's `Model:GetBoundingBox()` gives it: turned as the model's pivot
 /// ([`beams::model_pivot`]), centred on the box its parts' Size boxes fill in those axes; and its half
 /// size. Without parts, the pivot and no size.
@@ -3076,10 +3032,6 @@ fn billboard_anchor(document: &Document, instance: &Instance) -> Option<(Affine3
 	None
 }
 
-/// Recomputes only the world placement (`GuiKind::Surface` or `GuiKind::Billboard`) for an
-/// already-extracted world GUI when only its adornee/parent transform changed (skipping `.rbxm`
-/// serialization, hashing, and `GuiDom` reconstruction). Returns `None` if disabled, invalid, or
-/// not a `SurfaceGui`/`BillboardGui` (caller falls back to full [`read`]).
 /// A BillboardGui following `frame`, a box of half size `half` (zero for an attachment).
 fn billboard(instance: &Instance, frame: Affine3A, half: Vec3) -> BillboardGui {
 	// both turn with the adornee, though their page says "relative to the global axes" (recorded: [`billboard_anchor`])
@@ -3101,20 +3053,28 @@ fn hidden_from_local_player(document: &Document, instance: &Instance) -> bool {
 	props::reference(instance, "PlayerToHideFrom").is_some_and(|player| recorded_players(document).first().is_some_and(|local| local.referent() == player))
 }
 
-pub(super) fn world_gui_kind(document: &Document, instance: &Instance) -> Option<GuiKind> {
+/// The world placement (`GuiKind::Surface` or `GuiKind::Billboard`) of a SurfaceGui or BillboardGui by its adornee's
+/// transform now; else why nothing is drawn of it, and what warns of that.
+pub(super) fn world_gui_kind(document: &Document, instance: &Instance) -> Result<GuiKind, (&'static str, Option<&'static str>)> {
 	if !props::bool(instance, "Enabled", true) {
-		return None;
+		return Err(("disabled", None));
 	}
 	match instance.class.as_str() {
 		"SurfaceGui" => {
 			let target = props::reference(instance, "Adornee").unwrap_or_else(|| instance.parent());
-			let part = document.dom.get_by_ref(target).filter(|part| props::is_a(part, "BasePart"))?;
+			let Some(part) = document.dom.get_by_ref(target).filter(|part| props::is_a(part, "BasePart")) else {
+				return Err(("no BasePart adornee", Some("SurfaceGui without a part to draw on (not drawn)")));
+			};
 			if !beams::drawn(document, target) {
-				return None;
+				return Err(("adornee not in world", None));
 			}
-			let cframe = props::cframe(part, "CFrame")?;
+			let Some(cframe) = props::cframe(part, "CFrame") else {
+				return Err(("adornee has no CFrame", None));
+			};
 			let size = props::vec3(part, "Size", Vec3::new(4.0, 1.0, 2.0));
 			let face = props::enum_value(instance, "Face", 5).min(5);
+			// FixedSize: CanvasSize; PixelsPerStud: the face's size in studs times PixelsPerStud
+			// (a 5.3 x 3.7 face at 50 reads AbsoluteSize 265, 185)
 			let canvas = if props::enum_value(instance, "SizingMode", 0) == 1 {
 				let pixels_per_stud = props::f32(instance, "PixelsPerStud", 50.0);
 				face_size(size, face).map(|studs| studs * pixels_per_stud)
@@ -3122,18 +3082,20 @@ pub(super) fn world_gui_kind(document: &Document, instance: &Instance) -> Option
 				props::vec2(instance, "CanvasSize", [800.0, 600.0])
 			};
 			if canvas[0] <= 0.0 || canvas[1] <= 0.0 {
-				return None;
+				return Err(("zero canvas size", None));
 			}
-			Some(GuiKind::Surface(SurfaceGui { cframe, size, face, canvas, z_offset: props::f32(instance, "ZOffset", 0.0) }))
+			Ok(GuiKind::Surface(SurfaceGui { cframe, size, face, canvas, z_offset: props::f32(instance, "ZOffset", 0.0) }))
 		}
 		"BillboardGui" => {
 			if hidden_from_local_player(document, instance) {
-				return None;
+				return Err(("hidden from the local player (PlayerToHideFrom)", None));
 			}
-			let (frame, half) = billboard_anchor(document, instance)?;
-			Some(GuiKind::Billboard(billboard(instance, frame, half)))
+			let Some((frame, half)) = billboard_anchor(document, instance) else {
+				return Err(("no part, attachment or model adornee", Some("BillboardGui without a part, attachment or model to follow (not drawn)")));
+			};
+			Ok(GuiKind::Billboard(billboard(instance, frame, half)))
 		}
-		_ => None,
+		_ => Err(("not a world GUI", None)),
 	}
 }
 
@@ -3158,24 +3120,12 @@ pub(crate) struct ReadGui {
 }
 
 
-/// Like [`read`], also returning an incremental [`GuiPatchCache`] for pure 2D world GUIs
+/// Like [`read`], with `keep` also returning an incremental [`GuiPatchCache`] for pure 2D world GUIs
 /// so subsequent descendant property changes patch `GuiDom` and `base_content_hash` in place, and the [`GuiWorlds`] of one
-/// with `ViewportFrame`s. `direct`: a world GUI without ViewportFrames is kept as its pruned DOM's hash, without its
+/// with `ViewportFrame`s. `direct_world`: a world GUI without ViewportFrames is kept as its pruned DOM's hash, without its
 /// serialised bytes, for an in-process `r-interface` that draws it from [`GuiDom`].
-pub(crate) fn read_kept(
-	document: &Document,
-	referent: Ref,
-	instance: &Instance,
-	direct: bool,
-	skeletons: &mut Skeletons,
-	warnings: &mut Vec<String>,
-	skipped: &mut Vec<SkippedGui>,
-) -> Option<ReadGui> {
-	read_inner(document, referent, instance, skeletons, warnings, skipped, direct, true)
-}
-
 #[allow(clippy::too_many_arguments)]
-fn read_inner(
+pub(crate) fn read_inner(
 	document: &Document,
 	referent: Ref,
 	instance: &Instance,
@@ -3212,50 +3162,14 @@ fn read_inner(
 			};
 			GuiKind::Screen(ScreenGui { display_order: props::i32(instance, "DisplayOrder", 0), area })
 		}
-		"SurfaceGui" => {
-			let target = props::reference(instance, "Adornee").unwrap_or_else(|| instance.parent());
-			let part = document.dom.get_by_ref(target).filter(|part| props::is_a(part, "BasePart"));
-			let Some(part) = part else {
-				warnings.push(format!("{path}: SurfaceGui without a part to draw on (not drawn)"));
-				skipped.push(SkippedGui { path, reason: "no BasePart adornee".into() });
-				return None;
-			};
-			if !beams::drawn(document, target) {
-				skipped.push(SkippedGui { path, reason: "adornee not in world".into() });
+		_ => match world_gui_kind(document, instance) {
+			Ok(kind) => kind,
+			Err((reason, warning)) => {
+				warnings.extend(warning.map(|warning| format!("{path}: {warning}")));
+				skipped.push(SkippedGui { path, reason: reason.into() });
 				return None;
 			}
-			let Some(cframe) = props::cframe(part, "CFrame") else {
-				skipped.push(SkippedGui { path, reason: "adornee has no CFrame".into() });
-				return None;
-			};
-			let size = props::vec3(part, "Size", Vec3::new(4.0, 1.0, 2.0));
-			let face = props::enum_value(instance, "Face", 5).min(5);
-			// FixedSize: CanvasSize; PixelsPerStud: the face's size in studs times PixelsPerStud
-			// (a 5.3 x 3.7 face at 50 reads AbsoluteSize 265, 185)
-			let canvas = if props::enum_value(instance, "SizingMode", 0) == 1 {
-				let pixels_per_stud = props::f32(instance, "PixelsPerStud", 50.0);
-				face_size(size, face).map(|studs| studs * pixels_per_stud)
-			} else {
-				props::vec2(instance, "CanvasSize", [800.0, 600.0])
-			};
-			if canvas[0] <= 0.0 || canvas[1] <= 0.0 {
-				skipped.push(SkippedGui { path, reason: "zero canvas size".into() });
-				return None;
-			}
-			GuiKind::Surface(SurfaceGui { cframe, size, face, canvas, z_offset: props::f32(instance, "ZOffset", 0.0) })
-		}
-		_ => {
-			if hidden_from_local_player(document, instance) {
-				skipped.push(SkippedGui { path, reason: "hidden from the local player (PlayerToHideFrom)".into() });
-				return None;
-			}
-			let Some((frame, half)) = billboard_anchor(document, instance) else {
-				warnings.push(format!("{path}: BillboardGui without a part, attachment or model to follow (not drawn)"));
-				skipped.push(SkippedGui { path, reason: "no part, attachment or model adornee".into() });
-				return None;
-			};
-			GuiKind::Billboard(billboard(instance, frame, half))
-		}
+		},
 	};
 	let clips = props::bool(instance, "ClipsDescendants", false);
 	let allow_solid_fill = match &kind {
@@ -3782,8 +3696,7 @@ mod tests {
 
 	/// A BillboardGui on a Model, its parent with Adornee nil or its Adornee, sits where a 0.747 client draws it
 	/// (sim probes, two takes; [`super::billboard_anchor`]): at the centre of the model's box turned as its pivot,
-	/// at the pivot without parts; its world-space offsets turn with the adornee, a part's too. Before, a
-	/// billboard whose parent was the Model was not drawn, and one adorned to it sat on the world box.
+	/// at the pivot without parts; its world-space offsets turn with the adornee, a part's too.
 	#[test]
 	fn billboards_on_models_sit_on_the_box_turned_as_the_pivot() {
 		use glam::{EulerRot, Quat};
@@ -3912,14 +3825,14 @@ mod tests {
 		assert!(side(false, 21).enemies(side(false, 23)) && side(true, 21).enemies(side(false, 23)) && side(false, 21).enemies(side(true, 23)));
 		assert!(!side(true, 21).enemies(side(true, 23)) && !side(false, 21).enemies(side(false, 21)));
 		let viewer = |occlusion: Occlusion, other: Side| Viewer { model: rbx_dom_weak::types::Ref::none(), head: None, name_distance: 100.0, health_distance: 100.0, occlusion, side: side(false, 21), others: vec![(rig, other)] };
-		assert!(viewer(Occlusion::Enemies, side(false, 23)).occludes(rig) && !viewer(Occlusion::Enemies, side(false, 21)).occludes(rig));
-		assert!(!viewer(Occlusion::None, side(false, 23)).occludes(rig) && viewer(Occlusion::All, side(false, 21)).occludes(rig));
+		assert!(viewer(Occlusion::Enemies, side(false, 23)).occludes_for(rig, Occlusion::All) && !viewer(Occlusion::Enemies, side(false, 21)).occludes_for(rig, Occlusion::All));
+		assert!(!viewer(Occlusion::None, side(false, 23)).occludes_for(rig, Occlusion::All) && viewer(Occlusion::All, side(false, 21)).occludes_for(rig, Occlusion::All));
 		// a rig no player has stands on the Neutral side: hidden from a viewer on a team, shown to a Neutral one (a 0.747
 		// client with a second client joined, two sessions alike)
 		let nobody = rbx_dom_weak::types::Ref::none();
-		assert!(viewer(Occlusion::Enemies, side(false, 23)).occludes(nobody), "a rig no player has, seen from a team");
+		assert!(viewer(Occlusion::Enemies, side(false, 23)).occludes_for(nobody, Occlusion::All), "a rig no player has, seen from a team");
 		let neutral = Viewer { side: side(true, 21), ..viewer(Occlusion::Enemies, side(false, 23)) };
-		assert!(!neutral.occludes(nobody), "a rig no player has, seen by a Neutral viewer");
+		assert!(!neutral.occludes_for(nobody, Occlusion::All), "a rig no player has, seen by a Neutral viewer");
 		// the colours decide: off every team (Team nil, Neutral false) two TeamColors that differ are enemies
 		assert!(side(false, 37).enemies(side(false, 9)) && !side(false, 37).enemies(side(false, 37)));
 	}
@@ -4405,9 +4318,7 @@ mod tests {
 
 	/// What draws over a ViewportFrame's world (a caption after an item's preview) draws no shadow of what lies under
 	/// the world: the GUI's own image draws each shadow once, beneath what it belongs to (classes/UIShadow: "all shadows
-	/// are rendered below the parent instance"), as when nothing follows the frame. Before, the frame's or the backdrop's
-	/// shadow was drawn again over the world and, that object's background cleared, filled its shape (ShowBehindParent,
-	/// the default): the world's parts came out black.
+	/// are rendered below the parent instance"), as when nothing follows the frame.
 	#[test]
 	fn shadows_beneath_a_viewport_frames_world_are_not_drawn_over_it() {
 		use rbx_dom_weak::types::Variant;

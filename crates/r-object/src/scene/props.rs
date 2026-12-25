@@ -105,6 +105,20 @@ pub fn attribute_flag(instance: &Instance, name: &str) -> bool {
 	matches!(instance.properties.get(&rbx_dom_weak::ustr("Attributes")), Some(Variant::Attributes(attributes)) if matches!(attributes.get(name), Some(Variant::Bool(true))))
 }
 
+/// A number attribute of an instance.
+pub fn attribute_number(instance: &Instance, name: &str) -> Option<f32> {
+	match instance.properties.get(&rbx_dom_weak::ustr("Attributes")) {
+		Some(Variant::Attributes(attributes)) => match attributes.get(name)? {
+			Variant::Float64(value) => Some(*value as f32),
+			Variant::Float32(value) => Some(*value),
+			Variant::Int32(value) => Some(*value as f32),
+			Variant::Int64(value) => Some(*value as f32),
+			_ => None,
+		},
+		_ => None,
+	}
+}
+
 pub fn vec3(instance: &Instance, name: &str, fallback: Vec3) -> Vec3 {
 	match get(instance, name) {
 		Some(Variant::Vector3(value)) => Vec3::new(value.x, value.y, value.z),

@@ -475,14 +475,8 @@ impl Frame<'_> {
 		}
 		let mut kept: Vec<KeptLight> = Vec::with_capacity(drew.len());
 		for (index, drew) in drew.into_iter().enumerate() {
-			let mut light = match drew {
-				Some(light) => light,
-				None => match previous.get(index) {
-					Some(light) => light.clone(),
-					// (a light neither drawn nor kept: nothing of it is kept)
-					None => return,
-				},
-			};
+			// (one not drawn again was kept: Frame::lights)
+			let mut light = drew.unwrap_or_else(|| previous[index].clone());
 			light.drawn.copy_from_slice(&drawn[index * 6..index * 6 + 6]);
 			kept.push(light);
 		}
@@ -642,13 +636,8 @@ impl Frame<'_> {
 			counts[2] = drew.iter().filter(|drew| drew.is_some()).count();
 			counts[3] = drew.len();
 		}
-		let mut kept = Vec::with_capacity(drew.len());
-		for (index, drew) in drew.into_iter().enumerate() {
-			match drew.or_else(|| previous.get(index).cloned()) {
-				Some(cascade) => kept.push(cascade),
-				None => return,
-			}
-		}
+		// (one not drawn again was kept: Frame::sun)
+		let kept = drew.into_iter().enumerate().map(|(index, drew)| drew.unwrap_or_else(|| previous[index].clone())).collect();
 		*self.sun.lock() = Some(Sun { size, places, atlas, kept });
 	}
 
@@ -1295,13 +1284,6 @@ impl super::Renderer {
 					}
 				}
 			}
-			// an aimed light's other faces, which the shader never reads, take the empty moments as render_light_shadow_maps
-			// gives them
-			if changes.is_none() {
-				for face in face_count..6 {
-					moments[light_index * 6 + face] = FaceMoments::Whole;
-				}
-			}
 			done.push(light);
 		}
 		let (point_view, _, _) = self.point_light_moments(lights, &drawn, &depth_array, size, false, lease, profile, encoder, Some((&vec![true; lights.len()], &mut using.points)), Some(&moments));
@@ -1418,12 +1400,14 @@ fn sorted(members: &[Member]) -> std::vec::IntoIter<u32> {
 
 #[cfg(test)]
 mod tests {
+	use crate::render::documented_tests::lit;
 	use crate::render::fixture_state::FixtureState;
+	use crate::render::lightgrid::tests::random_shares;
 	use glam::{Affine3A, Quat, Vec3};
 	use rbx_dom_weak::types::Enum;
 
 	use super::super::camera::CameraSpec;
-	use super::super::{Background, ClipKept, Renderer, ViewRequest};
+	use super::super::{Background, ClipKept, ViewRequest};
 	use super::KeptShadows;
 	use crate::scene::build::{ModelBuilder, PartSpec};
 
@@ -1469,11 +1453,12 @@ mod tests {
 		if let Some(turn) = shell {
 			model.part(&PartSpec { shape: Some(0), ..part("Shell", Affine3A::from_rotation_translation(Quat::from_rotation_y(turn), Vec3::new(0.0, 4.0, 0.0)), Vec3::splat(400.0)) });
 		}
-		let mut scene = crate::scene::extract::extract(&model.into_document());
-		let environment = &mut scene.environment;
-		(environment.ambient, environment.outdoor_ambient, environment.environment_diffuse_scale, environment.environment_specular_scale, environment.brightness) = (Vec3::ZERO, Vec3::ZERO, 0.0, 0.0, 0.4);
-		(environment.clock_time, environment.global_shadows, environment.sun_shadow_maps) = (15.0, true, true);
-		scene
+		dim(model)
+	}
+
+	/// The scene of `model` under a dim afternoon sun with shadows, and no other light than its own.
+	fn dim(model: ModelBuilder) -> crate::scene::Scene {
+		lit(model, |environment| (environment.brightness, environment.clock_time, environment.global_shadows, environment.sun_shadow_maps) = (0.4, 15.0, true, true))
 	}
 
 	/// A point or spot light's maps are drawn with places given from its origin and read with places in the world: both put a place on
@@ -1520,13 +1505,7 @@ mod tests {
 		let size = 512u32;
 		let light = ShadowLight { origin: Vec3::new(3.0, 7.0, -2.0), reach: 40.0, aim: glam::Vec4::ZERO, near: 0.05, face: 0.0, range: 40.0, side: 384, blur: 0.0823, across: 1.191_753_6 };
 		let faces = light_shadow_matrices_at(&light);
-		let mut seed = 0x9e37_79b9u32;
-		let mut next = move || {
-			seed ^= seed << 13;
-			seed ^= seed >> 17;
-			seed ^= seed << 5;
-			seed as f32 / u32::MAX as f32
-		};
+		let mut next = random_shares(0x9e37_79b9);
 		let corners = |centre: Vec3, extent: Vec3| std::array::from_fn::<Vec3, 8, _>(|index| centre + extent * Vec3::new(if index & 1 == 0 { -1.0 } else { 1.0 }, if index & 2 == 0 { -1.0 } else { 1.0 }, if index & 4 == 0 { -1.0 } else { 1.0 }));
 		let mut kept = 0usize;
 		for case in 0..400 {
@@ -1568,13 +1547,7 @@ mod tests {
 	#[test]
 	fn a_face_keeps_nothing_past_its_farthest() {
 		use super::super::{ShadowLight, light_shadow_matrices_at};
-		let mut seed = 0x51ed_270bu32;
-		let mut next = move || {
-			seed ^= seed << 13;
-			seed ^= seed >> 17;
-			seed ^= seed << 5;
-			seed as f32 / u32::MAX as f32
-		};
+		let mut next = random_shares(0x51ed_270b);
 		let lights = [
 			ShadowLight { origin: Vec3::new(3.0, 7.0, -2.0), reach: 40.0, aim: glam::Vec4::ZERO, near: 0.05, face: 0.0, range: 40.0, side: 384, blur: 0.0823, across: 1.191_753_6 },
 			ShadowLight { origin: Vec3::new(-50.0, 12.0, 8.0), reach: 25.0, aim: glam::Vec4::new(0.0, -1.0, 0.0, 40f32.to_radians().tan()), near: 0.05, face: 0.0, range: 25.0, side: 384, blur: 0.141, across: 40f32.to_radians().tan() },
@@ -1608,9 +1581,7 @@ mod tests {
 	fn a_shell_round_the_lights_casts_into_none_of_their_faces() {
 		let _one = crate::render::recorded_pictures::one_at_a_time();
 		let state = FixtureState::new("kept-shell");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let renderer = state.renderer();
 		let views = [ViewRequest { width: 192, height: 192, camera: CameraSpec::LookAt { eye: [0.0, 60.0, 0.01], target: [0.0, 0.0, 0.0], fov: 80.0 }, background: Background::Color([0.0; 3]), bloom: false, ..Default::default() }];
 		// (one after another, for what each keeps is 0.4 GB of maps)
 		let clip = |turn: f32| {
@@ -1631,7 +1602,6 @@ mod tests {
 			assert_eq!(differing, 0, "frame {frame}: the kept faces differ from a render keeping nothing");
 			assert_eq!(counts, still, "frame {frame}: the turning shell drew faces again (lights drawn whole, faces in part, draws, texels)");
 		}
-		drop(renderer);
 	}
 
 	/// A face's changed rectangles ([`super::Rects`]) each hold whole every rectangle added, lie apart and are at most
@@ -1682,7 +1652,7 @@ mod tests {
 	fn a_kept_light_face_empties_and_returns_with_the_pose() {
 		use crate::render::docs_meshes_tests::{WHITE, mesh_file, mesh_part, square, with};
 		use crate::render::docs_parts_tests::body;
-		use crate::render::documented_tests::{Made, Studio, daylight, lit};
+		use crate::render::documented_tests::{Made, Studio, daylight};
 		use crate::scene::build::cframe;
 
 		let _one = crate::render::recorded_pictures::one_at_a_time();
@@ -1736,9 +1706,7 @@ mod tests {
 	fn static_dynamic_shadows_match_whole_frame_bit_for_bit() {
 		let _one = crate::render::recorded_pictures::one_at_a_time();
 		let state = FixtureState::new("kept-split");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let renderer = state.renderer();
 		// still for 30 frames (the sun's cascades kept), then a dolly (drawn again every frame)
 		let views = |frame: usize| {
 			let along = frame.saturating_sub(30) as f32;
@@ -1774,7 +1742,6 @@ mod tests {
 		assert!(kept_faces > 0, "faces took static casters");
 		// (all but the first frame and the one a part joins draw only what changed)
 		assert!(kept_frames >= 50 && part_faces > 0, "the lights kept what they drew: {kept_frames} frames, {part_faces} faces drawn in part");
-		drop(renderer);
 	}
 
 	/// A caster whose colour or material changes while its mesh, transform, and cast settings stay put (and a moving
@@ -1784,9 +1751,7 @@ mod tests {
 	fn color_only_change_keeps_local_and_sun_shadows() {
 		let _one = crate::render::recorded_pictures::one_at_a_time();
 		let state = FixtureState::new("kept-color");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let renderer = state.renderer();
 		let views = [ViewRequest { width: 192, height: 192, camera: CameraSpec::LookAt { eye: [0.0, 40.0, 0.01], target: [0.0, 0.0, 0.0], fov: 80.0 }, background: Background::Color([0.0; 3]), bloom: false, ..Default::default() }];
 		let make_scene = |frame: usize| {
 			let mut model = ModelBuilder::new("ColorOnlyShadow");
@@ -1799,11 +1764,7 @@ mod tests {
 			let material = if frame.is_multiple_of(2) { 272 } else { 256 };
 			model.part(&PartSpec { name: "ColorAnimCaster".into(), cframe: Affine3A::from_translation(Vec3::new(caster_x, 2.0, 4.0)), size: Vec3::new(3.0, 4.0, 3.0), color: [r, g, 200], material, ..Default::default() });
 			model.part(&PartSpec { name: "MovingNonCaster".into(), cframe: Affine3A::from_translation(Vec3::new(-8.0 + frame as f32 * 0.5, 2.0, -4.0)), size: Vec3::splat(2.0), color: [200, 100, 50], material: 272, cast_shadow: false, ..Default::default() });
-			let mut scene = crate::scene::extract::extract(&model.into_document());
-			let environment = &mut scene.environment;
-			(environment.ambient, environment.outdoor_ambient, environment.environment_diffuse_scale, environment.environment_specular_scale, environment.brightness) = (Vec3::ZERO, Vec3::ZERO, 0.0, 0.0, 0.4);
-			(environment.clock_time, environment.global_shadows, environment.sun_shadow_maps) = (15.0, true, true);
-			scene
+			dim(model)
 		};
 		let split = ClipKept::live();
 		let whole = ClipKept { shadows: KeptShadows::new(false), ..ClipKept::live() };
@@ -1826,7 +1787,6 @@ mod tests {
 				assert!(counts[1] > 0, "frame {frame}: moving the caster must redraw affected faces");
 			}
 		}
-		drop(renderer);
 	}
 
 	/// A SpotLight whose Angle alone changes blurs its moments by another width ([`super::ShadowLight::blur`]), so a live
@@ -1835,9 +1795,7 @@ mod tests {
 	fn a_spot_lights_angle_takes_its_moments_again() {
 		let _one = crate::render::recorded_pictures::one_at_a_time();
 		let state = FixtureState::new("kept-angle");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let renderer = state.renderer();
 		let views = [ViewRequest { width: 192, height: 192, camera: CameraSpec::LookAt { eye: [0.0, 24.0, 0.01], target: [0.0, 0.0, 0.0], fov: 60.0 }, background: Background::Color([0.0; 3]), bloom: false, ..Default::default() }];
 		let make_scene = |angle: f32| {
 			let mut model = ModelBuilder::new("SpotAngle");
@@ -1845,10 +1803,7 @@ mod tests {
 			let lamp = model.part(&PartSpec { name: "Lamp".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, 12.0, 0.0)), size: Vec3::ONE, transparency: 1.0, cast_shadow: false, ..Default::default() });
 			model.child(lamp, rbx_dom_weak::InstanceBuilder::new("SpotLight").with_property("Shadows", true).with_property("Range", 40.0f32).with_property("Angle", angle).with_property("Face", Enum::from_u32(4)).with_property("Brightness", 4.0f32));
 			model.part(&PartSpec { name: "Caster".into(), cframe: Affine3A::from_translation(Vec3::new(1.0, 5.0, 0.0)), size: Vec3::new(2.0, 0.5, 2.0), color: [255; 3], material: 272, ..Default::default() });
-			let mut scene = crate::scene::extract::extract(&model.into_document());
-			let environment = &mut scene.environment;
-			(environment.ambient, environment.outdoor_ambient, environment.environment_diffuse_scale, environment.environment_specular_scale, environment.brightness) = (Vec3::ZERO, Vec3::ZERO, 0.0, 0.0, 0.0);
-			scene
+			lit(model, |environment| environment.global_shadows = true)
 		};
 		let split = ClipKept::live();
 		let whole = ClipKept { shadows: KeptShadows::new(false), ..ClipKept::live() };
@@ -1863,7 +1818,6 @@ mod tests {
 			let drawn = split.shadows.state.lock().lights.as_ref().expect("kept lights").counts[0];
 			assert_eq!(drawn > 0, matches!(frame, 0 | 2 | 4), "frame {frame} (Angle {angle}): {drawn} lights drawn whole");
 		}
-		drop(renderer);
 	}
 
 	/// A large cylinder enclosing an off-center light (where the box-centered hollow ball is smaller than the light's
@@ -1873,9 +1827,7 @@ mod tests {
 	fn moving_off_center_shell_around_light_redraws_no_faces() {
 		let _one = crate::render::recorded_pictures::one_at_a_time();
 		let state = FixtureState::new("kept-cluster");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu, assets).expect("a renderer");
+		let renderer = state.renderer();
 		let views = [ViewRequest { width: 192, height: 192, camera: CameraSpec::LookAt { eye: [100.0, 45.0, 0.01], target: [100.0, 0.0, 0.0], fov: 80.0 }, background: Background::Color([0.0; 3]), bloom: false, ..Default::default() }];
 		let make_scene = |turn: f32| {
 			let mut model = ModelBuilder::new("OffCenterShell");
@@ -1894,11 +1846,7 @@ mod tests {
 				material: 272,
 				..Default::default()
 			});
-			let mut scene = crate::scene::extract::extract(&model.into_document());
-			let environment = &mut scene.environment;
-			(environment.ambient, environment.outdoor_ambient, environment.environment_diffuse_scale, environment.environment_specular_scale, environment.brightness) = (Vec3::ZERO, Vec3::ZERO, 0.0, 0.0, 0.4);
-			(environment.clock_time, environment.global_shadows, environment.sun_shadow_maps) = (15.0, true, true);
-			scene
+			dim(model)
 		};
 		let kept = ClipKept::live();
 		for frame in 0..14 {
@@ -1912,6 +1860,5 @@ mod tests {
 				assert_eq!((counts[0], counts[1], counts[2]), (0, 0, 0), "frame {frame}: distant rotating shell redrew faces {counts:?}");
 			}
 		}
-		drop(renderer);
 	}
 }

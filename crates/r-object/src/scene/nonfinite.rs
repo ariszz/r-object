@@ -3,7 +3,7 @@
 //! r-interface is handed finite values alone ([`sanitize_gui`]).
 
 use rbx_dom_weak::types::{Color3, ColorSequence, ColorSequenceKeypoint, NumberSequence, NumberSequenceKeypoint, Ref, UDim, UDim2, Variant, Vector2};
-use rbx_dom_weak::{Instance, Ustr, WeakDom, ustr};
+use rbx_dom_weak::{Instance, WeakDom, ustr};
 use serde_json::Value;
 
 use super::props;
@@ -180,32 +180,23 @@ fn udim_of(instance: &Instance, property: &str) -> UDim {
 /// Rewrites a GUI's own copy (`root` and everything under it) so that finite values draw what a
 /// Roblox client draws with the NaNs and infinities it holds. Whether it held any.
 pub(crate) fn sanitize_gui(dom: &mut WeakDom, root: Ref) -> bool {
-	let mut found: Vec<(Ref, Ustr)> = Vec::new();
+	let mut found: Vec<Ref> = Vec::new();
 	let mut stack = vec![root];
 	while let Some(referent) = stack.pop() {
 		let Some(instance) = dom.get_by_ref(referent) else {
 			continue;
 		};
 		let class = instance.class.as_str();
-		for (&name, value) in &instance.properties {
-			if matters(class, name.as_str(), value) {
-				found.push((referent, name));
-			}
+		if instance.properties.iter().any(|(name, value)| matters(class, name.as_str(), value)) {
+			found.push(referent);
 		}
 		stack.extend_from_slice(instance.children());
 	}
 	if found.is_empty() {
 		return false;
 	}
-	// a stable order, and one visit per instance
-	found.sort_by(|a, b| a.0.to_string().cmp(&b.0.to_string()).then_with(|| a.1.as_str().cmp(b.1.as_str())));
 	let mut edits = Edits::default();
-	let mut previous = Ref::none();
-	for &(referent, _) in &found {
-		if referent == previous {
-			continue;
-		}
-		previous = referent;
+	for referent in found {
 		sanitize_instance(dom, referent, &mut edits);
 	}
 	for (referent, property, value) in edits.set {
@@ -417,8 +408,7 @@ fn sanitize_object(dom: &WeakDom, referent: Ref, instance: &Instance, parent: Re
 				edits.set(referent, "Rotation", Variant::Float32(0.0));
 			}
 			("BackgroundTransparency" | "ImageTransparency" | "GroupTransparency" | "ScrollBarImageTransparency", &Variant::Float32(value)) => {
-				let name = ["BackgroundTransparency", "ImageTransparency", "GroupTransparency", "ScrollBarImageTransparency"].into_iter().find(|known| *known == name.as_str()).unwrap_or("BackgroundTransparency");
-				edits.set(referent, name, Variant::Float32(clamped_unit(value)));
+				edits.set(referent, name.as_str(), Variant::Float32(clamped_unit(value)));
 			}
 			// text with any of the three is not drawn
 			("TextTransparency", _) => edits.set(referent, "TextTransparency", Variant::Float32(1.0)),

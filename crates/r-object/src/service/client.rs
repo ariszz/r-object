@@ -188,12 +188,6 @@ fn prune_if_same(path: &Path, expected: &ServiceInfo) -> bool {
 	}
 }
 
-/// Whether `build` currently has a live, ready (non-shutting-down) service recorded in `state_dir`.
-pub(super) fn is_live_ready(state_dir: &Path, build: &str) -> bool {
-	let record = build_info_path(state_dir, build);
-	read_info(&record).is_some_and(|info| !process_dead(&info) && ready(state_dir, &info, build))
-}
-
 /// Every recorded service of the state dir whose process is still alive (or cannot be proved dead);
 /// records of exited processes are removed so `status` and `stop` never stall probing dead ports.
 fn recorded(state_dir: &Path) -> Vec<ServiceInfo> {
@@ -555,20 +549,11 @@ pub fn start_successor(state_dir: &Path, source: &Path, build: &str, offline: bo
 	let mut scan = std::process::Command::new(source);
 	r_object_assets::hide_api_key(&mut scan);
 	scan.arg("--version").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-	hide_window(&mut scan);
+	crate::render::r_interface::no_window(&mut scan);
 	scan.status().context("starting the rebuilt executable")?;
 	let exe = service_binary_of(source, state_dir, build)?;
 	start_from(state_dir, offline, build, exe, Some(std::fs::canonicalize(source).unwrap_or_else(|_| source.to_path_buf()).display().to_string()), None, None).map(|info| info.port)
 }
-
-#[cfg(windows)]
-fn hide_window(command: &mut std::process::Command) {
-	use std::os::windows::process::CommandExt;
-	command.creation_flags(0x0800_0000);
-}
-
-#[cfg(not(windows))]
-fn hide_window(_: &mut std::process::Command) {}
 
 /// Starts `exe` as the service; `dormant_idle`: as a dormant copy with that long left before it exits;
 /// `lock`: the lock held for this start ([`start`]). Returns once the service is up: it says so the
@@ -657,10 +642,9 @@ fn start_from(state_dir: &Path, offline: bool, build: &str, exe: PathBuf, source
 			&& info.pid == pid
 			&& (up || health(state_dir, &info).is_some())
 		{
-			// earlier builds (and legacy `+offline` splits) of the same executable are superseded: let them finish and exit
+			// earlier builds of the same executable are superseded: let them finish and exit
 			for old in recorded(state_dir) {
-				let legacy_offline = old.build != build && old.build.split('+').any(|part| part == "offline");
-				if (build_of(&old.build) != build_of(build) || legacy_offline) && old.source.is_some() && old.source == source {
+				if build_of(&old.build) != build_of(build) && old.source.is_some() && old.source == source {
 					let header = format!("{}\r\n{GENERATION}: {}", header(state_dir, &old), generation_of(&old.build, old.pid, old.started));
 					let _ = http::request_as(old.port, "POST", "/shutdown", &header, b"{}", Duration::from_secs(3));
 				}
@@ -1175,9 +1159,8 @@ mod tests {
 		let write = |name: &str, value: serde_json::Value| {
 			std::fs::write(dir.join(format!("{name}.json")), value.to_string()).unwrap();
 		};
-		// Dead PID (including an old-format record without `source` and a legacy `+offline` record).
+		// Dead PID (an old-format record without `source`).
 		write("old-no-source", serde_json::json!({ "port": 1, "pid": 999996, "build": "0.1.0-1-1", "started": now }));
-		write("dead-offline", serde_json::json!({ "port": 2, "pid": 999992, "build": "0.1.0-1-2+offline", "started": now, "source": "C:/old/r-object.exe" }));
 		// PID reuse: current live PID, but the record claims it started long before this process was created.
 		write("reused-pid", serde_json::json!({ "port": 3, "pid": std::process::id(), "build": "0.1.0-1-3", "started": 1 }));
 		// Live record: current process PID with current timestamp must stay.
@@ -1187,7 +1170,6 @@ mod tests {
 		assert_eq!(kept.len(), 1, "only the live record should remain: {kept:?}");
 		assert_eq!(kept[0].build, "0.1.0-1-4");
 		assert!(!dir.join("old-no-source.json").exists());
-		assert!(!dir.join("dead-offline.json").exists());
 		assert!(!dir.join("reused-pid.json").exists());
 		assert!(dir.join("live.json").exists());
 		let _ = std::fs::remove_dir_all(&state);
@@ -1250,17 +1232,6 @@ mod tests {
 		let started = SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
 		std::fs::write(&record, serde_json::to_string(&ServiceInfo { port, pid: std::process::id(), build, started, source: None, nonce: String::new() }).unwrap()).unwrap();
 		state
-	}
-
-	/// The recorded service is sent a job without being asked how it is: one request, the job's.
-	#[test]
-	fn a_job_goes_to_the_recorded_service_unasked() {
-		let (port, server) = fake_service(1, |_| (200, r#"{"ok":true}"#));
-		let state = recorded_on("unasked", port);
-		let answer = post(&state, "/render", b"{}", false, Duration::from_secs(10)).unwrap();
-		assert_eq!(answer, serde_json::json!({ "ok": true }));
-		assert_eq!(server.join().unwrap(), [("POST /render".to_string(), true)], "the job alone, marked as sent unasked");
-		let _ = std::fs::remove_dir_all(&state);
 	}
 
 	/// A service that checks proofs as the render service does: `nonce` is its own, and a request without

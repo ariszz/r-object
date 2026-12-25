@@ -224,9 +224,6 @@ return function(Context)
 		end
 		Layout.arms = { { name = "outdoor", lighting = { OutdoorAmbient = { 178, 178, 178 } } } }
 	elseif Phase == "walls" then
-		-- lg-specular's wall in the open, 80 long, 40 tall and 0.5 thick, its face towards -Z, and the same wall 2 and 1
-		-- studs thick, 20 tall, and on a voxel boundary; each seen head-on from 45 studs (OutdoorAmbient alone: how
-		-- much of the sky its face's grid sees, top to bottom)
 		local Walls: { any } = {
 			{ Name = "w05", Thick = 0.5, Tall = 40, Z = 6.5 },
 			{ Name = "w1", Thick = 1, Tall = 40, Z = 6.5 },

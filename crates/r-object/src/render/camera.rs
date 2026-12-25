@@ -63,10 +63,7 @@ fn default_padding() -> f32 {
 }
 
 /// A Roblox client's near plane, studs: `Camera.NearPlaneZ` is -0.1 wherever the camera stands and whatever it looks
-/// at (Studio 0.750: from 6, 11 and 500 studs off its focus alike). A look-at camera had taken a fitted orbit's
-/// (`near_for`: a five-hundredth of the distance to the target, 0.012 from 6 studs), so it drew a face 0.036 studs
-/// in front of the eye that a client clips, and the scene board's `camera/near-plane-0.1` was a red wall where the
-/// client shows the sky behind it.
+/// at (Studio 0.750: from 6, 11 and 500 studs off its focus alike).
 pub const CLIENT_NEAR: f32 = 0.1;
 
 pub fn default_fov() -> f32 {
@@ -208,49 +205,23 @@ impl Camera {
 	}
 }
 
-/// A camera at `eye` looking at `target` as a Roblox client places `CFrame.lookAt(eye, target)` (`client_look_at`); with
-/// `R_OBJECT_NO_CLIENT_LOOKAT` as r-object did before, +Z up within 2.6 degrees of straight up or down.
-fn look_at(eye: Vec3, target: Vec3, fov: f32, near: f32) -> Camera {
-	if client_look_at_enabled() {
-		return client_look_at(eye, target, fov, near);
-	}
-	let forward = (target - eye).normalize_or(Vec3::NEG_Z);
-	let up = if forward.y.abs() > 0.999 { Vec3::Z } else { Vec3::Y };
-	let right = forward.cross(up).normalize();
-	let up = right.cross(forward);
-	let world = Affine3A::from_cols(right.into(), up.into(), (-forward).into(), eye.into());
-	Camera::perspective(eye, world, fov, near)
-}
-
-/// Below this `|look x up|^2` a client's `CFrame.lookAt` takes its right vector from X instead of the up vector, then
-/// from Y (|look x up| below 5e-7, r-engine's `types::look_along`, measured in Studio 0.747 to the float step).
+/// Below this `|look x up|^2` a client's `CFrame.lookAt` takes its right vector from X instead of the up vector
+/// (|look x up| below 5e-7, r-engine's `types::look_along`, measured in Studio 0.747 to the float step).
 const LOOK_AT_PARALLEL: f32 = 2.5e-13;
 
 /// A camera as a Roblox client places `CFrame.lookAt(eye, target)`: right `(look x Y).Unit`, up `right x look`, however
 /// near straight up or down it looks; only along Y itself is right `(look x X).Unit`. Seen from just above (`eye` 0.01
-/// studs off the vertical), +X is down the frame and +Z left. r-object had turned +Z up within 2.6 degrees of the vertical,
-/// so its views from above were a client's turned a quarter (the scene board's `grazing/tile-*` and `shapes/*-top`:
-/// wedges, shadows and material textures alike), and an orbit's view jumped there whatever its yaw.
-fn client_look_at(eye: Vec3, target: Vec3, fov: f32, near: f32) -> Camera {
+/// studs off the vertical), +X is down the frame and +Z left.
+fn look_at(eye: Vec3, target: Vec3, fov: f32, near: f32) -> Camera {
 	let forward = (target - eye).normalize_or(Vec3::NEG_Z);
 	let mut right = forward.cross(Vec3::Y);
 	if right.length_squared() < LOOK_AT_PARALLEL {
 		right = forward.cross(Vec3::X);
-		if right.length_squared() < LOOK_AT_PARALLEL {
-			right = forward.cross(Vec3::Y);
-		}
 	}
 	let right = right.normalize();
 	let up = right.cross(forward);
 	let world = Affine3A::from_cols(right.into(), up.into(), (-forward).into(), eye.into());
 	Camera::perspective(eye, world, fov, near)
-}
-
-/// `R_OBJECT_NO_CLIENT_LOOKAT` places look-at and orbit cameras as r-object did before it followed the client's `CFrame.lookAt`
-/// (`look_at`).
-fn client_look_at_enabled() -> bool {
-	static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-	*ENABLED.get_or_init(|| std::env::var_os("R_OBJECT_NO_CLIENT_LOOKAT").is_none())
 }
 
 /// A [`CameraSpec`] as a key: its numbers by their bits, so one spec is the same key and nothing else
@@ -688,7 +659,6 @@ mod tests {
 	}
 
 	/// An orbit looking nearly straight down keeps its yaw: the frame's up is the way it looks, as at any other pitch
-	/// (r-object had turned +Z up past 87.4 degrees whatever the yaw)
 	#[test]
 	fn an_orbit_from_nearly_above_keeps_its_yaw() {
 		let bounds = Some((Vec3::splat(-1.0), Vec3::splat(1.0)));

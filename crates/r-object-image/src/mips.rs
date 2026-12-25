@@ -87,9 +87,6 @@ fn chain_for_layer(base: &[u8], dims: [usize; 3], count: usize, filter: MipFilte
 			out.push(next);
 			dims = next_dims;
 		}
-		if out.len() == count - 1 {
-			return out;
-		}
 	}
 
 	let to_linear = srgb_to_linear_table();
@@ -439,9 +436,6 @@ fn halve_even_2d(src: &[u8], width: usize, height: usize) -> (Vec<u8>, [usize; 3
 
 /// Source taps (index, weight) of each output index when halving an axis of length `n`.
 fn taps(n: usize, filter: MipFilter) -> Vec<Vec<(usize, f32)>> {
-	if n <= 1 {
-		return vec![vec![(0, 1.0)]];
-	}
 	let m = n / 2;
 	match filter {
 		MipFilter::Box if n.is_multiple_of(2) => (0..m).map(|i| vec![(2 * i, 0.5), (2 * i + 1, 0.5)]).collect(),
@@ -635,25 +629,6 @@ pub(crate) fn linear_to_srgb_table() -> &'static [u8] {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::{Container, Image};
-
-	fn rgba_image(width: u32, height: u32, data: Vec<u8>) -> Image {
-		Image {
-			width,
-			height,
-			format: PixelFormat::Rgba8,
-			container: Container::Png,
-			levels: vec![data],
-			has_alpha: false,
-			srgb: None,
-			depth: 1,
-			layers: 1,
-			cube: false,
-			premultiplied_alpha: false,
-			dxt5nm: false,
-			metadata: Vec::new(),
-		}
-	}
 
 	#[test]
 	fn even_chain() {
@@ -665,14 +640,14 @@ mod tests {
 				data.extend_from_slice(&[v, v, v, 255]);
 			}
 		}
-		let mut image = rgba_image(4, 2, data);
+		let mut image = Image::from_rgba8(4, 2, data);
 		crate::generate_mips(&mut image);
 		assert_eq!(image.levels.len(), 3);
 		assert_eq!(image.levels[1], [0, 0, 0, 255, 255, 255, 255, 255]);
 		// (0 + 255 + 1) >> 1 = 128
 		assert_eq!(image.levels[2], [128, 128, 128, 255]);
 
-		let mut srgb = rgba_image(4, 2, image.levels[0].clone());
+		let mut srgb = Image::from_rgba8(4, 2, image.levels[0].clone());
 		crate::generate_mips_srgb(&mut srgb);
 		// Half black, half white in linear light is 0.5 → sRGB 188
 		assert_eq!(srgb.levels[2], [188, 188, 188, 255]);
@@ -682,7 +657,7 @@ mod tests {
 	fn float_path_matches_integer_path() {
 		// The generic box downsample agrees with the integer fast path up to rounding
 		let data: Vec<u8> = (0..16 * 8 * 4).map(|i| ((i * 97) % 256) as u8).collect();
-		let mut fast = rgba_image(16, 8, data.clone());
+		let mut fast = Image::from_rgba8(16, 8, data.clone());
 		crate::generate_mips(&mut fast);
 		let floats: Vec<f32> = data.iter().map(|&v| v as f32 / 255.0).collect();
 		let (level1, dims) = downsample(&floats, [16, 8, 1], MipFilter::Box);
@@ -696,14 +671,14 @@ mod tests {
 	fn odd_sizes_keep_every_texel() {
 		// 3x1: 0, 0, 255 → one texel with the exact average 85
 		let data = vec![0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255];
-		let mut image = rgba_image(3, 1, data);
+		let mut image = Image::from_rgba8(3, 1, data);
 		crate::generate_mips(&mut image);
 		assert_eq!(image.levels.len(), 2);
 		assert_eq!(image.levels[1], [85, 85, 85, 85]);
 
 		// 13x7 chain: sizes 13x7, 6x3, 3x1, 1x1
 		for filter in [MipFilter::Box, MipFilter::Triangle] {
-			let mut image = rgba_image(13, 7, vec![200; 13 * 7 * 4]);
+			let mut image = Image::from_rgba8(13, 7, vec![200; 13 * 7 * 4]);
 			crate::generate_mips_with(&mut image, filter, false);
 			let sizes: Vec<usize> = image.levels.iter().map(|l| l.len() / 4).collect();
 			assert_eq!(sizes, [91, 18, 3, 1]);
@@ -751,7 +726,7 @@ mod tests {
 		for (width, height) in [(16, 16), (16, 8), (8, 16), (13, 7), (7, 13), (403, 217), (1, 9), (9, 1), (1, 1), (2, 2), (6, 5), (64, 4), (4, 64), (3, 3), (32, 1)] {
 			let bytes: Vec<u8> = (0..width * height * 4).map(|_| next()).collect();
 			for (filter, space) in [(MipFilter::Triangle, Space::Linear), (MipFilter::Triangle, Space::Gamma2), (MipFilter::Triangle, Space::Stored), (MipFilter::Box, Space::Stored), (MipFilter::Box, Space::Linear), (MipFilter::Box, Space::Gamma2)] {
-				let mut expected = rgba_image(width, height, bytes.clone());
+				let mut expected = Image::from_rgba8(width, height, bytes.clone());
 				generate(&mut expected, filter, space);
 				let Some(mut stream) = Stream::new(width, height, filter, space) else {
 					let even = (0..expected.levels.len() - 1).all(|level| even_or_one((width as usize >> level).max(1)) && even_or_one((height as usize >> level).max(1)));
@@ -792,7 +767,7 @@ mod tests {
 		// Two 2x2 layers with different constant colours
 		let mut data = vec![10u8; 16];
 		data.extend_from_slice(&[250u8; 16]);
-		let mut image = rgba_image(2, 2, data);
+		let mut image = Image::from_rgba8(2, 2, data);
 		image.layers = 2;
 		crate::generate_mips_srgb(&mut image);
 		assert_eq!(image.levels[1], [10, 10, 10, 10, 250, 250, 250, 250]);
@@ -800,7 +775,7 @@ mod tests {
 		// 2x2x2 volume: slices 0 and 255 average to 128 in stored space
 		let mut data = vec![0u8; 16];
 		data.extend_from_slice(&[255u8; 16]);
-		let mut image = rgba_image(2, 2, data);
+		let mut image = Image::from_rgba8(2, 2, data);
 		image.depth = 2;
 		crate::generate_mips(&mut image);
 		assert_eq!(image.levels.len(), 2);
@@ -814,15 +789,15 @@ mod tests {
 		// 2 x 2 of 0, 1 / 0, 0: across (0 + 1 + 1) >> 1 = 1 and 0, then down (1 + 0 + 1) >> 1 = 1, where the
 		// 2 x 2 average (1 + 2) >> 2 is 0
 		let texel = |v: u8| [v, v, v, 255];
-		let mut image = rgba_image(2, 2, [texel(0), texel(1), texel(0), texel(0)].concat());
+		let mut image = Image::from_rgba8(2, 2, [texel(0), texel(1), texel(0), texel(0)].concat());
 		crate::generate_mips_client(&mut image);
 		assert_eq!(image.levels[1], [1, 1, 1, 255]);
-		let mut boxed = rgba_image(2, 2, [texel(0), texel(1), texel(0), texel(0)].concat());
+		let mut boxed = Image::from_rgba8(2, 2, [texel(0), texel(1), texel(0), texel(0)].concat());
 		crate::generate_mips(&mut boxed);
 		assert_eq!(boxed.levels[1], [0, 0, 0, 255]);
 
 		// white beside black under alpha 0: the colour averages in, 128 and alpha 128
-		let mut image = rgba_image(2, 1, [[255, 255, 255, 255], [0, 0, 0, 0]].concat());
+		let mut image = Image::from_rgba8(2, 1, [[255, 255, 255, 255], [0, 0, 0, 0]].concat());
 		crate::generate_mips_client(&mut image);
 		// a 2 x 1 level takes the odd path: the pair rounds down
 		assert_eq!(image.levels[1], [127, 127, 127, 127]);
@@ -830,17 +805,17 @@ mod tests {
 		// 5 x 1 of 0, 255, 0, 255, 0: s = 2.5, texel 0 reads 0.75 (192 / 256 of texel 1), texel 1 reads 3.25
 		// (64 / 256 of texel 4); the area weights give 102
 		let row: Vec<u8> = [0u8, 255, 0, 255, 0].iter().flat_map(|&v| texel(v)).collect();
-		let mut image = rgba_image(5, 1, row);
+		let mut image = Image::from_rgba8(5, 1, row);
 		crate::generate_mips_client(&mut image);
 		assert_eq!(image.levels[1], [texel(191), texel(191)].concat());
 		assert_eq!(image.levels.len(), 3);
 
 		// 1 x 3 is halved down: the middle texel; then the chain ends at 1 x 1 whatever the sides
-		let mut image = rgba_image(1, 3, [texel(10), texel(20), texel(30)].concat());
+		let mut image = Image::from_rgba8(1, 3, [texel(10), texel(20), texel(30)].concat());
 		crate::generate_mips_client(&mut image);
 		assert_eq!(image.levels[1], texel(20));
 		for (width, height) in [(255u32, 255u32), (473, 287), (7, 1), (64, 4)] {
-			let mut image = rgba_image(width, height, vec![200; (width * height * 4) as usize]);
+			let mut image = Image::from_rgba8(width, height, vec![200; (width * height * 4) as usize]);
 			crate::generate_mips_client(&mut image);
 			assert_eq!(image.levels.len() as u32, layout::full_chain_len(width, height, 1), "{width} x {height}");
 			assert!(image.levels.iter().all(|l| l.iter().all(|&v| v == 200)), "{width} x {height}");

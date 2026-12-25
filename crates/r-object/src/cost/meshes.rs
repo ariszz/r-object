@@ -198,7 +198,7 @@ impl Meshes {
 		if !uncached.is_empty() {
 			let decoded: Vec<(String, Result<Arc<MeshStats>, String>)> = uncached
 				.into_par_iter()
-				.filter_map(|(key, geometry)| {
+				.map(|(key, geometry)| {
 					let result = match geometry {
 						Geometry::Union { mesh_data: Some(data), .. } => r_object_mesh::decode_union(data).map(|mesh| (mesh, data.len() as u64)).map_err(|error| error.to_string()),
 						Geometry::Union { asset: Some(asset), .. } => assets.fetch(asset).map_err(|error| error.to_string()).and_then(|fetched| {
@@ -210,9 +210,9 @@ impl Meshes {
 							let len = fetched.bytes.len() as u64;
 							r_object_mesh::decode_mesh(&fetched.bytes).map(|mesh| (mesh, len)).map_err(|error| error.to_string())
 						}),
-						_ => return None,
+						_ => unreachable!("mesh_key gives a key to the geometry above alone"),
 					};
-					Some((key, result.map(|(mesh, file_bytes)| Arc::new(stats_of(&mesh, file_bytes)))))
+					(key, result.map(|(mesh, file_bytes)| Arc::new(stats_of(&mesh, file_bytes))))
 				})
 				.collect();
 			for (key, result) in decoded {
@@ -222,14 +222,13 @@ impl Meshes {
 		let mut stats = HashMap::new();
 		let mut missing = Vec::new();
 		for key in wanted.into_keys() {
-			match cache.get(&key) {
-				Some(Ok(entry)) => {
+			match &cache[&key] {
+				Ok(entry) => {
 					stats.insert(key, entry.clone());
 				}
-				Some(Err(error)) => {
+				Err(error) => {
 					missing.push(format!("{key}: {error}"));
 				}
-				None => {}
 			}
 		}
 		missing.sort();
@@ -296,8 +295,7 @@ pub(crate) fn stats_of(mesh: &r_object_mesh::Mesh, file_bytes: u64) -> MeshStats
 		})
 		.collect::<std::collections::HashSet<_>>()
 		.len() as u32;
-	let limit: u32 = std::env::var("R_OBJECT_COST_OCCLUDER_POSITIONS").ok().and_then(|value| value.parse().ok()).unwrap_or(OCCLUDER_POSITIONS);
-	let full = positions <= limit;
+	let full = positions <= OCCLUDER_POSITIONS;
 	let mut triangles = Vec::with_capacity(if full { indices.len() / 3 } else { 0 });
 	for triangle in indices.chunks_exact(3) {
 		let [a, b, c] = [position(triangle[0]), position(triangle[1]), position(triangle[2])];

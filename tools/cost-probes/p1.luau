@@ -1,4 +1,3 @@
-P.preload()
 P.look(Vector3.new(0, 60, 80), Vector3.zero)
 P.base()
 local FACE, SPAWN = "rbxasset://textures/face.png", "rbxasset://textures/SpawnLocation.png"

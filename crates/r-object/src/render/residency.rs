@@ -750,25 +750,32 @@ mod tests {
 		assert!(std::ptr::eq(plan.shadows[0].0, draw));
 	}
 
+	/// A renderer that sends every render's maps through the feedback, however few
+	fn feedback_renderer(state: &FixtureState) -> Renderer {
+		let renderer = state.renderer();
+		renderer.residency_from.store(0, std::sync::atomic::Ordering::Relaxed);
+		renderer
+	}
+
+	/// An image of `side` texels with its mips, as a kept texture file the cache finds for `uri`
+	fn image_file(state: &FixtureState, renderer: &Renderer, uri: &str, side: u32, seed: u32) -> Arc<GpuTexture> {
+		let rgba: Vec<u8> = (0..side * side * 4).map(|index| (index.wrapping_add(seed).wrapping_mul(2654435761) >> 13) as u8).collect();
+		let mut image = r_object_image::Image::from_rgba8(side, side, rgba);
+		r_object_image::generate_mips_with(&mut image, r_object_image::MipFilter::Triangle, true);
+		let path = state.path().join(format!("{seed}.tex"));
+		assert!(texture_files::write(&path, &image, TextureUse::Color));
+		let key = uri.to_string();
+		renderer.textures.get_or_load(&(content_key(&key), TextureUse::Color), || texture_files::open(&path, &key).ok_or_else(|| anyhow!("the texture file"))).unwrap()
+	}
+
 	/// A decal's image held from a coarser level (what a view far from it samples) draws exactly as
 	/// the whole image does.
 	#[test]
 	fn maps_held_from_a_coarser_level_draw_as_whole_ones() {
 		let state = FixtureState::new("residency");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu.clone(), assets).expect("a renderer");
-		// every render's maps through the feedback, however few
-		renderer.residency_from.store(0, std::sync::atomic::Ordering::Relaxed);
-		// a 256 x 256 image with its mips, as a kept texture file the cache finds for the decal's image
-		let rgba: Vec<u8> = (0..256u32 * 256 * 4).map(|index| (index.wrapping_mul(2654435761) >> 13) as u8).collect();
-		let mut image = r_object_image::Image::from_rgba8(256, 256, rgba);
-		r_object_image::generate_mips_with(&mut image, r_object_image::MipFilter::Triangle, true);
-		let path = state.path().join("decal.tex");
-		assert!(texture_files::write(&path, &image, TextureUse::Color));
+		let renderer = feedback_renderer(&state);
 		let uri = "rbxassetid://424242";
-		let key = uri.to_string();
-		let texture = renderer.textures.get_or_load(&(content_key(&key), TextureUse::Color), || texture_files::open(&path, &key).ok_or_else(|| anyhow!("the texture file"))).unwrap();
+		let texture = image_file(&state, &renderer, uri, 256, 0);
 		// an 8-stud plate with the image on its front, 40 studs away in a 64 px view: 9 px across
 		let mut model = crate::scene::build::ModelBuilder::new("Plate");
 		model.part(&crate::scene::build::PartSpec { name: "Plate".into(), size: glam::Vec3::new(8.0, 8.0, 1.0), ..Default::default() });
@@ -778,13 +785,11 @@ mod tests {
 		let (from_coarser, _) = renderer.render(&scene, std::slice::from_ref(&request)).unwrap();
 		let held = texture.held().expect("its levels read");
 		assert!(held.base > 0 && held.base <= texture.max_base(), "held from level {}", held.base);
-		texture.levels_from(&gpu, 0, &|_| Ok(())).unwrap();
+		texture.levels_from(&renderer.gpu, 0, &|_| Ok(())).unwrap();
 		let (whole, _) = renderer.render(&scene, std::slice::from_ref(&request)).unwrap();
 		assert_eq!(texture.held().unwrap().base, 0);
 		assert!(from_coarser[0].rgba.chunks(4).any(|pixel| pixel != whole[0].rgba[..4].as_ref()), "the decal shows");
 		assert!(from_coarser[0].rgba == whole[0].rgba, "the same pixels");
-		drop(texture);
-		drop(renderer);
 	}
 
 	/// A clip's frames under one camera skip the feedback once it has seen their parts: a part moved
@@ -793,22 +798,9 @@ mod tests {
 	#[test]
 	fn a_clip_skips_the_feedback_for_what_it_saw_and_reads_the_rest_whole() {
 		let state = FixtureState::new("clip-residency");
-		let gpu = crate::render::test_gpu();
-		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(state.path()) });
-		let renderer = Renderer::new(gpu.clone(), assets).expect("a renderer");
-		renderer.residency_from.store(0, std::sync::atomic::Ordering::Relaxed);
-		// an image of `side` texels with its mips, as a kept texture file the cache finds for `uri`
-		let image_file = |uri: &str, side: u32, seed: u32| {
-			let rgba: Vec<u8> = (0..side * side * 4).map(|index| (index.wrapping_add(seed).wrapping_mul(2654435761) >> 13) as u8).collect();
-			let mut image = r_object_image::Image::from_rgba8(side, side, rgba);
-			r_object_image::generate_mips_with(&mut image, r_object_image::MipFilter::Triangle, true);
-			let path = state.path().join(format!("{seed}.tex"));
-			assert!(texture_files::write(&path, &image, TextureUse::Color));
-			let key = uri.to_string();
-			renderer.textures.get_or_load(&(content_key(&key), TextureUse::Color), || texture_files::open(&path, &key).ok_or_else(|| anyhow!("the texture file"))).unwrap()
-		};
+		let renderer = feedback_renderer(&state);
 		let (still_uri, mover_uri) = ("rbxassetid://434343", "rbxassetid://434344");
-		let (still_map, mover_map) = (image_file(still_uri, 512, 1), image_file(mover_uri, 256, 2));
+		let (still_map, mover_map) = (image_file(&state, &renderer, still_uri, 512, 1), image_file(&state, &renderer, mover_uri, 256, 2));
 		// two 8-stud plates with an image each, 80 studs off; the second comes to 6 studs from the camera
 		let scene_at = |near: f32| {
 			let mut model = crate::scene::build::ModelBuilder::new("Plates");
@@ -836,8 +828,6 @@ mod tests {
 		assert!(mover_map.held().unwrap().base == 0 && still_map.held().unwrap().base > 0, "the moved part's map read whole, the still one's kept");
 		let (whole, _) = renderer.render(&scene_at(-74.0), std::slice::from_ref(&request)).unwrap();
 		assert!(near == whole[0].rgba, "the frame is the one drawn on its own");
-		drop((still_map, mover_map));
-		drop(renderer);
 	}
 
 }

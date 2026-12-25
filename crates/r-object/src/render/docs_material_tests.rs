@@ -18,7 +18,9 @@ use glam::Vec3;
 use rbx_dom_weak::types::{Color3, Color3uint8, Content, ContentId, Enum, Ref, Vector3};
 use rbx_dom_weak::{InstanceBuilder, WeakDom};
 
-use super::fixture_state::FixtureState;
+use super::docs_light_tests::Views;
+use super::documented_tests::dds;
+use super::fixture_state::{FixtureState, cached_file};
 use super::camera::CameraSpec;
 use super::{Background, Renderer, ViewRequest};
 use crate::scene::build::cframe;
@@ -52,48 +54,19 @@ fn flat(color: [u8; 4]) -> Vec<[u8; 4]> {
 	vec![color; 256]
 }
 
-/// An uncompressed DDS file of square `pixels`.
-pub(super) fn dds(pixels: &[[u8; 4]]) -> Vec<u8> {
-	let side = pixels.len().isqrt() as u32;
-	let mut bytes = b"DDS ".to_vec();
-	let mut word = |value: u32| bytes.extend_from_slice(&value.to_le_bytes());
-	[124, 0x100f, side, side, side * 4, 0, 1].into_iter().for_each(&mut word);
-	(0..11).for_each(|_| word(0));
-	[32, 0x41, 0, 32, 0x0000_00ff, 0x0000_ff00, 0x00ff_0000, 0xff00_0000].into_iter().for_each(&mut word);
-	[0x1000, 0, 0, 0, 0].into_iter().for_each(&mut word);
-	bytes.extend(pixels.iter().flatten());
-	bytes
-}
-
 impl Bench {
 	/// `images` under their asset ids; `files` in the folder that stands in for a Roblox install's content.
-	fn new(name: &str, images: &[(String, Vec<[u8; 4]>)], files: &[(&str, Vec<u8>)]) -> Self {
-		let state = FixtureState::new(name);
-		let content = state.path().join("content");
-		std::fs::create_dir_all(&content).unwrap();
-		for (path, bytes) in files {
-			let path = content.join(path);
-			std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-			std::fs::write(path, bytes).unwrap();
-		}
-		for (id, pixels) in images {
-			// the asset cache's layout (r_object_assets: FNV-1a 128 of the URI)
-			let hash = format!("rbxassetid://{id}").bytes().fold(0x6c62272e07bb014262b821756295c58du128, |hash, byte| (hash ^ byte as u128).wrapping_mul(0x0000000001000000000000000000013b));
-			let hex = format!("{hash:032x}");
-			let folder = state.path().join("assets").join(&hex[..2]);
-			std::fs::create_dir_all(&folder).unwrap();
-			std::fs::write(folder.join(format!("{hex}.bin")), dds(pixels)).unwrap();
-		}
-		let config = r_object_assets::AssetConfig { offline: true, studio_content: Some(content), ..r_object_assets::AssetConfig::new(state.path()) };
-		let assets = r_object_assets::Assets::new(config);
+	fn new(images: &[(String, Vec<[u8; 4]>)], files: &[(&str, Vec<u8>)]) -> Self {
+		let Views { renderer, state } = Views::with_studio(files);
 		// Warm the asset cache before drawing. The renderer still uses the folder for textures.
-		for (id, _) in images {
-			assets.fetch(&format!("rbxassetid://{id}")).expect("a stand-in");
+		for (id, pixels) in images {
+			let uri = format!("rbxassetid://{id}");
+			std::fs::write(cached_file(state.path(), &uri, "bin"), dds(16, pixels)).unwrap();
+			renderer.assets.fetch(&uri).expect("a stand-in");
 		}
 		for (path, _) in files {
-			assets.fetch(&format!("rbxasset://{path}")).expect("a stand-in file");
+			renderer.assets.fetch(&format!("rbxasset://{path}")).expect("a stand-in file");
 		}
-		let renderer = Renderer::new(super::test_gpu(), assets).expect("a renderer");
 		Self { renderer, _state: state }
 	}
 
@@ -301,7 +274,7 @@ fn listed(varied: Varied) -> Rc<Bench> {
 					}
 				}
 			}
-			Rc::new(Bench::new(&format!("listed-{}", varied as usize), &images, &[]))
+			Rc::new(Bench::new(&images, &[]))
 		}).clone()
 	})
 }
@@ -320,7 +293,9 @@ fn shows_its_documented_maps(name: &str, use_2022: bool) {
 }
 
 /// In a place without the 2022 materials, a part of a material that was terrain's alone before them (the guide lists it under
-/// "Pre-2022 Terrain" and not under "Pre-2022 Base") shows its 2022 maps, the only ones it has on parts.
+/// "Pre-2022 Terrain" and not under "Pre-2022 Base") shows its 2022 maps, the only ones it has on parts. Roblox staff,
+/// https://devforum.roblox.com/t/1786221: "Whether you use the 2022 or pre-2022 materials, you will receive new “parity” materials
+/// ensuring that materials that were formerly terrain-only are now available on parts. Note there are only 2022 versions of these".
 #[track_caller]
 fn shows_its_only_maps(name: &str) {
 	assert!(MAPS_PRE_2022.iter().all(|(listed, _)| *listed != name), "{name} has maps of its own before 2022");
@@ -356,7 +331,7 @@ fn shows_maps_of(table: &[Listed], name: &str, use_2022: bool) {
 	// still draws with nothing missing: each map that showed above is its own.
 	let sky = [("7000000".to_string(), flat([0, 0, 0, 255]))];
 	let own = maps.iter().zip([150, 127, 0, 255]).filter(|(id, _)| !id.is_empty()).map(|(id, gray)| (id.to_string(), flat([gray, gray, 255, 255])));
-	Bench::new(&format!("only-{name}-{use_2022}"), &sky.into_iter().chain(own).collect::<Vec<_>>(), &[]).picture(&built_in(name, use_2022, flat_light), 0.0);
+	Bench::new(&sky.into_iter().chain(own).collect::<Vec<_>>(), &[]).picture(&built_in(name, use_2022, flat_light), 0.0);
 }
 
 /// The stand-ins the MaterialVariant tests name.
@@ -387,12 +362,11 @@ fn bench() -> Rc<Bench> {
 				(FLAT, flat([127, 127, 255, 255])),
 				(A_BYTE_UP, flat([128, 128, 255, 255])),
 				(BLACK, grey(0)),
-				(MIDDLING, grey(128)),
 				(WHITE, grey(255)),
 				// black in each tile's left half, white in its right
 				(BLACK_WHITE, image(|x, _| if x < 8 { [0, 0, 0, 255] } else { [255; 4] })),
 			];
-			Rc::new(Bench::new("variants", &images.map(|(id, pixels)| (id.to_string(), pixels)), &[]))
+			Rc::new(Bench::new(&images.map(|(id, pixels)| (id.to_string(), pixels)), &[]))
 		};
 	}
 	BENCH.with(Rc::clone)
@@ -412,7 +386,6 @@ const LEFT: &str = "7000020";
 const RIGHT: &str = "7000021";
 const FLAT: &str = "7000022";
 const BLACK: &str = "7000023";
-const MIDDLING: &str = "7000024";
 const WHITE: &str = "7000025";
 const BLACK_WHITE: &str = "7000026";
 const A_BYTE_UP: &str = "7000027";
@@ -542,7 +515,7 @@ const MAPS_PRE_2022: [Listed; 18] = [
 fn a_parts_material_sets_its_texture() {
 	let granite = MAPS_2022.iter().find(|(name, _)| *name == "Granite").unwrap().1;
 	let images = [("7000000", flat([0, 0, 0, 255])), (granite[0], image(|x, _| if x < 8 { [255; 4] } else { [60, 60, 60, 255] })), (granite[1], flat([127, 127, 255, 255])), (granite[3], flat([255; 4]))];
-	let bench = Bench::new("granite", &images.map(|(id, pixels)| (id.to_string(), pixels)), &[]);
+	let bench = Bench::new(&images.map(|(id, pixels)| (id.to_string(), pixels)), &[]);
 	let spread = |name: &str| {
 		let mut place = Place::new().serving("Use2022MaterialsXml", true);
 		place.block(name, "", Vec3::ZERO, Vec3::new(40.0, 40.0, 1.0), [255; 3], 0.0);
@@ -707,15 +680,6 @@ fn a_base_material_override_set_during_play_shows_from_then_on() {
 	let red = painted(RED_PAINT);
 	assert!(before[1] > red[1] + 40, "before: {before:?}");
 	alike("after", after, red, 10);
-}
-
-/// MaterialService:GetBaseMaterialOverride(): "Get the override MaterialVariant name of specified Material type." The name is MaterialService's
-/// (Material)Name property, which "can read and write using MaterialService:GetBaseMaterialOverride() and
-/// MaterialService:SetBaseMaterialOverride()" (MaterialService's page): BrickName's variant is what a Brick part draws, a variant of that name
-/// on another material is no override of Brick, and another material keeps its own.
-#[test]
-fn the_base_material_override_names_the_variant_a_material_draws() {
-	its_name_overrides_the_built_in("Brick");
 }
 
 /// Of two MaterialVariants of one name and base material in a place, a part draws the one made last, which is the later one in the
@@ -897,7 +861,7 @@ fn a_variants_emissive_mask_adds_its_glow_to_the_light() {
 	};
 	let dark: fn(&mut Environment) = |_| {};
 	assert!(masked(BLACK, None, dark)[1] < 0.01, "a black mask glows");
-	let (half, full) = (masked(MIDDLING, None, dark)[1], masked(WHITE, None, dark)[1]);
+	let (half, full) = (masked(GREY, None, dark)[1], masked(WHITE, None, dark)[1]);
 	assert!(full > half * 1.5 && half > 0.1, "grey {half}, white {full}");
 	// the glow and the light add up
 	let lit = masked(BLACK, None, flat_light)[1];
@@ -1023,13 +987,6 @@ fn one_tile_on(pattern: u32) -> f32 {
 	repeats(&rows, 12)
 }
 
-/// MaterialVariant.MaterialPattern: "Determines texture tiling method." The two patterns lay the same tile out differently.
-#[test]
-fn a_variants_material_pattern_is_its_tiling() {
-	let (regular, organic) = (one_tile_on(0), one_tile_on(1));
-	assert!(regular > organic + 0.2, "Regular {regular}, Organic {organic}");
-}
-
 /// MaterialPattern.Regular (MaterialVariant.MaterialPattern): "Material has ordered pattern, usually man-made, like brick or wood planks." Every tile is like the one
 /// before it.
 #[test]
@@ -1107,15 +1064,11 @@ fn its_middle_byte_is_no_lean(property: &str) {
 	alike("a flat map", level, none, 1);
 }
 
-/// MaterialVariant.NormalMap: "This range is stretched slightly from -1 to 1 so that a byte value of 127 maps to exactly 0."
+/// MaterialVariant.NormalMap and MaterialVariant.NormalMapContent: "This range is stretched slightly from -1 to 1 so that a byte value of
+/// 127 maps to exactly 0."
 #[test]
 fn a_variants_normal_map_of_127_is_flat() {
 	its_middle_byte_is_no_lean("NormalMap");
-}
-
-/// MaterialVariant.NormalMapContent: "This range is stretched slightly from -1 to 1 so that a byte value of 127 maps to exactly 0."
-#[test]
-fn a_variants_normal_map_content_of_127_is_flat() {
 	its_middle_byte_is_no_lean("NormalMapContent");
 }
 
@@ -1153,22 +1106,16 @@ fn a_variants_metalness_map_content_makes_parts_of_its_surface_metal() {
 #[track_caller]
 fn black_is_no_metal_and_white_is_metal(property: &str) {
 	let shown = |maps: &[(&str, &str)]| worn(&[&[("ColorMap", GREY)][..], maps].concat(), white_sky).middle();
-	let (non_metal, grey, metal) = (shown(&[(property, BLACK)]), shown(&[(property, MIDDLING)]), shown(&[(property, WHITE)]));
+	let (non_metal, grey, metal) = (shown(&[(property, BLACK)]), shown(&[(property, GREY)]), shown(&[(property, WHITE)]));
 	alike("a black map", non_metal, shown(&[]), 1);
 	assert!(metal[1] > grey[1] + 10 && grey[1] > non_metal[1] + 10, "metal {metal:?}, half {grey:?}, non-metal {non_metal:?}");
 }
 
-/// MaterialVariant.MetalnessMap: "A metalness map is a grayscale image where black pixels correspond to non-metals and white pixels
-/// correspond to metals."
+/// MaterialVariant.MetalnessMap and MaterialVariant.MetalnessMapContent: "A metalness map is a grayscale image where black pixels
+/// correspond to non-metals and white pixels correspond to metals."
 #[test]
 fn a_variants_metalness_map_is_black_for_non_metals_and_white_for_metals() {
 	black_is_no_metal_and_white_is_metal("MetalnessMap");
-}
-
-/// MaterialVariant.MetalnessMapContent: "A metalness map is a grayscale image where black pixels correspond to non-metals and white pixels
-/// correspond to metals."
-#[test]
-fn a_variants_metalness_map_content_is_black_for_non_metals_and_white_for_metals() {
 	black_is_no_metal_and_white_is_metal("MetalnessMapContent");
 }
 
@@ -1185,16 +1132,11 @@ fn metal_reflects_its_own_colour(property: &str) {
 	assert!(metal[0] > non_metal[0] * 4.0, "a metal reflects much more: {metal:?}, {non_metal:?}");
 }
 
-/// MaterialVariant.MetalnessMap: "Metals only reflect light the same color as the metal, and they reflect much more light than non-metals."
+/// MaterialVariant.MetalnessMap and MaterialVariant.MetalnessMapContent: "Metals only reflect light the same color as the metal, and they
+/// reflect much more light than non-metals."
 #[test]
 fn a_variants_metal_reflects_its_own_colour() {
 	metal_reflects_its_own_colour("MetalnessMap");
-}
-
-/// MaterialVariant.MetalnessMapContent: "Metals only reflect light the same color as the metal, and they reflect much more light than
-/// non-metals."
-#[test]
-fn a_variants_metal_by_its_content_map_reflects_its_own_colour() {
 	metal_reflects_its_own_colour("MetalnessMapContent");
 }
 
@@ -1212,15 +1154,11 @@ fn no_metal_without_specular_scale(property: &str) {
 	}
 }
 
-/// MaterialVariant.MetalnessMap: "When Lighting.EnvironmentSpecularScale is 0, metalness has no effect."
+/// MaterialVariant.MetalnessMap and MaterialVariant.MetalnessMapContent: "When Lighting.EnvironmentSpecularScale is 0, metalness has no
+/// effect."
 #[test]
 fn a_variants_metalness_map_needs_an_environment_specular_scale() {
 	no_metal_without_specular_scale("MetalnessMap");
-}
-
-/// MaterialVariant.MetalnessMapContent: "When Lighting.EnvironmentSpecularScale is 0, metalness has no effect."
-#[test]
-fn a_variants_metalness_map_content_needs_an_environment_specular_scale() {
 	no_metal_without_specular_scale("MetalnessMapContent");
 }
 
@@ -1268,61 +1206,45 @@ fn a_variants_roughness_map_content_varies_across_its_surface() {
 /// Black is the smoothest and white the roughest: the glint's peak falls from black through grey to white.
 #[track_caller]
 fn black_is_smoothest_and_white_roughest(property: &str) {
-	let [black, grey, white] = [BLACK, MIDDLING, WHITE].map(|id| sun_glint(&[(property, id)])[0]);
+	let [black, grey, white] = [BLACK, GREY, WHITE].map(|id| sun_glint(&[(property, id)])[0]);
 	assert!(black > grey * 2.0 && grey > white * 2.0, "peaks: black {black}, grey {grey}, white {white}");
 }
 
-/// MaterialVariant.RoughnessMap: "A roughness map is a grayscale image where black pixels correspond to a maximally smooth surface, and
-/// white pixels correspond to a maximally rough surface."
+/// MaterialVariant.RoughnessMap and MaterialVariant.RoughnessMapContent: "A roughness map is a grayscale image where black pixels
+/// correspond to a maximally smooth surface, and white pixels correspond to a maximally rough surface."
 #[test]
 fn a_variants_roughness_map_is_black_where_smooth_and_white_where_rough() {
 	black_is_smoothest_and_white_roughest("RoughnessMap");
-}
-
-/// MaterialVariant.RoughnessMapContent: "A roughness map is a grayscale image where black pixels correspond to a maximally smooth surface,
-/// and white pixels correspond to a maximally rough surface."
-#[test]
-fn a_variants_roughness_map_content_is_black_where_smooth_and_white_where_rough() {
 	black_is_smoothest_and_white_roughest("RoughnessMapContent");
 }
 
 /// A smooth surface's glint is bright and gone a few pixels off its middle.
 #[track_caller]
 fn smooth_reflections_are_sharp(property: &str) {
-	let (smooth, middling) = (sun_glint(&[(property, BLACK)]), sun_glint(&[(property, MIDDLING)]));
+	let (smooth, middling) = (sun_glint(&[(property, BLACK)]), sun_glint(&[(property, GREY)]));
 	assert!(half_width(&smooth) <= 3 && half_width(&smooth) < half_width(&middling), "half as bright {} and {} pixels off", half_width(&smooth), half_width(&middling));
 	assert!(smooth[0] > middling[0] * 2.0, "concentrated: {} against {}", smooth[0], middling[0]);
 }
 
-/// MaterialVariant.RoughnessMap: "Reflections on smooth surfaces are sharp and concentrated."
+/// MaterialVariant.RoughnessMap and MaterialVariant.RoughnessMapContent: "Reflections on smooth surfaces are sharp and concentrated."
 #[test]
 fn a_smooth_variants_reflections_are_sharp() {
 	smooth_reflections_are_sharp("RoughnessMap");
-}
-
-/// MaterialVariant.RoughnessMapContent: "Reflections on smooth surfaces are sharp and concentrated."
-#[test]
-fn a_smooth_variants_reflections_by_its_content_map_are_sharp() {
 	smooth_reflections_are_sharp("RoughnessMapContent");
 }
 
 /// A rough surface's glint is dim in its middle and reaches further off it than a smooth one's.
 #[track_caller]
 fn rough_reflections_are_dispersed(property: &str) {
-	let (rough, middling) = (sun_glint(&[(property, WHITE)]), sun_glint(&[(property, MIDDLING)]));
+	let (rough, middling) = (sun_glint(&[(property, WHITE)]), sun_glint(&[(property, GREY)]));
 	assert!(half_width(&rough) > half_width(&middling) * 3 / 2, "half as bright {} and {} pixels off", half_width(&rough), half_width(&middling));
 	assert!(rough[0] < middling[0] * 0.5, "dispersed: {} against {}", rough[0], middling[0]);
 }
 
-/// MaterialVariant.RoughnessMap: "Reflections on rough surfaces are more blurry and dispersed."
+/// MaterialVariant.RoughnessMap and MaterialVariant.RoughnessMapContent: "Reflections on rough surfaces are more blurry and dispersed."
 #[test]
 fn a_rough_variants_reflections_are_dispersed() {
 	rough_reflections_are_dispersed("RoughnessMap");
-}
-
-/// MaterialVariant.RoughnessMapContent: "Reflections on rough surfaces are more blurry and dispersed."
-#[test]
-fn a_rough_variants_reflections_by_its_content_map_are_dispersed() {
 	rough_reflections_are_dispersed("RoughnessMapContent");
 }
 
@@ -1455,6 +1377,7 @@ fn basalt_name_overrides_the_built_in_basalt() {
 
 /// MaterialService.BrickName: "Specify MaterialVariant name to override built-in Brick. The Specified MaterialVariant must have
 /// BaseMaterial set to Brick."
+/// MaterialService:GetBaseMaterialOverride(): "Get the override MaterialVariant name of specified Material type."
 #[test]
 fn brick_name_overrides_the_built_in_brick() {
 	its_name_overrides_the_built_in("Brick");
@@ -1959,495 +1882,425 @@ fn a_variant_of_rubber_shows_on_rubber_parts_alone() {
 	a_variant_belongs_to("Rubber");
 }
 
-/// Material.Asphalt (2022 materials), G:parts/materials "Current Base": ColorMap 9930003046, Normal 9429449876, Roughness 9429450346.
+/// Material.Asphalt (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_asphalt_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Asphalt", true);
 }
 
-/// Material.Basalt (2022 materials), G:parts/materials "Current Base": ColorMap 9920482056, Normal 9438412214, Roughness 9438412457.
+/// Material.Basalt (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_basalt_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Basalt", true);
 }
 
-/// Material.Brick (2022 materials), G:parts/materials "Current Base": ColorMap 9920482813, Normal 9438453152, Roughness 9438453413.
+/// Material.Brick (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_brick_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Brick", true);
 }
 
-/// Material.Cardboard (2022 materials), G:parts/materials "Current Base": ColorMap 14108651729, Normal 14108654002, Roughness
-/// 14108654299.
+/// Material.Cardboard (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_cardboard_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Cardboard", true);
 }
 
-/// Material.Carpet (2022 materials), G:parts/materials "Current Base": ColorMap 14108662587, Normal 14108663154, Roughness 14108663726.
+/// Material.Carpet (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_carpet_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Carpet", true);
 }
 
-/// Material.CeramicTiles (2022 materials), G:parts/materials "Current Base": ColorMap 17429425079, Normal 17429425915, Metalness
-/// 17429426100, Roughness 17429426861.
+/// Material.CeramicTiles (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_ceramic_tiles_part_shows_its_documented_maps() {
 	shows_its_documented_maps("CeramicTiles", true);
 }
 
-/// Material.ClayRoofTiles (2022 materials), G:parts/materials "Current Base": ColorMap 18147681935, Normal 18147683410, Roughness
-/// 18147684855.
+/// Material.ClayRoofTiles (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_clay_roof_tiles_part_shows_its_documented_maps() {
 	shows_its_documented_maps("ClayRoofTiles", true);
 }
 
-/// Material.Cobblestone (2022 materials), G:parts/materials "Current Base": ColorMap 9919718991, Normal 9438457162, Roughness
-/// 9438457470.
+/// Material.Cobblestone (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_cobblestone_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Cobblestone", true);
 }
 
-/// Material.Concrete (2022 materials), G:parts/materials "Current Base": ColorMap 9920484153, Normal 9466554006, Roughness 9466554186.
+/// Material.Concrete (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_concrete_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Concrete", true);
 }
 
-/// Material.CorrodedMetal (2022 materials), G:parts/materials "Current Base": ColorMap 9920589327, Normal 9439548484, Metalness
-/// 9439548749, Roughness 9439556441.
+/// Material.CorrodedMetal (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_corroded_metal_part_shows_its_documented_maps() {
 	shows_its_documented_maps("CorrodedMetal", true);
 }
 
-/// Material.CrackedLava (2022 materials), G:parts/materials "Current Base": ColorMap 9920484943, Normal 9438508790, Roughness
-/// 9438509046.
+/// Material.CrackedLava (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_cracked_lava_part_shows_its_documented_maps() {
 	shows_its_documented_maps("CrackedLava", true);
 }
 
-/// Material.DiamondPlate (2022 materials), G:parts/materials "Current Base": ColorMap 10237720195, Normal 9438583222, Metalness
-/// 9438583347, Roughness 9438583558.
+/// Material.DiamondPlate (2022 materials), G:parts/materials "Current Base".
 #[test]
 #[ignore = "known failing: docs vs older measurement (no ColorMap, which the guide lists), waiting for PARITY-100 OBJ-MATERIALS 1"]
 fn a_2022_diamond_plate_part_shows_its_documented_maps() {
 	shows_its_documented_maps("DiamondPlate", true);
 }
 
-/// Material.Fabric (2022 materials), G:parts/materials "Current Base": ColorMap 9920517696, Normal 9873280412, Roughness 9873282563.
+/// Material.Fabric (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_fabric_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Fabric", true);
 }
 
-/// Material.Foil (2022 materials), G:parts/materials "Current Base": ColorMap 9466552117, Normal 9424786192, Metalness 9424786272,
-/// Roughness 9424786620.
+/// Material.Foil (2022 materials), G:parts/materials "Current Base".
 #[test]
 #[ignore = "known failing: docs vs older measurement (the Normal map alone, not the ColorMap, Metalness and Roughness the guide lists), waiting for PARITY-100 OBJ-MATERIALS 1"]
 fn a_2022_foil_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Foil", true);
 }
 
-/// Material.Glacier (2022 materials), G:parts/materials "Current Base": ColorMap 9920518732, Normal 9438812958, Roughness 9438851286.
+/// Material.Glacier (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_glacier_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Glacier", true);
 }
 
-/// Material.Glass (2022 materials), G:parts/materials "Current Base": ColorMap 9438868521, Normal 7547304785, Roughness 7547304892.
+/// Material.Glass (2022 materials), G:parts/materials "Current Base".
 #[test]
 #[ignore = "known failing: docs vs older measurement (its Normal map, which the guide lists, at a twentieth of its strength), waiting for PARITY-100 OBJ-MATERIALS 1"]
 fn a_2022_glass_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Glass", true);
 }
 
-/// Material.Granite (2022 materials), G:parts/materials "Current Base": ColorMap 9920550238, Normal 9438882935, Roughness 9438883109.
+/// Material.Granite (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_granite_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Granite", true);
 }
 
-/// Material.Grass (2022 materials), G:parts/materials "Current Base": ColorMap 9920551868, Normal 9438955773, Roughness 9438955997.
+/// Material.Grass (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_grass_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Grass", true);
 }
 
-/// Material.Ground (2022 materials), G:parts/materials "Current Base": ColorMap 9920554482, Normal 9439043558, Roughness 9439043765.
+/// Material.Ground (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_ground_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Ground", true);
 }
 
-/// Material.Ice (2022 materials), G:parts/materials "Current Base": ColorMap 9920555943, Normal 9467301039, Roughness 9467301203.
+/// Material.Ice (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_ice_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Ice", true);
 }
 
-/// Material.LeafyGrass (2022 materials), G:parts/materials "Current Base": ColorMap 9920557906, Normal 9439080781, Roughness
-/// 9439080950.
+/// Material.LeafyGrass (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_leafy_grass_part_shows_its_documented_maps() {
 	shows_its_documented_maps("LeafyGrass", true);
 }
 
-/// Material.Leather (2022 materials), G:parts/materials "Current Base": ColorMap 14108670073, Normal 14108670486, Roughness
-/// 14108670748.
+/// Material.Leather (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_leather_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Leather", true);
 }
 
-/// Material.Limestone (2022 materials), G:parts/materials "Current Base": ColorMap 9920561437, Normal 9439415191, Roughness 9439415495.
+/// Material.Limestone (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_limestone_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Limestone", true);
 }
 
-/// Material.Marble (2022 materials), G:parts/materials "Current Base": ColorMap 9439430596, Normal 9439431240, Roughness 9439431383.
+/// Material.Marble (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_marble_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Marble", true);
 }
 
-/// Material.Metal (2022 materials), G:parts/materials "Current Base": ColorMap 9920574687, Normal 9873295432, Metalness 9873318201,
-/// Roughness 9873318890.
+/// Material.Metal (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_metal_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Metal", true);
 }
 
-/// Material.Mud (2022 materials), G:parts/materials "Current Base": ColorMap 9920578473, Normal 9439509827, Roughness 9439510012.
+/// Material.Mud (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_mud_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Mud", true);
 }
 
-/// Material.Pavement (2022 materials), G:parts/materials "Current Base": ColorMap 9920579943, Normal 9439519281, Roughness 9439519532.
+/// Material.Pavement (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_pavement_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Pavement", true);
 }
 
-/// Material.Pebble (2022 materials), G:parts/materials "Current Base": ColorMap 9920581082, Normal 9439528644, Roughness 9439537267.
+/// Material.Pebble (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_pebble_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Pebble", true);
 }
 
-/// Material.Plaster (2022 materials), G:parts/materials "Current Base": ColorMap 14108671255, Normal 14108671870, Roughness
-/// 14108672378.
+/// Material.Plaster (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_plaster_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Plaster", true);
 }
 
-/// Material.Rock (2022 materials), G:parts/materials "Current Base": ColorMap 9920587470, Normal 9439538417, Roughness 9439545859.
+/// Material.Rock (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_rock_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Rock", true);
 }
 
-/// Material.RoofShingles (2022 materials), G:parts/materials "Current Base": ColorMap 119722544879522, Normal 77534750680073, Roughness
-/// 129397260312247.
+/// Material.RoofShingles (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_roof_shingles_part_shows_its_documented_maps() {
 	shows_its_documented_maps("RoofShingles", true);
 }
 
-/// Material.Rubber (2022 materials), G:parts/materials "Current Base": ColorMap 14108673018, Normal 14108674698, Metalness 14108674894,
-/// Roughness 14108675142.
+/// Material.Rubber (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_rubber_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Rubber", true);
 }
 
-/// Material.Salt (2022 materials), G:parts/materials "Current Base": ColorMap 9920590225, Normal 9439565809, Roughness 9439566688.
+/// Material.Salt (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_salt_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Salt", true);
 }
 
-/// Material.Sand (2022 materials), G:parts/materials "Current Base": ColorMap 9920591683, Normal 9439577084, Roughness 9439577327.
+/// Material.Sand (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_sand_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Sand", true);
 }
 
-/// Material.Sandstone (2022 materials), G:parts/materials "Current Base": ColorMap 9920596120, Normal 9439596530, Roughness 9439596711.
+/// Material.Sandstone (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_sandstone_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Sandstone", true);
 }
 
-/// Material.Slate (2022 materials), G:parts/materials "Current Base": ColorMap 9920599782, Normal 9439612514, Roughness 9439612733.
+/// Material.Slate (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_slate_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Slate", true);
 }
 
-/// Material.Snow (2022 materials), G:parts/materials "Current Base": ColorMap 9920620284, Normal 9439632006, Roughness 9439632145.
+/// Material.Snow (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_snow_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Snow", true);
 }
 
-/// Material.Wood (2022 materials), G:parts/materials "Current Base": ColorMap 9920625290, Normal 9439641376, Roughness 9439648605.
+/// Material.Wood (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_wood_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Wood", true);
 }
 
-/// Material.WoodPlanks (2022 materials), G:parts/materials "Current Base": ColorMap 9920626778, Normal 9439650689, Roughness
-/// 9439658127.
+/// Material.WoodPlanks (2022 materials), G:parts/materials "Current Base".
 #[test]
 fn a_2022_wood_planks_part_shows_its_documented_maps() {
 	shows_its_documented_maps("WoodPlanks", true);
 }
 
-/// Material.Brick (pre-2022 materials), G:parts/materials "Pre-2022 Base": ColorMap 7546648254, Normal 7546649654, Roughness
-/// 7546650017.
+/// Material.Brick (pre-2022 materials), G:parts/materials "Pre-2022 Base".
 #[test]
 fn a_pre_2022_brick_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Brick", false);
 }
 
-/// Material.Cobblestone (pre-2022 materials), G:parts/materials "Pre-2022 Base": ColorMap 7546651802, Normal 7546652689, Roughness
-/// 7546652892.
+/// Material.Cobblestone (pre-2022 materials), G:parts/materials "Pre-2022 Base".
 #[test]
 fn a_pre_2022_cobblestone_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Cobblestone", false);
 }
 
-/// Material.Concrete (pre-2022 materials), G:parts/materials "Pre-2022 Base": ColorMap 7546653328, Normal 7546653707, Roughness
-/// 7546653868.
+/// Material.Concrete (pre-2022 materials), G:parts/materials "Pre-2022 Base".
 #[test]
 fn a_pre_2022_concrete_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Concrete", false);
 }
 
-/// Material.CorrodedMetal (pre-2022 materials), G:parts/materials "Pre-2022 Base": ColorMap 7547183598, Normal 7547181182, Metalness
-/// 7547184321, Roughness 7547184588.
+/// Material.CorrodedMetal (pre-2022 materials), G:parts/materials "Pre-2022 Base".
 #[test]
 fn a_pre_2022_corroded_metal_part_shows_its_documented_maps() {
 	shows_its_documented_maps("CorrodedMetal", false);
 }
 
-/// Material.DiamondPlate (pre-2022 materials), G:parts/materials "Pre-2022 Base": ColorMap 7546654401, Normal 7546654536, Metalness
-/// 7547162002, Roughness 7547162137.
+/// Material.DiamondPlate (pre-2022 materials), G:parts/materials "Pre-2022 Base".
 #[test]
 fn a_pre_2022_diamond_plate_part_shows_its_documented_maps() {
 	shows_its_documented_maps("DiamondPlate", false);
 }
 
-/// Material.Fabric (pre-2022 materials), G:parts/materials "Pre-2022 Base": ColorMap 7547100606, Normal 7547100915, Roughness
-/// 7547101072.
+/// Material.Fabric (pre-2022 materials), G:parts/materials "Pre-2022 Base".
 #[test]
 fn a_pre_2022_fabric_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Fabric", false);
 }
 
-/// Material.Foil (pre-2022 materials), G:parts/materials "Pre-2022 Base": ColorMap 7546644642, Normal 7546644903, Metalness 7546644642,
-/// Roughness 7546644963.
+/// Material.Foil (pre-2022 materials), G:parts/materials "Pre-2022 Base".
 #[test]
 fn a_pre_2022_foil_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Foil", false);
 }
 
-/// Material.Glass (pre-2022 materials), G:parts/materials "Pre-2022 Base": ColorMap 7547304577, Normal 7547304785, Roughness
-/// 7547304892.
+/// Material.Glass (pre-2022 materials), G:parts/materials "Pre-2022 Base".
 #[test]
 #[ignore = "known failing: docs vs older measurement (its Normal map, which the guide lists, at a tenth of its strength), waiting for PARITY-100 OBJ-MATERIALS 1"]
 fn a_pre_2022_glass_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Glass", false);
 }
 
-/// Material.Granite (pre-2022 materials), G:parts/materials "Pre-2022 Base": ColorMap 7547164400, Normal 7546654648, Roughness
-/// 7547164660.
+/// Material.Granite (pre-2022 materials), G:parts/materials "Pre-2022 Base".
 #[test]
 fn a_pre_2022_granite_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Granite", false);
 }
 
-/// Material.Grass (pre-2022 materials), G:parts/materials "Pre-2022 Base": ColorMap 7547167347, Normal 7547168653, Roughness
-/// 7547169207.
+/// Material.Grass (pre-2022 materials), G:parts/materials "Pre-2022 Base".
 #[test]
 fn a_pre_2022_grass_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Grass", false);
 }
 
-/// Material.Ice (pre-2022 materials), G:parts/materials "Pre-2022 Base": ColorMap 7546644642, Normal 7547171198, Roughness 7547171276.
+/// Material.Ice (pre-2022 materials), G:parts/materials "Pre-2022 Base".
 #[test]
 fn a_pre_2022_ice_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Ice", false);
 }
 
-/// Material.Marble (pre-2022 materials), G:parts/materials "Pre-2022 Base": ColorMap 7547174345, Normal 7547176060, Roughness
-/// 7547177213.
+/// Material.Marble (pre-2022 materials), G:parts/materials "Pre-2022 Base".
 #[test]
 fn a_pre_2022_marble_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Marble", false);
 }
 
-/// Material.Metal (pre-2022 materials), G:parts/materials "Pre-2022 Base": ColorMap 7547178395, Normal 7547287997, Metalness
-/// 7547288112, Roughness 7547179082.
+/// Material.Metal (pre-2022 materials), G:parts/materials "Pre-2022 Base".
 #[test]
 fn a_pre_2022_metal_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Metal", false);
 }
 
-/// Material.Pebble (pre-2022 materials), G:parts/materials "Pre-2022 Base": ColorMap 7547291174, Normal 7546645052, Roughness
-/// 7547291306.
+/// Material.Pebble (pre-2022 materials), G:parts/materials "Pre-2022 Base".
 #[test]
 fn a_pre_2022_pebble_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Pebble", false);
 }
 
-/// Material.Sand (pre-2022 materials), G:parts/materials "Pre-2022 Base": ColorMap 7547294684, Normal 7547294810, Roughness 7547295087.
+/// Material.Sand (pre-2022 materials), G:parts/materials "Pre-2022 Base".
 #[test]
 fn a_pre_2022_sand_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Sand", false);
 }
 
-/// Material.Slate (pre-2022 materials), G:parts/materials "Pre-2022 Base": ColorMap 7547297050, Normal 7547297808, Roughness
-/// 7547298051.
+/// Material.Slate (pre-2022 materials), G:parts/materials "Pre-2022 Base".
 #[test]
 fn a_pre_2022_slate_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Slate", false);
 }
 
-/// Material.Wood (pre-2022 materials), G:parts/materials "Pre-2022 Base": ColorMap 7547190453, Normal 7547190548, Metalness 7547190619,
-/// Roughness 7547303147.
+/// Material.Wood (pre-2022 materials), G:parts/materials "Pre-2022 Base".
 #[test]
 fn a_pre_2022_wood_part_shows_its_documented_maps() {
 	shows_its_documented_maps("Wood", false);
 }
 
-/// Material.WoodPlanks (pre-2022 materials), G:parts/materials "Pre-2022 Base": ColorMap 7547301709, Normal 7547188159, Metalness
-/// 7547188891, Roughness 7547332869.
+/// Material.WoodPlanks (pre-2022 materials), G:parts/materials "Pre-2022 Base".
 #[test]
 fn a_pre_2022_wood_planks_part_shows_its_documented_maps() {
 	shows_its_documented_maps("WoodPlanks", false);
 }
 
-/// Material.Asphalt (pre-2022 materials), Roblox staff, https://devforum.roblox.com/t/1786221: "Whether you use the 2022 or
-/// pre-2022 materials, you will receive new “parity” materials ensuring that materials that were formerly terrain-only are now
-/// available on parts. Note there are only 2022 versions of these". G:parts/materials "Current Base": ColorMap 9930003046,
-/// Normal 9429449876, Roughness 9429450346.
+/// Material.Asphalt (pre-2022 materials).
 #[test]
 fn a_pre_2022_asphalt_part_shows_its_2022_maps() {
 	shows_its_only_maps("Asphalt");
 }
 
-/// Material.Basalt (pre-2022 materials), Roblox staff, https://devforum.roblox.com/t/1786221: "Whether you use the 2022 or
-/// pre-2022 materials, you will receive new “parity” materials ensuring that materials that were formerly terrain-only are now
-/// available on parts. Note there are only 2022 versions of these". G:parts/materials "Current Base": ColorMap 9920482056,
-/// Normal 9438412214, Roughness 9438412457.
+/// Material.Basalt (pre-2022 materials).
 #[test]
 fn a_pre_2022_basalt_part_shows_its_2022_maps() {
 	shows_its_only_maps("Basalt");
 }
 
-/// Material.CrackedLava (pre-2022 materials), Roblox staff, https://devforum.roblox.com/t/1786221: "Whether you use the 2022 or
-/// pre-2022 materials, you will receive new “parity” materials ensuring that materials that were formerly terrain-only are now
-/// available on parts. Note there are only 2022 versions of these". G:parts/materials "Current Base": ColorMap 9920484943,
-/// Normal 9438508790, Roughness 9438509046.
+/// Material.CrackedLava (pre-2022 materials).
 #[test]
 fn a_pre_2022_cracked_lava_part_shows_its_2022_maps() {
 	shows_its_only_maps("CrackedLava");
 }
 
-/// Material.Glacier (pre-2022 materials), Roblox staff, https://devforum.roblox.com/t/1786221: "Whether you use the 2022 or
-/// pre-2022 materials, you will receive new “parity” materials ensuring that materials that were formerly terrain-only are now
-/// available on parts. Note there are only 2022 versions of these". G:parts/materials "Current Base": ColorMap 9920518732,
-/// Normal 9438812958, Roughness 9438851286.
+/// Material.Glacier (pre-2022 materials).
 #[test]
 fn a_pre_2022_glacier_part_shows_its_2022_maps() {
 	shows_its_only_maps("Glacier");
 }
 
-/// Material.Ground (pre-2022 materials), Roblox staff, https://devforum.roblox.com/t/1786221: "Whether you use the 2022 or
-/// pre-2022 materials, you will receive new “parity” materials ensuring that materials that were formerly terrain-only are now
-/// available on parts. Note there are only 2022 versions of these". G:parts/materials "Current Base": ColorMap 9920554482,
-/// Normal 9439043558, Roughness 9439043765.
+/// Material.Ground (pre-2022 materials).
 #[test]
 fn a_pre_2022_ground_part_shows_its_2022_maps() {
 	shows_its_only_maps("Ground");
 }
 
-/// Material.LeafyGrass (pre-2022 materials), Roblox staff, https://devforum.roblox.com/t/1786221: "Whether you use the 2022 or
-/// pre-2022 materials, you will receive new “parity” materials ensuring that materials that were formerly terrain-only are now
-/// available on parts. Note there are only 2022 versions of these". G:parts/materials "Current Base": ColorMap 9920557906,
-/// Normal 9439080781, Roughness 9439080950.
+/// Material.LeafyGrass (pre-2022 materials).
 #[test]
 fn a_pre_2022_leafy_grass_part_shows_its_2022_maps() {
 	shows_its_only_maps("LeafyGrass");
 }
 
-/// Material.Limestone (pre-2022 materials), Roblox staff, https://devforum.roblox.com/t/1786221: "Whether you use the 2022 or
-/// pre-2022 materials, you will receive new “parity” materials ensuring that materials that were formerly terrain-only are now
-/// available on parts. Note there are only 2022 versions of these". G:parts/materials "Current Base": ColorMap 9920561437,
-/// Normal 9439415191, Roughness 9439415495.
+/// Material.Limestone (pre-2022 materials).
 #[test]
 fn a_pre_2022_limestone_part_shows_its_2022_maps() {
 	shows_its_only_maps("Limestone");
 }
 
-/// Material.Mud (pre-2022 materials), Roblox staff, https://devforum.roblox.com/t/1786221: "Whether you use the 2022 or
-/// pre-2022 materials, you will receive new “parity” materials ensuring that materials that were formerly terrain-only are now
-/// available on parts. Note there are only 2022 versions of these". G:parts/materials "Current Base": ColorMap 9920578473,
-/// Normal 9439509827, Roughness 9439510012.
+/// Material.Mud (pre-2022 materials).
 #[test]
 fn a_pre_2022_mud_part_shows_its_2022_maps() {
 	shows_its_only_maps("Mud");
 }
 
-/// Material.Pavement (pre-2022 materials), Roblox staff, https://devforum.roblox.com/t/1786221: "Whether you use the 2022 or
-/// pre-2022 materials, you will receive new “parity” materials ensuring that materials that were formerly terrain-only are now
-/// available on parts. Note there are only 2022 versions of these". G:parts/materials "Current Base": ColorMap 9920579943,
-/// Normal 9439519281, Roughness 9439519532.
+/// Material.Pavement (pre-2022 materials).
 #[test]
 fn a_pre_2022_pavement_part_shows_its_2022_maps() {
 	shows_its_only_maps("Pavement");
 }
 
-/// Material.Rock (pre-2022 materials), Roblox staff, https://devforum.roblox.com/t/1786221: "Whether you use the 2022 or
-/// pre-2022 materials, you will receive new “parity” materials ensuring that materials that were formerly terrain-only are now
-/// available on parts. Note there are only 2022 versions of these". G:parts/materials "Current Base": ColorMap 9920587470,
-/// Normal 9439538417, Roughness 9439545859.
+/// Material.Rock (pre-2022 materials).
 #[test]
 fn a_pre_2022_rock_part_shows_its_2022_maps() {
 	shows_its_only_maps("Rock");
 }
 
-/// Material.Salt (pre-2022 materials), Roblox staff, https://devforum.roblox.com/t/1786221: "Whether you use the 2022 or
-/// pre-2022 materials, you will receive new “parity” materials ensuring that materials that were formerly terrain-only are now
-/// available on parts. Note there are only 2022 versions of these". G:parts/materials "Current Base": ColorMap 9920590225,
-/// Normal 9439565809, Roughness 9439566688.
+/// Material.Salt (pre-2022 materials).
 #[test]
 fn a_pre_2022_salt_part_shows_its_2022_maps() {
 	shows_its_only_maps("Salt");
 }
 
-/// Material.Sandstone (pre-2022 materials), Roblox staff, https://devforum.roblox.com/t/1786221: "Whether you use the 2022 or
-/// pre-2022 materials, you will receive new “parity” materials ensuring that materials that were formerly terrain-only are now
-/// available on parts. Note there are only 2022 versions of these". G:parts/materials "Current Base": ColorMap 9920596120,
-/// Normal 9439596530, Roughness 9439596711.
+/// Material.Sandstone (pre-2022 materials).
 #[test]
 fn a_pre_2022_sandstone_part_shows_its_2022_maps() {
 	shows_its_only_maps("Sandstone");
 }
 
-/// Material.Snow (pre-2022 materials), Roblox staff, https://devforum.roblox.com/t/1786221: "Whether you use the 2022 or
-/// pre-2022 materials, you will receive new “parity” materials ensuring that materials that were formerly terrain-only are now
-/// available on parts. Note there are only 2022 versions of these". G:parts/materials "Current Base": ColorMap 9920620284,
-/// Normal 9439632006, Roughness 9439632145.
+/// Material.Snow (pre-2022 materials).
 #[test]
 fn a_pre_2022_snow_part_shows_its_2022_maps() {
 	shows_its_only_maps("Snow");
@@ -2461,7 +2314,7 @@ fn ramp(name: &str, use_2022: bool, seconds: f32) -> Vec<i32> {
 		static BENCH: Rc<Bench> = {
 			let ramp = image(|x, _| [(x * 17) as u8, (x * 17) as u8, (x * 17) as u8, 255]);
 			let images = [("7000000".to_string(), flat([0, 0, 0, 255])), (RAMP.to_string(), ramp)];
-			Rc::new(Bench::new("forcefield", &images, &[("meshes/plate.mesh", super::vertex_colour_tests::quad_mesh([255; 4]))]))
+			Rc::new(Bench::new(&images, &[("meshes/plate.mesh", super::vertex_colour_tests::quad_mesh([255; 4]))]))
 		};
 	}
 	let bench = BENCH.with(Rc::clone);

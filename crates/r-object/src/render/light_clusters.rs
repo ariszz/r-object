@@ -5,8 +5,7 @@
 //! which only pixels nearer than LOCAL_LIGHT_FAR_END take, and beyond its voxels' reach for the far
 //! surfaces' voxels, which only pixels past LOCAL_LIGHT_FAR_START take. The cluster's lights go in the
 //! view's own order (a bit per light, read lowest first), so each pixel adds the same terms in the same
-//! order as before and the image is the same; only the passes over lights that add nothing are gone.
-//! a stage of 126 lights from a match camera at 1080p: its frame 24.5 -> 8.4 ms of GPU
+//! order as a loop over every light. A stage of 126 lights from a match camera at 1080p: its frame 24.5 -> 8.4 ms of GPU
 //! work, Cavern's (132) 6.2 -> 4.7.
 //!
 //! Each light marks, slice by slice, the tiles the box round the part of its reach's ball in the slice

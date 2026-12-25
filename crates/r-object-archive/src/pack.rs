@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde_json::{Map, Value};
 
-use crate::manifest::{BLAKE3_128, Digest, MANIFEST_NAME, OBJECTS_PREFIX, VERSION, valid_path};
+use crate::manifest::{BLAKE3_128, MANIFEST_NAME, OBJECTS_PREFIX, VERSION, digest_hex, valid_path};
 use crate::scene::{
 	self, Class, HEADER_LEN, Reader, Reference, TAG_EMBEDDED, TYPE_SHARED_STRING, TYPE_STRING, push_sized, read_inst,
 	read_interleaved, write_chunk, write_interleaved, write_references,
@@ -189,8 +189,7 @@ impl Builder {
 			(Some(rule), SceneFormat::Binary) => externalize(&self.scene, rule, &mut extracted)?,
 			_ => self.scene,
 		};
-		let digest = Digest::Blake3_128;
-		let scene_digest = digest.hex(&scene);
+		let scene_digest = digest_hex(&scene);
 		let mut lines = vec![
 			format!(r#"{{"kind":"header","version":{VERSION},"digestAlgorithm":"{BLAKE3_128}"}}"#),
 			match self.kind {
@@ -202,7 +201,7 @@ impl Builder {
 		objects.insert(scene_digest.clone(), scene);
 		let mut paths = vec![self.scene_path.to_owned()];
 		for bytes in extracted {
-			let name = digest.hex(&bytes);
+			let name = digest_hex(&bytes);
 			if name == scene_digest {
 				return Err(Error::Scene("a value moved out of the scene has the scene's own digest".into()));
 			}
@@ -230,7 +229,7 @@ impl Builder {
 				line.push('}');
 			}
 			if let Some(bytes) = record.bytes {
-				let name = digest.hex(&bytes);
+				let name = digest_hex(&bytes);
 				line.push_str(&format!(r#","objectDigest":"{name}""#));
 				objects.insert(name, bytes);
 			} else if record.asset.is_none() {

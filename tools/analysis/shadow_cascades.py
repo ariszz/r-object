@@ -13,8 +13,7 @@ from collections import defaultdict
 
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(__file__))
-from shadow_profiles import edge_values, load_image, normalise, projector, stats  # noqa: E402
+from shadow_profiles import edge_values, load_image, normalise, projector, stats
 
 
 def scan(run, studio, r_object, extent=(-150.0, 700.0)):

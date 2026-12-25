@@ -52,7 +52,7 @@ static HUGE: Recorded = Recorded::new(Vec3::new(7.0, 6.0, 9.0), Vec3::new(0.0, 1
 const FOOTPRINT: [[f32; 3]; 4] = [[0.0, 0.0, 0.0], [-1.5, 0.0, 1.5], [1.5, 0.0, 1.5], [0.0, 0.0, 3.0]];
 
 /// Decides "SpotLight.Color below 0". A SpotLight of Color (-1, -1, -1) blacks out the sunlit floor it reaches, to 0 in every
-/// channel with a hard edge, where r-object took the colour as black and left the floor lit. Points: FOOTPRINT.
+/// channel with a hard edge. Points: FOOTPRINT.
 /// Recording: obj-tricks/studio-edit-tricks/2026-12-19-025900-f464db, scene tricks/spot-color-negative, key
 /// 95f2cfd36d483b53969985a6 (take 1; take 2, session 2026-12-19-032718-e9582c, alike).
 #[test]
@@ -61,7 +61,7 @@ fn recorded_spot_light_color_below_zero() {
 }
 
 /// Decides "SpotLight.Color past what decodes". A SpotLight of Color (1e30, 1e30, 1e30) blacks out the floor it reaches
-/// exactly as one below 0 does, to the pixel, where r-object drew it white. Points: FOOTPRINT.
+/// exactly as one below 0 does, to the pixel. Points: FOOTPRINT.
 /// Recording: obj-tricks/studio-edit-tricks/2026-12-19-025900-f464db, scene tricks/spot-color-huge, key
 /// 848ff2056b4da9d245ed38d5 (take 1; take 2, session 2026-12-19-032718-e9582c, alike).
 #[test]
@@ -88,7 +88,7 @@ fn negative_in_fog() -> Scene {
 static NEGATIVE_IN_FOG: Recorded = Recorded::new(Vec3::new(7.0, 6.0, 9.0), Vec3::new(0.0, 1.0, 0.0), 55.0, negative_in_fog);
 
 /// Decides "SpotLight.Color below 0 through fog". Nor does fog lift it, whose FogEnd of 40 studs lies close enough to show on the
-/// floor round it: 0 in every channel, where r-object showed 100 to 130. Points: FOOTPRINT. Recording:
+/// floor round it: 0 in every channel. Points: FOOTPRINT. Recording:
 /// obj-tricks/studio-edit-tricks/2026-12-20-191438-fe476d, scene tricks/spot-color-negative-fog, key dcf99e5c5dd1c5217ae56532
 /// (take 1; take 2, session 2026-12-20-191825-b6b4f6, alike).
 #[test]

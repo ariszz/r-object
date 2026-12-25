@@ -192,16 +192,7 @@ pub fn unchanged(path: &Path, bytes: &[u8]) -> bool {
 
 pub fn decode_png(path: &Path) -> Result<(u32, u32, Vec<u8>)> {
 	let file = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
-	decode_png_from(std::io::BufReader::new(file))
-}
-
-/// [`decode_png`] of a PNG file's bytes.
-pub fn decode_png_bytes(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
-	decode_png_from(std::io::Cursor::new(bytes))
-}
-
-fn decode_png_from(reader: impl std::io::BufRead + std::io::Seek) -> Result<(u32, u32, Vec<u8>)> {
-	let mut decoder = png::Decoder::new(reader);
+	let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
 	decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
 	let mut reader = decoder.read_info().context("PNG header")?;
 	let mut buffer = vec![0; reader.output_buffer_size().context("PNG size")?];

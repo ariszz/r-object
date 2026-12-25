@@ -145,7 +145,7 @@ fn apart(a: f32, b: f32) -> f32 {
 	gap.min(1.0 - gap)
 }
 
-fn rgb(picture: &[u8], x: usize, y: usize) -> [i32; 3] {
+pub(super) fn rgb(picture: &[u8], x: usize, y: usize) -> [i32; 3] {
 	[0, 1, 2].map(|channel| picture[(y * SIDE + x) * 4 + channel] as i32)
 }
 
@@ -172,7 +172,7 @@ fn shown(studio: &Studio, class: &str, builder: InstanceBuilder, background: f32
 	(rgb(&picture, 48, 48), rgb(&picture, 48, 4))
 }
 
-fn dark(_: &mut crate::scene::Environment) {}
+pub(super) fn dark(_: &mut crate::scene::Environment) {}
 
 /// A strip of one colour, unlit, at a LightEmission, over a background.
 fn blended(studio: &Studio, class: &str, color: Vec3, emission: f32, background: f32) -> ([i32; 3], [i32; 3]) {

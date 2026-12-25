@@ -466,9 +466,7 @@ mod tests {
 			value.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
 			let reply = worker.answer(&json!({ "viewport": value, "out": out }).to_string());
 			assert!(reply["error"].is_null(), "{reply}");
-			let mut reader = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&out).unwrap())).read_info().unwrap();
-			let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
-			reader.next_frame(&mut rgba).unwrap();
+			let (_, _, rgba) = crate::output::decode_png(&out).unwrap();
 			rgba.as_chunks::<4>().0.to_vec()
 		};
 		// the block is white and the fill blue, so red is the block's share of a pixel
@@ -544,9 +542,7 @@ mod tests {
 			});
 			let reply = worker.answer(&json!({ "viewport": value, "out": out }).to_string());
 			assert!(reply["error"].is_null(), "{reply}");
-			let mut reader = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&out).unwrap())).read_info().unwrap();
-			let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
-			reader.next_frame(&mut rgba).unwrap();
+			let (_, _, rgba) = crate::output::decode_png(&out).unwrap();
 			// the ball's middle, 5 x 5 pixels (it is about 22 pixels across)
 			let mut sum = [0f32; 3];
 			for y in 30..35 {
@@ -598,11 +594,8 @@ mod tests {
 		let out = state.join("frame.png");
 		let reply = worker.answer(&json!({ "viewport": snapshot(64), "out": out }).to_string());
 		assert_eq!(reply["background"], json!(true), "{reply}");
-		let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&out).unwrap()));
-		let mut reader = decoder.read_info().unwrap();
-		let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
-		let info = reader.next_frame(&mut rgba).unwrap();
-		assert_eq!((info.width, info.height), (64, 64));
+		let (width, height, rgba) = crate::output::decode_png(&out).unwrap();
+		assert_eq!((width, height), (64, 64));
 		let pixel = |x: usize, y: usize| &rgba[(y * 64 + x) * 4..(y * 64 + x) * 4 + 4];
 		assert_eq!(pixel(1, 1), [0, 0, 255, 255], "the fill at a corner");
 		let middle = pixel(32, 32);

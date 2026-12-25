@@ -3,7 +3,6 @@ local Stats = game:GetService("Stats")
 local SAS = game:GetService("SceneAnalysisService")
 local RS = game:GetService("RunService")
 local AssetService = game:GetService("AssetService")
-local HttpService = game:GetService("HttpService")
 local cam = workspace.CurrentCamera
 cam.CameraType = Enum.CameraType.Scriptable
 local P = {}
@@ -45,7 +44,6 @@ end
 function P.step(label, frames)
 	P.log(label, P.measure(frames))
 end
-P.templates = {}
 function P.mesh(id)
 	local t = P.templates[id]
 	if not t then

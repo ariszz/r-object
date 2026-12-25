@@ -2,7 +2,7 @@
 //! microfacet model mesh.wgsl's `direct_light` is (GGX, Smith's masking in Schlick's form, Schlick's Fresnel), worked out
 //! here on its own. Scenes that need no Roblox content.
 
-use super::fixture_state::{FixtureState, file_uri};
+use super::fixture_state::{FixtureState, cached_file, file_uri};
 use super::*;
 use crate::scene::build::{ModelBuilder, PartSpec};
 use rbx_dom_weak::InstanceBuilder;
@@ -30,13 +30,9 @@ pub(super) fn serve_even_maps(state: &std::path::Path, material: u32, levels: [[
 	}
 }
 
-/// One even map in the asset cache (r_object_assets' layout: FNV-1a 128 of the URI).
+/// One even map in the asset cache.
 fn serve_even_map(state: &std::path::Path, id: &str, [r, g, b]: [u8; 3]) {
-	let hash = format!("rbxassetid://{id}").bytes().fold(0x6c62272e07bb014262b821756295c58du128, |hash, byte| (hash ^ byte as u128).wrapping_mul(0x0000000001000000000000000000013b));
-	let hex = format!("{hash:032x}");
-	let folder = state.join("assets").join(&hex[..2]);
-	std::fs::create_dir_all(&folder).unwrap();
-	crate::output::write_png(&folder.join(format!("{hex}.bin")), 8, 8, &[r, g, b, 255].repeat(64), false).unwrap();
+	crate::output::write_png(&cached_file(state, &format!("rbxassetid://{id}"), "bin"), 8, 8, &[r, g, b, 255].repeat(64), false).unwrap();
 }
 
 struct Kit {
@@ -166,6 +162,26 @@ impl Kit {
 		file_uri(&path)
 	}
 
+	/// `scene` seen from `view` of `centre` with no ambient and a black sky, at a Brightness and ClockTime, an EnvironmentSpecularScale
+	/// and a `linear_scale`.
+	fn close_up(&self, mut scene: Scene, (brightness, clock_time): (f32, f32), specular_scale: f32, centre: Vec3, view: Vec3, linear_scale: f32) -> (Vec<ViewImage>, RenderStats) {
+		let environment = &mut scene.environment;
+		(environment.ambient, environment.outdoor_ambient, environment.brightness) = (Vec3::ZERO, Vec3::ZERO, brightness);
+		(environment.environment_diffuse_scale, environment.environment_specular_scale) = (0.0, specular_scale);
+		(environment.clock_time, environment.geographic_latitude, environment.global_shadows) = (clock_time, 0.0, false);
+		environment.sky = Some(crate::scene::environment::Sky { skybox: std::array::from_fn(|_| self.black.clone()), celestial_bodies_shown: false, ..Default::default() });
+		let request = ViewRequest {
+			width: 64,
+			height: 64,
+			camera: CameraSpec::LookAt { eye: (centre + view * DISTANCE).into(), target: centre.into(), fov: 2.0 },
+			background: Background::Color([0.0; 3]),
+			bloom: false,
+			linear_scale: Some(linear_scale),
+			..Default::default()
+		};
+		self.renderer.render(&scene, std::slice::from_ref(&request)).unwrap()
+	}
+
 	/// The middle of a plate's radiance under the sun at Brightness 1 and EnvironmentSpecularScale `scale`, the sky
 	/// black, near `expected`.
 	fn radiance(&self, plate: Plate, place: Place, scale: f32, expected: f32) -> f32 {
@@ -196,25 +212,11 @@ impl Kit {
 		}
 		let mut scene = crate::scene::extract::extract(&model.into_document());
 		scene.materials.use_2022 = plate.use_2022;
-		let environment = &mut scene.environment;
 		// (the renderer's own target is 10 bits of √: the dim ones under a brighter sun)
 		let brightness = (0.4 / expected).clamp(1.0, 10.0);
-		(environment.ambient, environment.outdoor_ambient, environment.brightness) = (Vec3::ZERO, Vec3::ZERO, brightness);
-		(environment.environment_diffuse_scale, environment.environment_specular_scale) = (0.0, scale);
-		(environment.clock_time, environment.geographic_latitude, environment.global_shadows) = (14.5, 0.0, false);
-		environment.sky = Some(crate::scene::environment::Sky { skybox: std::array::from_fn(|_| self.black.clone()), celestial_bodies_shown: false, ..Default::default() });
 		// the picture holds √(radiance · linear_scale): 0.7 of it at the radiance expected
 		let linear_scale = 0.49 / (expected * brightness);
-		let request = ViewRequest {
-			width: 64,
-			height: 64,
-			camera: CameraSpec::LookAt { eye: (centre + view * DISTANCE).into(), target: centre.into(), fov: 2.0 },
-			background: Background::Color([0.0; 3]),
-			bloom: false,
-			linear_scale: Some(linear_scale),
-			..Default::default()
-		};
-		let (images, stats) = self.renderer.render(&scene, std::slice::from_ref(&request)).unwrap();
+		let (images, stats) = self.close_up(scene, (brightness, 14.5), scale, centre, view, linear_scale);
 		assert!(stats.missing.iter().all(|reason| reason.contains("rbxasset")), "missing {:?}", stats.missing);
 		let mut sum = 0.0;
 		for row in 30..34usize {
@@ -279,8 +281,7 @@ fn parts_and_decals_shine_at_their_roughness() {
 
 /// The sun's highlight on Glass is wider than Glass's roughness makes it, by the law of every highlight (materials::HIGHLIGHT_LEAST): at its
 /// middle, on its shoulder and in its tail a black plate reflects what the law gives, at either EnvironmentSpecularScale, up to the
-/// brightest a surface is drawn (its middle is past that). Before, it was drawn at 0.089, the least roughness a highlight takes: a
-/// third as bright 1.5 degrees off its middle and an eighth 14 degrees off.
+/// brightest a surface is drawn (its middle is past that).
 #[test]
 fn the_sun_s_highlight_on_glass_is_wider_than_its_roughness() {
 	assert!(include_str!("../../shaders/common.wgsl").contains(&format!("const EXPOSED_CAP: f32 = {EXPOSED_CAP:?};")), "common.wgsl's EXPOSED_CAP differs from the test's");
@@ -337,22 +338,8 @@ impl Kit {
 		let size = if class == "SurfaceLight" { Vec3::new(3.0, 3.0, 0.2) } else { Vec3::splat(0.2) };
 		let lamp = model.part(&PartSpec { name: "Lamp".into(), cframe: Affine3A::from_mat3_translation(facing, centre + sun() * 6.0), size, transparency: 1.0, cast_shadow: false, ..Default::default() });
 		model.child(lamp, InstanceBuilder::new(class).with_property("Range", 60.0f32).with_property("Brightness", 1.0f32));
-		let mut scene = crate::scene::extract::extract(&model.into_document());
-		let environment = &mut scene.environment;
-		(environment.ambient, environment.outdoor_ambient, environment.brightness) = (Vec3::ZERO, Vec3::ZERO, 0.0);
-		(environment.environment_diffuse_scale, environment.environment_specular_scale) = (0.0, specular_scale);
-		(environment.clock_time, environment.geographic_latitude, environment.global_shadows) = (0.0, 0.0, false);
-		environment.sky = Some(crate::scene::environment::Sky { skybox: std::array::from_fn(|_| self.black.clone()), celestial_bodies_shown: false, ..Default::default() });
-		let request = ViewRequest {
-			width: 64,
-			height: 64,
-			camera: CameraSpec::LookAt { eye: (centre + view * DISTANCE).into(), target: centre.into(), fov: 2.0 },
-			background: Background::Color([0.0; 3]),
-			bloom: false,
-			linear_scale: Some(linear_scale),
-			..Default::default()
-		};
-		let (images, _) = self.renderer.render(&scene, std::slice::from_ref(&request)).unwrap();
+		let scene = crate::scene::extract::extract(&model.into_document());
+		let (images, _) = self.close_up(scene, (0.0, 0.0), specular_scale, centre, view, linear_scale);
 		let mut sum = 0.0;
 		for row in 30..34usize {
 			for column in 30..34usize {

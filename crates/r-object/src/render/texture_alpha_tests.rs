@@ -19,7 +19,7 @@ use rbx_dom_weak::types::{Content, ContentId, Enum, Vector3};
 static MESH_ALPHA_WALL: Shot = Shot::installed("doc-mesh-alpha-wall", [0.0, 50.0, 24.0], [0.0, 50.0, 0.0], 50.0);
 static MESH_ALPHA_SUN: Shot = Shot::installed("doc-mesh-alpha-sun", [0.0, 58.0, 22.0], [0.0, 50.0, 0.0], 50.0);
 static MESH_ALPHA_LAMP: Shot = Shot::installed("doc-mesh-alpha-lamp", [0.0, 58.0, 22.0], [0.0, 50.0, 0.0], 50.0);
-static MESH_ALPHA_VIEWPORT: Shot = Shot::installed_at_gui_scale("doc-mesh-alpha-viewport", [0.0, 50.0, 24.0], [0.0, 50.0, 0.0], 50.0, 1.5);
+static MESH_ALPHA_VIEWPORT: Shot = Shot::installed("doc-mesh-alpha-viewport", [0.0, 50.0, 24.0], [0.0, 50.0, 0.0], 50.0).with_gui_scale(1.5);
 
 pub(super) struct Kit {
 	pub(super) renderer: Renderer,
@@ -191,13 +191,18 @@ fn a_parts_own_texture_alpha_is_coverage_only_past_opaque_transparency() {
 /// The middle pixel of a view of `card` (`Kit::card`'s kind, texture and Transparency, or none) before a green
 /// wall 3 studs behind it, under flat light.
 fn middle(kit: &Kit, card: Option<(Kind, Option<&str>, f32)>) -> [f32; 3] {
-	let size = 32u32;
-	let request = ViewRequest { width: size, height: size, camera: CameraSpec::LookAt { eye: [0.0, 0.0, -10.0], target: [0.0; 3], fov: 20.0 }, background: Background::Color([0.0; 3]), bloom: false, ..Default::default() };
 	let mut model = ModelBuilder::new("Model");
 	if let Some((kind, texture, transparency)) = card {
 		kit.card(&mut model, kind, texture, transparency, Affine3A::IDENTITY, false);
 	}
 	Kit::wall(&mut model);
+	middle_of(kit, model)
+}
+
+/// The middle pixel of a view of `model` under flat light.
+fn middle_of(kit: &Kit, model: ModelBuilder) -> [f32; 3] {
+	let size = 32u32;
+	let request = ViewRequest { width: size, height: size, camera: CameraSpec::LookAt { eye: [0.0, 0.0, -10.0], target: [0.0; 3], fov: 20.0 }, background: Background::Color([0.0; 3]), bloom: false, ..Default::default() };
 	let mut scene = crate::scene::extract::extract(&model.into_document());
 	let environment = &mut scene.environment;
 	(environment.brightness, environment.ambient, environment.outdoor_ambient) = (0.0, Vec3::splat(0.7), Vec3::ZERO);
@@ -276,15 +281,12 @@ fn held_shadow_scene(kit: &Kit, card: Option<(Kind, Option<&str>, f32, bool)>, h
 	if lamp {
 		environment.brightness = 0.0;
 	}
-	let sun = environment::sun_direction(12.0, 30.0);
-	let target = if lamp { Vec3::ZERO } else { -Vec3::new(sun.x, 0.0, sun.z) * (height / sun.y) };
-	let request = ViewRequest { width: 96, height: 96, camera: CameraSpec::LookAt { eye: (target + Vec3::new(0.0, 2.5, -0.5)).into(), target: target.into(), fov: 110.0 }, background: Background::Color([0.0, 0.0, 1.0]), bloom: false, ..Default::default() };
-	(scene, request)
+	(scene, super::shadow_cutout_tests::view(Vec3::ZERO, if lamp { 0.0 } else { height }))
 }
 
 /// Of the floor an opaque card shades, the shares a case leaves dark (over 0.8 of that card's shadow) and lit
 /// (under 0.2).
-fn split(none: &[f32], opaque: &[f32], case: &[f32]) -> (f32, f32) {
+pub(super) fn split(none: &[f32], opaque: &[f32], case: &[f32]) -> (f32, f32) {
 	let level = |pixels: &[f32], index: usize| (pixels[index * 3] + pixels[index * 3 + 1] + pixels[index * 3 + 2]) / 3.0;
 	let footprint: Vec<usize> = (0..none.len() / 3).filter(|&index| level(none, index) - level(opaque, index) > 30.0).collect();
 	assert!(footprint.len() > 400, "the opaque card's shadow covers {} pixels", footprint.len());
@@ -420,22 +422,14 @@ fn a_meshparts_vertex_alpha_cuts_its_shadow_past_opaque_transparency() {
 #[test]
 fn a_characters_parts_take_their_texture_alpha_past_0_and_show_the_stored_colour_at_0() {
 	let kit = Kit::new("characters");
-	let size = 32u32;
-	let request = ViewRequest { width: size, height: size, camera: CameraSpec::LookAt { eye: [0.0, 0.0, -10.0], target: [0.0; 3], fov: 20.0 }, background: Background::Color([0.0; 3]), bloom: false, ..Default::default() };
 	// the middle pixel of a card held as `holder` (None: the wall alone)
 	let draw = |card: Option<(Holder, Option<&str>, f32)>| -> [f32; 3] {
 		let mut model = ModelBuilder::new("Model");
 		if let Some((holder, texture, transparency)) = card {
 			kit.held_card(&mut model, holder, texture, transparency, Affine3A::IDENTITY);
 		}
-		model.part(&PartSpec { name: "Wall".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, 0.0, 3.0)), size: Vec3::new(20.0, 20.0, 1.0), color: [40, 150, 40], material: 272, cast_shadow: false, ..Default::default() });
-		let mut scene = crate::scene::extract::extract(&model.into_document());
-		let environment = &mut scene.environment;
-		(environment.brightness, environment.ambient, environment.outdoor_ambient) = (0.0, Vec3::splat(0.7), Vec3::ZERO);
-		(environment.environment_diffuse_scale, environment.environment_specular_scale, environment.global_shadows) = (0.0, 0.0, false);
-		let pixels = kit.render(&scene, &request);
-		let index = ((size / 2 * size + size / 2) * 3) as usize;
-		[pixels[index], pixels[index + 1], pixels[index + 2]]
+		Kit::wall(&mut model);
+		middle_of(&kit, model)
 	};
 	let mut wrong = Vec::new();
 	let mut same = |label: &str, got: [f32; 3], want: [f32; 3]| {
@@ -467,8 +461,6 @@ fn a_characters_parts_take_their_texture_alpha_past_0_and_show_the_stored_colour
 #[test]
 fn an_r6_heads_special_mesh_shows_its_texture_over_the_heads_colour() {
 	let kit = Kit::new("r6-special-head");
-	let size = 32u32;
-	let request = ViewRequest { width: size, height: size, camera: CameraSpec::LookAt { eye: [0.0, 0.0, -10.0], target: [0.0; 3], fov: 20.0 }, background: Background::Color([0.0; 3]), bloom: false, ..Default::default() };
 	let draw = |in_character: bool, texture: Option<&str>| -> [f32; 3] {
 		let mut model = ModelBuilder::new("Model");
 		kit.card(&mut model, Kind::SpecialMesh, texture, 0.0, Affine3A::IDENTITY, false);
@@ -479,13 +471,7 @@ fn an_r6_heads_special_mesh_shows_its_texture_over_the_heads_colour() {
 			model.dom.transfer_within(card, character);
 			model.dom.get_by_ref_mut(card).unwrap().name = "Head".into();
 		}
-		let mut scene = crate::scene::extract::extract(&model.into_document());
-		let environment = &mut scene.environment;
-		(environment.brightness, environment.ambient, environment.outdoor_ambient) = (0.0, Vec3::splat(0.7), Vec3::ZERO);
-		(environment.environment_diffuse_scale, environment.environment_specular_scale, environment.global_shadows) = (0.0, 0.0, false);
-		let pixels = kit.render(&scene, &request);
-		let index = ((size / 2 * size + size / 2) * 3) as usize;
-		[pixels[index], pixels[index + 1], pixels[index + 2]]
+		middle_of(&kit, model)
 	};
 	let apart = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
 	let (zero, half, opaque) = (kit.map(0, 0), kit.map(128, 128), kit.map(255, 255));
@@ -601,8 +587,8 @@ fn a_kits_texture_alpha_in_a_viewport_frame() {
 /// Under a SurfaceAppearance in AlphaMode Transparency a MeshPart's vertex alpha cuts its shadow at Transparency 0
 /// too, though its colour takes it only past scene::OPAQUE_TRANSPARENCY; in Overlay it casts whole there
 /// (fixtures/character-transparency.luau "vs" in a Roblox 0.747 client: the quad's cells at vertex alpha 64 and 0
-/// under an opaque map cast nothing at 0 and 0.005 in Transparency, all four in Overlay). r-object cast it whole. Not
-/// measured: a file mesh's vertex alpha has no allowed stand-in (an EditableMesh's MeshPart casts no shadow at all).
+/// under an opaque map cast nothing at 0 and 0.005 in Transparency, all four in Overlay). Not measured: a file mesh's
+/// vertex alpha has no allowed stand-in (an EditableMesh's MeshPart casts no shadow at all).
 #[test]
 fn a_surface_appearances_transparency_cuts_its_shadow_by_the_vertex_alpha_at_0() {
 	let kit = Kit::new("sa-vertex-alpha");

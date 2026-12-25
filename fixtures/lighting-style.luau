@@ -90,7 +90,6 @@ return function(Context)
 	-- white carrier that casts shadows, else an invisible one that casts nothing)
 	local function Fixture(Name, Position, Size, Options)
 		local Carrier = Block(`{Name}-lamp`, Position, Size, if Options.Opaque then nil else { Transparency = 1, CastShadow = false })
-		Carrier.CastShadow = Options.Opaque == true and Options.CastShadow ~= false
 		local Light = Instance.new(Options.Kind or "PointLight")
 		Light.Range = Options.Range or 16
 		Light.Brightness = Options.Brightness or 2
@@ -269,18 +268,6 @@ return function(Context)
 			Part.Parent = Root
 			return Part
 		end
-		-- (the quad draws from its mesh's origin: its middle on `Position`, facing `Facing`'s +Z)
-		local function Square(Name, Position, Facing, Collision)
-			local Part = AssetService:CreateMeshPartAsync(Content.fromUri(QUAD), { CollisionFidelity = Collision })
-			Part.Name = Name
-			Part.Anchored = true
-			Part.Material = Enum.Material.SmoothPlastic
-			Part.Color = Color3.new(1, 1, 1)
-			Part.Size = Vector3.new(4, 4, 0.001)
-			Part.CFrame = CFrame.new(Position) * Facing * CFrame.new(-2, -2, 0)
-			Part.Parent = Root
-			return Part
-		end
 		local LIGHT = Vector3.new(2, 10, 2)
 		local BALL = Vector3.new(28, 28, 28)
 		local INSIDE = { height = 22, fov = 80 }
@@ -335,7 +322,8 @@ return function(Context)
 				end
 			end
 			if Case.Square then
-				Square(`Occluder-{Case.Name}`, Origin + Vector3.new(-2, 10, 2), Case.Square, Case.Collision)
+				-- (the quad draws from its mesh's origin: its middle on the column's, facing `Case.Square`'s +Z)
+				Mesh(`Occluder-{Case.Name}`, QUAD, Vector3.new(4, 4, 0.001), CFrame.new(Origin + Vector3.new(-2, 10, 2)) * Case.Square * CFrame.new(-2, -2, 0), { Collision = Case.Collision })
 			end
 			if Case.Solid then
 				Mesh(`Occluder-{Case.Name}`, Case.Solid[1], Vector3.new(4, 4, 4), CFrame.new(Origin) * LEVEL, Case.Solid[2])

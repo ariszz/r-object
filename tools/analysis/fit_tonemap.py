@@ -19,29 +19,10 @@ import numpy as np
 from scipy.optimize import least_squares
 
 
-def srgb_decode(c):
-	c = np.asarray(c, dtype=np.float64)
-	return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
-
-
-def srgb_encode(c):
-	c = np.clip(np.asarray(c, dtype=np.float64), 0.0, 1.0)
-	return np.where(c <= 0.0031308, c * 12.92, 1.055 * c ** (1.0 / 2.4) - 0.055)
-
-
 def rational(x, p):
 	a, b, c, d = p
 	x = np.maximum(x, 0.0)
 	return (x * (a * x + b)) / (x * (c * x + d) + 1.0)
-
-
-def hable(x, p):
-	A, B, C, D, E, F, W = p
-
-	def f(v):
-		return ((v * (A * v + C * B) + D * E) / (v * (A * v + B) + D * F)) - E / F
-
-	return f(np.maximum(x, 0.0)) / f(W)
 
 
 def load(path, prefixes, max_brightness, with_exposure):
@@ -108,7 +89,6 @@ def main():
 			for value in sorted(set(ce)):
 				mask = ce == value
 				print(f"      ev={value:+}: mean signed {np.mean(residual[mask]):+.3f} max {np.max(np.abs(residual[mask])):.2f}")
-	json.dump({"ks": ks, "A": A, "B": B, "C": C, "D": D}, open(args.path.replace("samples.json", "tonemap.json"), "w"), indent=1)
 
 
 if __name__ == "__main__":

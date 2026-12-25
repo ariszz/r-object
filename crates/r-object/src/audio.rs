@@ -93,7 +93,7 @@ pub enum AudioStatus {
 
 /// An interned sound identifier or path (`Option<Arc<str>>`, `None` for empty so default/v2 skipped
 /// rows never touch an atomic refcount across threads), avoiding per-row heap allocations and clones.
-#[derive(Clone)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SoundId(Option<Arc<str>>);
 
 impl SoundId {
@@ -105,32 +105,6 @@ impl SoundId {
 	#[inline(always)]
 	pub(crate) fn as_str(&self) -> &str {
 		self.0.as_deref().unwrap_or("")
-	}
-}
-
-impl std::fmt::Debug for SoundId {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.debug_tuple("SoundId").field(&self.as_str()).finish()
-	}
-}
-
-impl PartialEq for SoundId {
-	fn eq(&self, other: &Self) -> bool {
-		self.as_str() == other.as_str()
-	}
-}
-
-impl Eq for SoundId {}
-
-impl std::hash::Hash for SoundId {
-	fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-		self.as_str().hash(state);
-	}
-}
-
-impl Default for SoundId {
-	fn default() -> Self {
-		Self::empty()
 	}
 }
 
@@ -148,21 +122,9 @@ impl From<&str> for SoundId {
 	}
 }
 
-impl From<String> for SoundId {
-	fn from(value: String) -> Self {
-		if value.is_empty() { Self::empty() } else { SoundId(Some(Arc::from(value))) }
-	}
-}
-
 impl PartialEq<&str> for SoundId {
 	fn eq(&self, other: &&str) -> bool {
 		self.as_str() == *other
-	}
-}
-
-impl PartialEq<str> for SoundId {
-	fn eq(&self, other: &str) -> bool {
-		self.as_str() == other
 	}
 }
 
@@ -294,10 +256,10 @@ impl<'de> Deserialize<'de> for EventKind {
 	}
 }
 
-/// A row's `rollOffMode` parsed without allocation: known [`RollOff`] or unknown (warns and falls back to Inverse).
+/// A row's `rollOffMode` parsed without allocation: known [`RollOffMode`] or unknown (warns and falls back to Inverse).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RollOffRaw {
-	Known(RollOff),
+	Known(RollOffMode),
 	Unknown,
 }
 
@@ -312,7 +274,7 @@ impl<'de> Deserialize<'de> for RollOffRaw {
 			}
 
 			fn visit_str<E: de::Error>(self, value: &str) -> std::result::Result<RollOffRaw, E> {
-				Ok(RollOff::of(value).map_or(RollOffRaw::Unknown, RollOffRaw::Known))
+				Ok(roll_off_mode(value).map_or(RollOffRaw::Unknown, RollOffRaw::Known))
 			}
 		}
 		deserializer.deserialize_str(RollOffVisitor)
@@ -747,7 +709,7 @@ pub(crate) struct Play {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Spatial {
 	pub position: [f64; 3],
-	pub mode: RollOff,
+	pub mode: RollOffMode,
 	pub min: f64,
 	pub max: f64,
 	/// SoundService.RolloffScale
@@ -756,34 +718,15 @@ pub(crate) struct Spatial {
 	pub doppler: Option<(f64, f64)>,
 }
 
-/// Sound.RollOffMode.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RollOff {
-	Inverse,
-	Linear,
-	LinearSquare,
-	InverseTapered,
-}
-
-impl RollOff {
-	fn of(name: &str) -> Option<RollOff> {
-		Some(match name {
-			"Inverse" => RollOff::Inverse,
-			"Linear" => RollOff::Linear,
-			"LinearSquare" => RollOff::LinearSquare,
-			"InverseTapered" => RollOff::InverseTapered,
-			_ => return None,
-		})
-	}
-
-	fn rule(self) -> RollOffMode {
-		match self {
-			RollOff::Inverse => RollOffMode::Inverse,
-			RollOff::Linear => RollOffMode::Linear,
-			RollOff::LinearSquare => RollOffMode::LinearSquare,
-			RollOff::InverseTapered => RollOffMode::InverseTapered,
-		}
-	}
+/// The Sound.RollOffMode of that name.
+fn roll_off_mode(name: &str) -> Option<RollOffMode> {
+	Some(match name {
+		"Inverse" => RollOffMode::Inverse,
+		"Linear" => RollOffMode::Linear,
+		"LinearSquare" => RollOffMode::LinearSquare,
+		"InverseTapered" => RollOffMode::InverseTapered,
+		_ => return None,
+	})
 }
 
 impl Spatial {
@@ -792,7 +735,7 @@ impl Spatial {
 		let Some(frame) = &listener.frame else { return Gains::default() };
 		let offset = [0, 1, 2].map(|axis| self.position[axis] - frame.position[axis]);
 		let distance = (offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt();
-		let gain = mixer_rules::attenuation(self.mode.rule(), self.min, self.max, self.scale, distance);
+		let gain = mixer_rules::attenuation(self.mode, self.min, self.max, self.scale, distance);
 		let at = |channels| mixer_rules::placed_gains(gain, channels, self.position, frame);
 		Gains::of(at(Channels::Mono), at(Channels::Stereo))
 	}
@@ -844,7 +787,7 @@ pub(crate) struct Listener {
 impl Listener {
 	fn of(row: &ListenerRow) -> Listener {
 		// a CFrame's components: its position, then its rotation by rows, whose columns are right, up and back
-		let frame = row.cframe.map(|c| Frame { position: [c[0], c[1], c[2]], right: [c[3], c[6], c[9]], up: [c[4], c[7], c[10]], look: [-c[5], -c[8], -c[11]] });
+		let frame = row.cframe.map(|c| Frame { position: [c[0], c[1], c[2]], right: [c[3], c[6], c[9]] });
 		Listener { time: row.time, frame }
 	}
 }
@@ -882,7 +825,7 @@ impl Row {
 			position: self.emitter?.position?,
 			mode: match self.roll_off_mode {
 				Some(RollOffRaw::Known(mode)) => mode,
-				_ => RollOff::Inverse,
+				_ => RollOffMode::Inverse,
 			},
 			min: self.roll_off_min_distance.unwrap_or(10.0),
 			max: self.roll_off_max_distance.unwrap_or(10_000.0),
@@ -975,27 +918,17 @@ pub(crate) fn tail_has_no_sounds(path: &Path) -> bool {
 }
 
 fn tail_bytes_have_no_sounds(mut tail: &[u8]) -> bool {
-	fn trim(mut s: &[u8]) -> &[u8] {
-		while let Some(&last) = s.last() {
-			if matches!(last, b' ' | b'\t' | b'\r' | b'\n') {
-				s = &s[..s.len() - 1];
-			} else {
-				break;
-			}
-		}
-		s
-	}
-	tail = trim(tail);
+	tail = tail.trim_ascii_end();
 	let Some(rest) = tail.strip_suffix(b"}") else { return false };
-	tail = trim(rest);
+	tail = rest.trim_ascii_end();
 	let Some(rest) = tail.strip_suffix(b"]") else { return false };
-	tail = trim(rest);
+	tail = rest.trim_ascii_end();
 	let Some(rest) = tail.strip_suffix(b"[") else { return false };
-	tail = trim(rest);
+	tail = rest.trim_ascii_end();
 	let Some(rest) = tail.strip_suffix(b":") else { return false };
-	tail = trim(rest);
+	tail = rest.trim_ascii_end();
 	let Some(rest) = tail.strip_suffix(b"\"sounds\"") else { return false };
-	tail = trim(rest);
+	tail = rest.trim_ascii_end();
 	matches!(tail.last(), Some(b',' | b'{'))
 }
 
@@ -1519,10 +1452,10 @@ impl<'a> FastParser<'a> {
 		}
 		let raw = self.parse_raw_unescaped_str()?;
 		let value = match raw {
-			b"Inverse" => RollOffRaw::Known(RollOff::Inverse),
-			b"Linear" => RollOffRaw::Known(RollOff::Linear),
-			b"LinearSquare" => RollOffRaw::Known(RollOff::LinearSquare),
-			b"InverseTapered" => RollOffRaw::Known(RollOff::InverseTapered),
+			b"Inverse" => RollOffRaw::Known(RollOffMode::Inverse),
+			b"Linear" => RollOffRaw::Known(RollOffMode::Linear),
+			b"LinearSquare" => RollOffRaw::Known(RollOffMode::LinearSquare),
+			b"InverseTapered" => RollOffRaw::Known(RollOffMode::InverseTapered),
 			other => {
 				if other.iter().any(|&b| b >= 0x80) && std::str::from_utf8(other).is_err() {
 					return None;
@@ -2065,29 +1998,7 @@ fn parse_log_file(bytes: &[u8]) -> std::result::Result<LogFile, serde_json::Erro
 /// The log at `path` (an `events.json`): None when it has no sound rows; Err when it cannot be read or its
 /// version is not one this reads.
 pub(crate) fn read_log(path: &Path) -> Result<Option<Log>> {
-	let mut file = std::fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
-	let len = file.seek(SeekFrom::End(0)).with_context(|| format!("reading {}", path.display()))?;
-	if len >= 12 {
-		let start = len.saturating_sub(128);
-		if file.seek(SeekFrom::Start(start)).is_ok() {
-			let mut buf = [0u8; 128];
-			let mut read = 0usize;
-			while read < buf.len() {
-				match file.read(&mut buf[read..]) {
-					Ok(0) => break,
-					Ok(n) => read += n,
-					Err(_) => break,
-				}
-			}
-			if tail_bytes_have_no_sounds(&buf[..read]) {
-				return Ok(None);
-			}
-		}
-	}
-	file.seek(SeekFrom::Start(0)).with_context(|| format!("reading {}", path.display()))?;
-	let mut bytes = Vec::with_capacity(len.try_into().unwrap_or(0));
-	file.read_to_end(&mut bytes).with_context(|| format!("reading {}", path.display()))?;
-	drop(file);
+	let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
 	let log: LogFile = parse_log_file(&bytes).with_context(|| format!("reading {}", path.display()))?;
 	drop(bytes);
 	if log.sounds.is_empty() {
@@ -2410,16 +2321,10 @@ fn drifts_by_voice(rows: &[Row], by_voice: &HashMap<u64, Vec<&Row>>, listener: &
 	out
 }
 
-/// Each spatial voice's gains over the recording: a voice starts (`play`, `resume`, or a `set` that takes a flat voice
+/// A spatial voice's gains over the recording: a voice starts (`play`, `resume`, or a `set` that takes a flat voice
 /// into the world) at its gains there; at each later change of its place (a `set`) or of the listener (each `listener`
 /// entry) its gains ramp to the new ones over [`GAIN_RAMP`], or until the next change if that comes sooner. The listener
 /// at a moment is its last entry by then (its first before it).
-#[cfg(test)]
-pub(crate) fn envelopes(rows: &[Row], listener: &[Listener]) -> HashMap<u64, Envelope> {
-	let by_voice = group_by_voice(rows);
-	envelopes_by_voice(&by_voice, listener)
-}
-
 fn envelope_for_voice(rows: &[&Row], listener: &[Listener]) -> Option<Envelope> {
 	enum Change {
 		Start(Option<Spatial>),
@@ -4273,7 +4178,7 @@ fn read_wav(reader: &mut impl Read, silence: usize, cap_frames: Option<usize>) -
 			let frame_bytes = 4 * channels;
 			let mut samples = Vec::with_capacity(cap_frames.map_or(silence * channels, |frames| frames.max(silence) * channels));
 			samples.resize(silence * channels, 0.0);
-			// Aligned 64 KB staging buffer: read bytes straight into f32 slots on little-endian.
+			// Aligned 64 KB staging buffer: read bytes straight into f32 slots.
 			let mut chunk = vec![0.0f32; 16_384];
 			let mut carry = [0u8; 8];
 			let mut carry_len = 0usize;
@@ -4288,10 +4193,7 @@ fn read_wav(reader: &mut impl Read, silence: usize, cap_frames: Option<usize>) -
 				let complete = total / frame_bytes * frame_bytes;
 				carry_len = total - complete;
 				carry[..carry_len].copy_from_slice(&raw[complete..total]);
-				#[cfg(target_endian = "little")]
 				samples.extend_from_slice(&chunk[..complete / 4]);
-				#[cfg(not(target_endian = "little"))]
-				samples.extend(raw[..complete].chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().expect("4 bytes"))));
 			}
 			return Ok((rate, channels, samples));
 		}
@@ -4673,13 +4575,8 @@ impl Sound {
 					Ok(audio_track) => {
 						main_muxed = pending.finish_with_audio(&audio_track)?;
 					}
-					Err(error) => {
+					Err(_) => {
 						pending.finish_video_only()?;
-						if ffmpeg.is_none() {
-							report.warnings.push(format!("the sound track could not be put in {}: {error:#}", video.display()));
-							report.status = AudioStatus::Silent;
-							report.skipped = report.voices;
-						}
 					}
 				}
 			} else {
@@ -4978,10 +4875,10 @@ fn mp4_tracks(reader: &mut (impl Read + Seek)) -> Result<(usize, usize)> {
 			let mut moov = vec![0u8; usize::try_from(size - header)?];
 			reader.read_exact(&mut moov)?;
 			let (mut video, mut sound) = (0, 0);
-			for trak in children(&moov).filter(|(kind, _)| kind == b"trak") {
-				for mdia in children(trak.1).filter(|(kind, _)| kind == b"mdia") {
-					for hdlr in children(mdia.1).filter(|(kind, _)| kind == b"hdlr") {
-						match hdlr.1.get(8..12) {
+			for trak in crate::mp4::mp4_boxes(&moov).filter(|(kind, ..)| kind == b"trak") {
+				for mdia in crate::mp4::mp4_boxes(trak.2).filter(|(kind, ..)| kind == b"mdia") {
+					for hdlr in crate::mp4::mp4_boxes(mdia.2).filter(|(kind, ..)| kind == b"hdlr") {
+						match hdlr.2.get(8..12) {
 							Some(b"vide") => video += 1,
 							Some(b"soun") => sound += 1,
 							_ => {}
@@ -4995,18 +4892,6 @@ fn mp4_tracks(reader: &mut (impl Read + Seek)) -> Result<(usize, usize)> {
 		reader.seek(SeekFrom::Start(at))?;
 	}
 	bail!("an MP4 without its moov")
-}
-
-/// An MP4 box's children: (type, body).
-fn children(body: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
-	let mut at = 0usize;
-	std::iter::from_fn(move || {
-		let size = u32::from_be_bytes(body.get(at..at + 4)?.try_into().ok()?) as usize;
-		let kind: [u8; 4] = body.get(at + 4..at + 8)?.try_into().ok()?;
-		let inner = body.get(at + 8..at.checked_add(size)?)?;
-		at += size.max(8);
-		Some((kind, inner))
-	})
 }
 
 fn ebml_tracks(reader: &mut (impl Read + Seek)) -> Result<(usize, usize)> {

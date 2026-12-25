@@ -5,8 +5,7 @@
 --   alone at ClockTime 8, the sun with EnvironmentSpecularScale 1, the sky's diffuse light, all of them;
 --   notes/materials.md "Foil's lobe in the engine").
 -- Returns each case's name, material and the middle of its top face.
-return function(Context)
-	local Phase = Context and Context.Phase or "all"
+return function()
 	local Root = Instance.new("Model")
 	Root.Name = "SkySpecular"
 	local Layout = {}
@@ -27,14 +26,10 @@ return function(Context)
 		return Part
 	end
 
-	if Phase == "all" or Phase == "slabs" then
-		for Index, Name in { "Foil", "DiamondPlate", "Metal", "SmoothPlastic", "Plastic" } do
-			local Origin = Vector3.new((Index - 1) * 2000, 0, 0)
-			Block(`Slab-{Name}`, Origin, Vector3.new(600, 2, 600), Enum.Material[Name], Color3.new(1, 1, 1))
-			table.insert(Layout, { name = `Slab-{Name}`, phase = "slabs", material = Name, x = Origin.X, y = 1, z = Origin.Z })
-		end
-	elseif Phase ~= "all" then
-		error(`sky-specular: no phase {Phase}`)
+	for Index, Name in { "Foil", "DiamondPlate", "Metal", "SmoothPlastic", "Plastic" } do
+		local Origin = Vector3.new((Index - 1) * 2000, 0, 0)
+		Block(`Slab-{Name}`, Origin, Vector3.new(600, 2, 600), Enum.Material[Name], Color3.new(1, 1, 1))
+		table.insert(Layout, { name = `Slab-{Name}`, phase = "slabs", material = Name, x = Origin.X, y = 1, z = Origin.Z })
 	end
 	Root.Parent = workspace
 	return Layout

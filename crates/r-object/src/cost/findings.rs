@@ -90,7 +90,7 @@ impl Inputs<'_> {
 	}
 
 	/// The saving of taking away what `instances` cost (their attributed work) in each view.
-	fn saving_of(&self, instances: &HashSet<Ref>, keep_parts: bool) -> (Saving, Work) {
+	fn saving_of(&self, instances: &HashSet<Ref>) -> (Saving, Work) {
 		// summed in id order: the same run gives the same digits
 		let mut instances: Vec<Ref> = instances.iter().copied().collect();
 		instances.sort_by_key(|referent| self.id(*referent));
@@ -105,10 +105,7 @@ impl Inputs<'_> {
 				}
 			}
 			why.add(&view);
-			let mut ms = view.ms;
-			if keep_parts {
-				ms -= view.parts * self.profile.part_ms;
-			}
+			let ms = view.ms;
 			if ms > 1e-6 {
 				saving.views.insert(work.name.clone(), round_ms(ms));
 				if ms > saving.worst_ms {
@@ -217,7 +214,6 @@ pub fn find(inputs: &Inputs) -> Vec<Finding> {
 /// desktop). Grouped by the highest instance whose every part is unseen, hidden (Transparency 1, no
 /// shadow: they keep their collision, scripts and effects).
 fn unseen(inputs: &Inputs) -> Vec<Finding> {
-	let dom = &inputs.document.dom;
 	// per part instance: seen in some view
 	let mut seen: HashMap<Ref, bool> = HashMap::new();
 	for index in 0..inputs.scene.parts.len() {
@@ -285,7 +281,6 @@ fn unseen(inputs: &Inputs) -> Vec<Finding> {
 	let mut found = Vec::new();
 	for (key, roots) in groups {
 		let mut parts: HashSet<Ref> = HashSet::new();
-		let _ = dom;
 		for &root in &roots {
 			for (&referent, &shown) in &seen {
 				if shown {
@@ -301,7 +296,7 @@ fn unseen(inputs: &Inputs) -> Vec<Finding> {
 				}
 			}
 		}
-		let (saving, why) = inputs.saving_of(&parts, false);
+		let (saving, why) = inputs.saving_of(&parts);
 		let mut targets: Vec<String> = roots.iter().map(|referent| inputs.id(*referent)).collect();
 		targets.sort();
 		found.push(Finding {
@@ -347,7 +342,7 @@ fn see_through(inputs: &Inputs) -> Vec<Finding> {
 	}
 	let mut found = Vec::new();
 	for (key, parts) in groups {
-		let (saving, why) = inputs.saving_of(&parts, false);
+		let (saving, why) = inputs.saving_of(&parts);
 		let mut targets: Vec<String> = parts.iter().map(|referent| inputs.id(*referent)).collect();
 		targets.sort();
 		let viewports = why.blended;
@@ -393,7 +388,7 @@ fn emitters(inputs: &Inputs) -> Vec<Finding> {
 			continue;
 		}
 		let Some(emitter) = inputs.analysis.emitters.get(&index) else { continue };
-		let referent = inputs.owners.item(inputs.scene, inputs.analysis, index);
+		let referent = inputs.owners.item(inputs.analysis, index);
 		if !referent.is_none() && emitter.emitter.rate > 0.0 {
 			rates.insert(referent, emitter.emitter.rate);
 		}
@@ -403,7 +398,7 @@ fn emitters(inputs: &Inputs) -> Vec<Finding> {
 	ordered.sort_by(|a, b| a.0.cmp(&b.0));
 	for (id, referent, rate) in ordered {
 		let one: HashSet<Ref> = [referent].into_iter().collect();
-		let (mut saving, why) = inputs.saving_of(&one, false);
+		let (mut saving, why) = inputs.saving_of(&one);
 		if why.blended <= 0.0 {
 			continue;
 		}
@@ -482,7 +477,7 @@ fn lights(inputs: &Inputs) -> Vec<Finding> {
 			dark.push(inputs.id(referent));
 		} else if inputs.quality.per_pixel_lights {
 			let one: HashSet<Ref> = [referent].into_iter().collect();
-			let (saving, why) = inputs.saving_of(&one, false);
+			let (saving, why) = inputs.saving_of(&one);
 			let id = inputs.id(referent);
 			found.push(Finding {
 				id: format!("light {id}"),
@@ -699,7 +694,7 @@ fn invisible_effects(inputs: &Inputs) -> Vec<Finding> {
 	for cost in inputs.costs {
 		for batch in cost.batches.iter().filter(|batch| batch.invisible) {
 			for &index in &batch.items {
-				let referent = inputs.owners.item(inputs.scene, inputs.analysis, index);
+				let referent = inputs.owners.item(inputs.analysis, index);
 				if !referent.is_none() && referents.insert(referent) {
 					targets.push(inputs.id(referent));
 				}
@@ -710,7 +705,7 @@ fn invisible_effects(inputs: &Inputs) -> Vec<Finding> {
 		return Vec::new();
 	}
 	targets.sort();
-	let (saving, why) = inputs.saving_of(&referents, false);
+	let (saving, why) = inputs.saving_of(&referents);
 	vec![Finding {
 		id: "invisible effects".into(),
 		rank: 0,

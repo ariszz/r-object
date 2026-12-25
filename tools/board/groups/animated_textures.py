@@ -122,7 +122,6 @@ def cases():
 		Color=c3(0.9, 0.9, 0.9), children=[inst("Texture", {"Texture": T + "grid16.png", "Face": e("NormalId.Front"),
 		"StudsPerTileU": 3, "StudsPerTileV": 3}, id_="X")])]))
 	# Flipbooks on one still particle (emitted at the build, Lifetime 1000, Speed 0): the first cell of each layout
-	fcam = camera((0, 3, -7), (0, 3, 0), 50)
 	for layout in ("Grid2x2", "Grid4x4", "Grid8x8"):
 		tex = T + "grid4.png" if layout == "Grid2x2" else T + "AvatarEditorImages/Sheet.png"
 		for mode in ("Loop", "OneShot", "PingPong"):

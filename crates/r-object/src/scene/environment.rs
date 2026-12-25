@@ -87,11 +87,11 @@ pub(crate) fn migrate_lighting_style(lighting: &mut Instance) -> Option<u32> {
 		Some(Variant::Enum(technology)) => technology.to_u32(),
 		_ => TECHNOLOGY_COMPATIBILITY,
 	};
-	let (style, prioritize_quality) = match lighting.properties.get(&rbx_dom_weak::ustr("Technology")) {
+	let (style, prioritize_quality) = match technology {
 		// (Future)
-		Some(Variant::Enum(technology)) if technology.to_u32() == 4 => (0, true),
+		4 => (0, true),
 		// (ShadowMap)
-		Some(Variant::Enum(technology)) if technology.to_u32() == 3 => (LIGHTING_STYLE_SOFT, true),
+		3 => (LIGHTING_STYLE_SOFT, true),
 		_ => (LIGHTING_STYLE_SOFT, false),
 	};
 	lighting.properties.insert(rbx_dom_weak::ustr("LightingStyle"), Variant::Enum(Enum::from_u32(style)));

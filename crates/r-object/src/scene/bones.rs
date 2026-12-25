@@ -156,23 +156,15 @@ pub struct Joints {
 
 impl Joints {
 	pub fn new(document: &Document) -> Self {
-		let joined = joints(document);
+		let (joined, found) = joints(document);
 		let mut holders: std::collections::HashSet<Ref, foldhash::fast::RandomState> = Default::default();
-		let mut stack = vec![document.dom.root_ref()];
-		while let Some(referent) = stack.pop() {
-			let Some(instance) = document.dom.get_by_ref(referent) else {
-				continue;
-			};
-			if is_joint(instance) {
-				let mut current = referent;
-				while let Some(instance) = document.dom.get_by_ref(current) {
-					if !holders.insert(current) {
-						break;
-					}
-					current = instance.parent();
+		for mut current in found {
+			while let Some(instance) = document.dom.get_by_ref(current) {
+				if !holders.insert(current) {
+					break;
 				}
+				current = instance.parent();
 			}
-			stack.extend(instance.children().iter().copied());
 		}
 		Self { joined: Arc::new(joined), holders }
 	}
@@ -212,7 +204,7 @@ impl Skeletons {
 	}
 
 	fn bones_for_part(&mut self, document: &Document, part: Ref) -> Option<Arc<Skeleton>> {
-		let joined = self.joined.get_or_insert_with(|| Arc::new(joints(document)));
+		let joined = self.joined.get_or_insert_with(|| Arc::new(joints(document).0));
 		// lowest precedence first: the MeshPart's own Bones, then its joined parts of the same Model:
 		// Motor6Ds, then welds, then WeldConstraints, each kind in joint order
 		let mut sources = vec![part];
@@ -249,9 +241,10 @@ impl Skeletons {
 }
 
 /// Which parts are joined to which: every JointInstance (Motor6D, Weld, ...) and WeldConstraint
-/// with both parts set, in document order.
-fn joints(document: &Document) -> HashMap<Ref, Vec<Joined>> {
+/// with both parts set, in document order. And every joint, one with a part unset too.
+fn joints(document: &Document) -> (HashMap<Ref, Vec<Joined>>, Vec<Ref>) {
 	let mut joined: HashMap<Ref, Vec<Joined>> = HashMap::new();
+	let mut found = Vec::new();
 	let mut order = 0;
 	let mut stack = vec![document.dom.root_ref()];
 	while let Some(referent) = stack.pop() {
@@ -259,6 +252,7 @@ fn joints(document: &Document) -> HashMap<Ref, Vec<Joined>> {
 			continue;
 		};
 		if is_joint(instance) {
+			found.push(referent);
 			let part = |name: &str| match instance.properties.get(&rbx_dom_weak::ustr(name)) {
 				Some(Variant::Ref(reference)) if reference.is_some() => Some(*reference),
 				_ => None,
@@ -272,7 +266,7 @@ fn joints(document: &Document) -> HashMap<Ref, Vec<Joined>> {
 		}
 		stack.extend(instance.children().iter().rev().copied());
 	}
-	joined
+	(joined, found)
 }
 
 /// Whether an instance joins two parts ([`joints`]).

@@ -1,4 +1,4 @@
-// The fullscreen triangle shared by the sky and resolve passes.
+// The fullscreen triangle, joined in front of every pass that covers its target.
 
 struct FullscreenOutput {
 	@builtin(position) clip: vec4<f32>,

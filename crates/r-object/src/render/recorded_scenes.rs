@@ -35,7 +35,7 @@ use crate::scene::load::read_bytes;
 use crate::scene::playback::Playback;
 
 /// What the recordings count as a match: each channel within 2 of 255.
-const MATCH: f32 = 2.0;
+pub(super) const MATCH: f32 = 2.0;
 /// How far the mean difference between neighbouring pixels of a pattern of thin lines may be from Studio's: a texture read at the nearer
 /// of its two levels instead of a blend is 0.6 to 1.4 off.
 const LINES: f32 = 0.3;
@@ -228,12 +228,6 @@ impl Shot {
 	/// A scene lit by Roblox's default sky: compared where an install has it.
 	pub(super) const fn installed(scene: &'static str, eye: [f32; 3], target: [f32; 3], fov: f32) -> Self {
 		Self { scene, camera: View::LookAt { eye, target, fov }, installed: true, size: VIEW, quality: None, gui_scale: None, playback: None, draw: 0, picture: Place::new(), starts: [const { Place::new() }; STARTS - 1] }
-	}
-
-	/// A scene lit by Roblox's default sky whose client drew its GUIs at `gui_scale` device pixels a GUI pixel (a recording
-	/// taken at `--dpi-scale`: its BillboardGuis and name tags that many times their size).
-	pub(super) const fn installed_at_gui_scale(scene: &'static str, eye: [f32; 3], target: [f32; 3], fov: f32, gui_scale: f32) -> Self {
-		Self::installed(scene, eye, target, fov).with_gui_scale(gui_scale)
 	}
 
 	/// Device pixels per logical pixel from the recording, independent of the scene's sky.

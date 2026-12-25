@@ -10,13 +10,6 @@ struct Cell {
 @group(0) @binding(0) var atlas: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> cell: Cell;
 
-@vertex
-fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
-	let x = f32((index & 1u) << 2u) - 1.0;
-	let y = f32((index & 2u) << 1u) - 1.0;
-	return vec4<f32>(x, y, 0.0, 1.0);
-}
-
 @fragment
 fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 	let texel = vec4<u32>(floor(textureLoad(atlas, vec2<i32>(pos.xy) + cell.origin, 0) * 255.0 + 0.5));

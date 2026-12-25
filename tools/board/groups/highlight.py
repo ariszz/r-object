@@ -62,51 +62,49 @@ def cases():
 	# each adornment class's shape, colour and transparency, AlwaysOnTop beside and behind a wall, and a SelectionBox and a
 	# SelectionSphere about other adornees (notes/render.md "Adornments")
 	T = lambda **p: part(**{"Size": v3(2, 2, 2), "CFrame": cf(0, 1.5, 0), "Color": c3(0.6, 0.6, 0.6), **p}, id_="T")
-	ad = lambda cls, **p: inst(cls, {"Adornee": ref("T"), **p})
-	V = camera((5, 4, 7), (0, 1.5, 0), 50)
 	FRONT = camera((0, 1.5, 12), (0, 1.5, 0), 30)
 	SIDE = camera((12, 1.5, 0), (0, 1.5, 0), 30)
 	hwall = part(Size=v3(3, 4, 0.3), CFrame=cf(1.2, 2, 3), Color=c3(0.3, 0.5, 0.3))
 	for top in (False, True):
-		box = ad("BoxHandleAdornment", Size=v3(3, 1, 1), AlwaysOnTop=top, Color3=c3(1, 0.2, 0.6))
-		out.append(case(f"adorn-box-ontop-{top}", world=[floor(), T(), box], cam=V))
-		out.append(case(f"adorn-box-ontop-{top}-halfwall", world=[floor(), T(), hwall, box], cam=V))
-		out.append(case(f"adorn-box-ontop-{top}-z", world=[floor(), T(), box, ad("SphereHandleAdornment", Radius=0.8,
-			AlwaysOnTop=top, ZIndex=3, Color3=c3(0.2, 0.6, 1))], cam=V))
+		box = adorn("BoxHandleAdornment", Size=v3(3, 1, 1), AlwaysOnTop=top, Color3=c3(1, 0.2, 0.6))
+		out.append(case(f"adorn-box-ontop-{top}", world=[floor(), T(), box], cam=VIEW))
+		out.append(case(f"adorn-box-ontop-{top}-halfwall", world=[floor(), T(), hwall, box], cam=VIEW))
+		out.append(case(f"adorn-box-ontop-{top}-z", world=[floor(), T(), box, adorn("SphereHandleAdornment", Radius=0.8,
+			AlwaysOnTop=top, ZIndex=3, Color3=c3(0.2, 0.6, 1))], cam=VIEW))
 	for i, (col, tr) in enumerate([((0.5, 0.5, 0.5), 0), ((0.2, 0.6, 1), 0), ((1, 0.2, 0.6), 0.5), ((0.9, 0.9, 0.1), 0.8)]):
-		out.append(case(f"adorn-color-{i}", world=[floor(), T(Transparency=1), ad("BoxHandleAdornment", Size=v3(6, 6, 0.2),
+		out.append(case(f"adorn-color-{i}", world=[floor(), T(Transparency=1), adorn("BoxHandleAdornment", Size=v3(6, 6, 0.2),
 			Color3=c3(*col), Transparency=tr)], cam=FRONT))
-	out.append(case("adorn-sphere-front", world=[floor(), T(Transparency=1), ad("SphereHandleAdornment", Radius=2,
+	out.append(case("adorn-sphere-front", world=[floor(), T(Transparency=1), adorn("SphereHandleAdornment", Radius=2,
 		Color3=c3(0.2, 0.6, 1))], cam=FRONT, size=(1280, 720)))
-	out.append(case("adorn-cyl-front", world=[floor(), T(Transparency=1), ad("CylinderHandleAdornment", Radius=1, Height=4,
+	out.append(case("adorn-cyl-front", world=[floor(), T(Transparency=1), adorn("CylinderHandleAdornment", Radius=1, Height=4,
 		Color3=c3(0.2, 0.6, 1))], cam=FRONT, size=(1280, 720)))
-	out.append(case("adorn-cyl-side", world=[floor(), T(Transparency=1), ad("CylinderHandleAdornment", Radius=1, Height=4,
+	out.append(case("adorn-cyl-side", world=[floor(), T(Transparency=1), adorn("CylinderHandleAdornment", Radius=1, Height=4,
 		Color3=c3(0.2, 0.6, 1))], cam=SIDE, size=(1280, 720)))
-	out.append(case("adorn-cyl-angle", world=[floor(), T(Transparency=1), ad("CylinderHandleAdornment", Radius=1.5, Height=2,
-		InnerRadius=0.8, Angle=270, Color3=c3(0.2, 0.6, 1))], cam=V, size=(1280, 720)))
-	out.append(case("adorn-cone-side", world=[floor(), T(Size=v3(0.2, 0.2, 0.2), Color=c3(1, 0, 0)), ad("ConeHandleAdornment",
+	out.append(case("adorn-cyl-angle", world=[floor(), T(Transparency=1), adorn("CylinderHandleAdornment", Radius=1.5, Height=2,
+		InnerRadius=0.8, Angle=270, Color3=c3(0.2, 0.6, 1))], cam=VIEW, size=(1280, 720)))
+	out.append(case("adorn-cone-side", world=[floor(), T(Size=v3(0.2, 0.2, 0.2), Color=c3(1, 0, 0)), adorn("ConeHandleAdornment",
 		Radius=1, Height=2, Color3=c3(0.2, 0.6, 1), Transparency=0.5)], cam=SIDE, size=(1280, 720)))
-	out.append(case("adorn-cone-front", world=[floor(), T(Transparency=1), ad("ConeHandleAdornment", Radius=1, Height=2,
+	out.append(case("adorn-cone-front", world=[floor(), T(Transparency=1), adorn("ConeHandleAdornment", Radius=1, Height=2,
 		Color3=c3(0.2, 0.6, 1))], cam=FRONT, size=(1280, 720)))
 	for th in (1, 4, 12):
-		out.append(case(f"adorn-line-{th}", world=[floor(), T(Size=v3(0.2, 0.2, 0.2), Color=c3(1, 0, 0)), ad("LineHandleAdornment",
+		out.append(case(f"adorn-line-{th}", world=[floor(), T(Size=v3(0.2, 0.2, 0.2), Color=c3(1, 0, 0)), adorn("LineHandleAdornment",
 			Length=4, Thickness=th, Color3=c3(0.2, 0.6, 1))], cam=SIDE, size=(1280, 720)))
-	out.append(case("adorn-line-4-far", world=[floor(), T(Size=v3(0.2, 0.2, 0.2), Color=c3(1, 0, 0)), ad("LineHandleAdornment",
+	out.append(case("adorn-line-4-far", world=[floor(), T(Size=v3(0.2, 0.2, 0.2), Color=c3(1, 0, 0)), adorn("LineHandleAdornment",
 		Length=40, Thickness=4, Color3=c3(0.2, 0.6, 1))], cam=camera((30, 6, 10), (0, 1.5, -20), 50), size=(1280, 720)))
-	out.append(case("adorn-selbox-front", world=[floor(), T(), ad("SelectionBox", LineThickness=0.3, Color3=c3(0.1, 0.6, 1))],
+	out.append(case("adorn-selbox-front", world=[floor(), T(), adorn("SelectionBox", LineThickness=0.3, Color3=c3(0.1, 0.6, 1))],
 		cam=FRONT, size=(1280, 720)))
-	out.append(case("adorn-selbox-transparent", world=[floor(), T(), ad("SelectionBox", LineThickness=0.1, Transparency=0.5,
-		SurfaceTransparency=0.7, SurfaceColor3=c3(1, 0.3, 0), Color3=c3(0.1, 0.6, 1))], cam=V))
-	out.append(case("adorn-selbox-ball", world=[floor(), T(Shape=e("PartType.Ball")), ad("SelectionBox", LineThickness=0.05,
-		Color3=c3(0.1, 0.6, 1))], cam=V))
+	out.append(case("adorn-selbox-transparent", world=[floor(), T(), adorn("SelectionBox", LineThickness=0.1, Transparency=0.5,
+		SurfaceTransparency=0.7, SurfaceColor3=c3(1, 0.3, 0), Color3=c3(0.1, 0.6, 1))], cam=VIEW))
+	out.append(case("adorn-selbox-ball", world=[floor(), T(Shape=e("PartType.Ball")), adorn("SelectionBox", LineThickness=0.05,
+		Color3=c3(0.1, 0.6, 1))], cam=VIEW))
 	out.append(case("adorn-selbox-model", world=[floor(), inst("Model", {}, [part(Size=v3(1, 1, 1), CFrame=cf(-1, 0.5, 0)),
-		part(Size=v3(1, 2, 1), CFrame=cf(1, 1, 0, 0, 30, 0))], id_="T"), ad("SelectionBox", LineThickness=0.05,
-		Color3=c3(0.1, 0.6, 1))], cam=V))
-	out.append(case("adorn-selsphere-alone", world=[floor(), T(Transparency=1), ad("SelectionSphere", Color3=c3(0, 1, 0),
+		part(Size=v3(1, 2, 1), CFrame=cf(1, 1, 0, 0, 30, 0))], id_="T"), adorn("SelectionBox", LineThickness=0.05,
+		Color3=c3(0.1, 0.6, 1))], cam=VIEW))
+	out.append(case("adorn-selsphere-alone", world=[floor(), T(Transparency=1), adorn("SelectionSphere", Color3=c3(0, 1, 0),
 		SurfaceTransparency=0.6, SurfaceColor3=c3(1, 0.3, 0))], cam=FRONT, size=(1280, 720)))
-	out.append(case("adorn-selsphere-opaque", world=[floor(), T(Transparency=1), ad("SelectionSphere", Color3=c3(0, 1, 0),
+	out.append(case("adorn-selsphere-opaque", world=[floor(), T(Transparency=1), adorn("SelectionSphere", Color3=c3(0, 1, 0),
 		SurfaceTransparency=0, SurfaceColor3=c3(1, 0.3, 0))], cam=FRONT, size=(1280, 720)))
-	out.append(case("adorn-selsphere-wide", world=[floor(), T(Size=v3(4, 1, 2), Transparency=1), ad("SelectionSphere",
+	out.append(case("adorn-selsphere-wide", world=[floor(), T(Size=v3(4, 1, 2), Transparency=1), adorn("SelectionSphere",
 		Color3=c3(0, 1, 0), SurfaceTransparency=1)], cam=FRONT, size=(1280, 720)))
 	for seed in range(24):
 		r = rng("highlight", seed)

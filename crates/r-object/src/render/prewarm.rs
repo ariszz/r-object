@@ -56,33 +56,6 @@ pub fn compress_enabled() -> bool {
 	std::env::var("R_OBJECT_PREWARM_COMPRESS").as_deref() != Ok("0")
 }
 
-/// Block-compresses `bytes` with LZ4 (no size prefix; callers track `bytes.len()`).
-pub fn lz4_compress(bytes: &[u8]) -> Vec<u8> {
-	lz4_flex::block::compress(bytes)
-}
-
-/// Decompresses an LZ4 block produced by [`lz4_compress`] into a `Vec<u8>` of `expected_len` bytes.
-pub fn lz4_decompress(compressed: &[u8], expected_len: usize) -> Option<Vec<u8>> {
-	let mut out = vec![0u8; expected_len];
-	let written = lz4_flex::block::decompress_into(compressed, &mut out).ok()?;
-	(written == expected_len).then_some(out)
-}
-
-/// Compresses `bytes` with zstd (level 3) for dense parked standby storage.
-pub fn zstd_compress(bytes: &[u8]) -> Option<Vec<u8>> {
-	zstd::bulk::compress(bytes, 3).ok()
-}
-
-/// Decompresses a zstd block produced by [`zstd_compress`] into a `Vec<u8>` of `expected_len` bytes.
-pub fn zstd_decompress(compressed: &[u8], expected_len: usize) -> Option<Vec<u8>> {
-	if expected_len == 0 {
-		return Some(Vec::new());
-	}
-	let mut out = vec![0u8; expected_len];
-	let written = zstd::bulk::decompress_to_buffer(compressed, &mut out).ok()?;
-	(written == expected_len).then_some(out)
-}
-
 /// Summary of what [`CpuPrewarm::build`] prepared without creating a GPU device.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CpuPrewarmStats {
@@ -147,22 +120,6 @@ impl PrewarmedMeshData {
 					high_quality,
 				}
 			}
-		}
-	}
-
-	fn decompress_in_place(&mut self) {
-		if matches!(self, Self::Compressed { .. }) {
-			let owned = std::mem::replace(
-				self,
-				Self::Raw(CpuMesh {
-					vertices: Vec::new(),
-					indices: Vec::new(),
-					lods: Vec::new(),
-					bounds: (Vec3::ZERO, Vec3::ZERO),
-					high_quality: 0,
-				}),
-			);
-			*self = Self::Raw(owned.into_cpu());
 		}
 	}
 }
@@ -629,27 +586,6 @@ impl CpuPrewarm {
 		}
 	}
 
-	/// Decompresses all compressed prewarmed meshes and environment maps in parallel on the inner
-	/// thread pool so wake can hide decompression behind `Gpu::on_adapter_with_cache`.
-	pub fn decompress_in_parallel(&mut self) {
-		let meshes = self.meshes.get_mut();
-		let env = self.environment.get_mut();
-		super::inner_pool().install(|| {
-			rayon::join(
-				|| {
-					meshes.par_iter_mut().for_each(|(_, stored)| {
-						stored.data.decompress_in_place();
-					});
-				},
-				|| {
-					if let Some((_, pre)) = env.as_mut() {
-						pre.decompress_in_place();
-					}
-				},
-			);
-		});
-	}
-
 	pub(super) fn take_mesh(&self, key: &str) -> Option<PrewarmedMesh> {
 		self.meshes.lock().remove(key).map(|stored| PrewarmedMesh {
 			cpu: stored.data.into_cpu(),
@@ -1100,8 +1036,6 @@ mod tests {
 		let (cold_f3, _) = cold.render_kept(&moved2, views, &kept_cold).expect("cold render f3");
 		let (warm_f3, _) = warm.render_kept(&moved2, views, &kept_warm).expect("warm render f3");
 		assert_eq!(cold_f3[0].rgba, warm_f3[0].rgba, "frame 3: incremental update after lazy Detail rebuild must match cold render pixel-for-pixel");
-
-		drop((cold, warm));
 	}
 
 	/// A dusk sky's maps prewarmed draw what they draw made cold: the sky mirrored, which is dimmer than the one drawn
@@ -1135,7 +1069,6 @@ mod tests {
 		let warm = Renderer::new_with_prewarm(gpu.clone(), make_assets(), Some(prewarm)).expect("warm renderer");
 		let (warm_images, _) = warm.render_kept(&scene, views, &ClipKept::live()).expect("warm render");
 		assert_eq!(cold_images[0].rgba, warm_images[0].rgba, "a prewarmed dusk sky must draw as a cold one, pixel for pixel");
-		drop((cold, warm));
 	}
 
 	#[test]

@@ -10,7 +10,7 @@ use super::camera::{Camera, CameraSpec};
 use super::documented_tests::{SIDE, Studio, daylight, lit, turned_clockwise};
 use super::particles::{Particle, ParticleVertex, quads, simulate};
 use super::recorded_scenes::Shot;
-use super::vfx_docs_tests::{at, colors, constant, numbers, play, tint};
+use super::vfx_docs_tests::{at, colors, constant, dark, numbers, play, rgb, tint};
 use crate::scene::build::{ModelBuilder, PartSpec, cframe};
 use crate::scene::extract::extract;
 use crate::scene::playback::{Action, Emit, Motion, MotionKey, Playback};
@@ -76,12 +76,6 @@ fn edges(quad: &[ParticleVertex; 6]) -> (Vec3, Vec3) {
 	let [top_left, bottom_left, top_right] = [0, 1, 5].map(|index| Vec3::from(quad[index].position));
 	(top_right - top_left, top_left - bottom_left)
 }
-
-fn rgb(picture: &[u8], x: usize, y: usize) -> [i32; 3] {
-	[0, 1, 2].map(|channel| picture[(y * SIDE + x) * 4 + channel] as i32)
-}
-
-fn dark(_: &mut crate::scene::Environment) {}
 
 /// The scene with one particle, half a second into a life of 1, at the picture's middle.
 fn one(builder: InstanceBuilder, light: impl FnOnce(&mut crate::scene::Environment)) -> Scene {
@@ -1186,11 +1180,7 @@ fn a_custom_layout_has_its_own_grid() {
 #[test]
 fn the_layout_divides_the_texture() {
 	let studio = Studio::new("flipbook-layout");
-	// a 2 x 2 sheet of red, green, blue and white
-	let sheet: Vec<[u8; 4]> = (0..256).map(|index| [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 255, 255]][(index / 128) * 2 + (index % 16) / 8]).collect();
-	let sheet = studio.image("sheet", 16, &sheet);
-	let picture = |grid: u32| studio.picture(&one(layout(grid).with_property("Texture", sheet.clone()).with_property("LightInfluence", 0.0f32).with_property("FlipbookFramerate", both(0.0)), dark), 0.0);
-	let (whole, first) = (picture(0), picture(1));
+	let (whole, first) = (sheet_picture(&studio, 0, &[]), sheet_picture(&studio, 1, &[]));
 	let corners = [(40, 40), (56, 40), (40, 56), (56, 56)];
 	let colors = |picture: &[u8]| corners.map(|(x, y)| rgb(picture, x, y).map(|channel| channel > 100));
 	assert_eq!(colors(&whole), [[true, false, false], [false, true, false], [false, false, true], [true, true, true]]);
@@ -1206,7 +1196,7 @@ fn flipbook_size_x_is_the_columns() {
 	}
 }
 
-/// Pictures of a particle with a sheet of four colours, its first frame still, for a layout and the custom sizes set on it.
+/// Pictures of a particle with a 2 x 2 sheet of red, green, blue and white, its first frame still, for a layout and the custom sizes set on it.
 fn sheet_picture(studio: &Studio, grid: u32, sizes: &[(&str, i32)]) -> Vec<u8> {
 	let sheet: Vec<[u8; 4]> = (0..256).map(|index| [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255; 4]][(index % 16) / 8 + 2 * (index / 128)]).collect();
 	let mut builder = layout(grid).with_property("Texture", studio.image("sheet", 16, &sheet)).with_property("LightInfluence", 0.0f32).with_property("FlipbookFramerate", both(0.0));
@@ -1541,7 +1531,8 @@ fn a_volume_emits_from_its_inside() {
 	}
 }
 
-/// ParticleEmitterShapeStyle.Surface: "Particles only emit from the outside of the shape."
+/// ParticleEmitterShapeStyle.Surface: "Particles only emit from the outside of the shape."; ParticleEmitter.ShapeStyle: "Sets particle emission
+/// to either volumetric or surface-only emission."
 #[test]
 fn a_surface_emits_from_its_outside() {
 	let style = |kind: u32| starts(shape(kind).with_property("ShapeStyle", Enum::from_u32(1)));
@@ -1550,13 +1541,6 @@ fn a_surface_emits_from_its_outside() {
 	let cylinder = style(2);
 	let axis = cylinder_axis(&cylinder);
 	assert!(cylinder.iter().all(|(point, _)| (off(axis, *point) - 2.0).abs() < 1e-3), "a cylinder's");
-}
-
-/// ParticleEmitter.ShapeStyle: "Sets particle emission to either volumetric or surface-only emission."
-#[test]
-fn shape_style_empties_the_inside() {
-	let inside = |style: u32| starts(shape(1).with_property("ShapeStyle", Enum::from_u32(style))).iter().filter(|(point, _)| point.length() < 1.8).count();
-	assert!(inside(0) > 500 && inside(1) == 0, "{} and {}", inside(0), inside(1));
 }
 
 /// ParticleEmitter.ShapePartial: "For cylinders, it specifies the top radius proportion. A value of 0 means the top of the cylinder has zero
@@ -1854,7 +1838,6 @@ fn check_puff(studio: Studio) {
 	let wall = reds(&scene)[0];
 	// the share of the wall's level that the puff takes, where it takes the most
 	let hidden = 1.0 - f32::from(*drawn.iter().min().expect("pixels")) / f32::from(wall);
-	eprintln!("{hidden} of the wall's {wall} hidden");
 	assert!((0.2..0.35).contains(&hidden), "{hidden} of the wall's {wall} hidden");
 	assert_eq!(drawn.iter().max(), Some(&wall), "nothing is brighter than the wall, which shows beside the puff");
 }
@@ -1980,14 +1963,8 @@ fn same(a: &[Particle], b: &[Particle]) -> bool {
 	!a.is_empty() && a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.position == b.position && a.size == b.size && a.opacity == b.opacity && a.color == b.color)
 }
 
-/// Explosion.BlastRadius: "The size of the Explosion's visual effect is the same regardless of BlastRadius (even if BlastRadius is 0)."
-#[test]
-fn an_explosion_looks_the_same_at_a_blast_radius_of_0() {
-	let of = |radius: f32| blast(InstanceBuilder::new("Explosion").with_property("BlastRadius", radius), Vec3::ZERO);
-	assert!(same(&of(0.0), &of(4.0)));
-}
-
-/// Explosion.BlastRadius: "This property accepts any value between 0 and 100.", and an explosion looks the same at each.
+/// Explosion.BlastRadius: "The size of the Explosion's visual effect is the same regardless of BlastRadius (even if BlastRadius is 0).",
+/// and "This property accepts any value between 0 and 100."
 #[test]
 fn an_explosion_takes_any_radius_to_100() {
 	let of = |radius: f32| blast(InstanceBuilder::new("Explosion").with_property("BlastRadius", radius), Vec3::ZERO);

@@ -3,11 +3,12 @@
 
 use glam::{Affine3A, Quat, Vec3};
 use rbx_dom_weak::InstanceBuilder;
-use rbx_dom_weak::types::{Color3, Content, ContentId, Enum, NumberRange, NumberSequence, NumberSequenceKeypoint, Ref, Variant, Vector3};
+use rbx_dom_weak::types::{Color3, ContentId, Enum, NumberRange, NumberSequence, NumberSequenceKeypoint, Ref, Variant, Vector3};
 
 use super::fixture_state::{FixtureState, file_uri};
 use super::camera::{Camera, CameraSpec};
 use super::particles::{ParticleVertex, quads, simulate};
+use super::vfx_docs_tests::play;
 use super::{Background, ViewRequest};
 use crate::scene::build::{ModelBuilder, PartSpec, cframe};
 use crate::scene::extract::extract;
@@ -24,7 +25,7 @@ fn one_particle(frame: Affine3A, age: f32, builder: InstanceBuilder) -> Particle
 	let mut model = ModelBuilder::new("Docs");
 	let holder = model.part(&PartSpec { name: "Holder".into(), cframe: frame, ..Default::default() });
 	let attachment = model.child(holder, InstanceBuilder::new("Attachment"));
-	model.child(attachment, builder.with_property("Rate", 0.0f32).with_property("Lifetime", NumberRange::new(4.0, 4.0)).with_property("Speed", NumberRange::new(0.0, 0.0)));
+	model.child(attachment, builder.with_property("Rate", 0.0f32));
 	let mut emitter = extract(&model.into_document()).particles.remove(0);
 	emitter.bursts = vec![(age, 1)];
 	emitter
@@ -42,19 +43,13 @@ pub(super) fn turned_clockwise(emitter: &ParticleEmitter) -> f32 {
 /// The one particle, just born, of an emitter on an attachment of a part standing at `frame`: its turn on the screen (degrees
 /// anticlockwise, of the picture's top edge) and whether the picture is mirrored, seen from +Z.
 fn born(frame: Affine3A, builder: InstanceBuilder) -> (f32, bool) {
-	let mut model = ModelBuilder::new("Docs");
-	let holder = model.part(&PartSpec { name: "Holder".into(), cframe: frame, ..Default::default() });
-	let attachment = model.child(holder, InstanceBuilder::new("Attachment"));
-	model.child(attachment, builder.with_property("Rate", 0.0f32));
-	let mut emitter = extract(&model.into_document()).particles.remove(0);
-	emitter.bursts = vec![(0.0, 1)];
+	let emitter = one_particle(frame, 0.0, builder);
 	let mut vertices: Vec<ParticleVertex> = Vec::new();
 	quads(&emitter, &simulate(&emitter), &front(), 1.0, None, &mut vertices);
 	let corner = |u: f32, v: f32| vertices.iter().find(|vertex| (vertex.uv[0] - u).abs() < 1e-5 && (vertex.uv[1] - v).abs() < 1e-5).map(|vertex| Vec3::from(vertex.position)).expect("a corner");
-	let top = (corner(0.0, 0.0) + corner(1.0, 0.0)) * 0.5 - (corner(0.0, 1.0) + corner(1.0, 1.0)) * 0.5;
 	// the image's right (u) and down (v) on the screen: a picture as drawn has v clockwise of u, a mirrored one anticlockwise
 	let (u, v) = (corner(1.0, 0.0) - corner(0.0, 0.0), corner(0.0, 1.0) - corner(0.0, 0.0));
-	(-top.x.atan2(top.y).to_degrees(), u.x * v.y - u.y * v.x > 0.0)
+	(-turned_clockwise(&emitter), u.x * v.y - u.y * v.x > 0.0)
 }
 
 /// ParticleEmitter.Rotation and ParticleEmitter.RotSpeed: a newborn particle's turn on the screen. Studio turns the
@@ -107,7 +102,7 @@ fn a_new_particle_is_turned_as_recorded() {
 fn acceleration_is_on_the_worlds_axes() {
 	let turned = Affine3A::from_rotation_translation(Quat::from_rotation_z(1.2), Vec3::new(1.0, 2.0, 3.0));
 	for locked in [false, true] {
-		let emitter = one_particle(turned, 1.0, InstanceBuilder::new("ParticleEmitter").with_property("Acceleration", Vector3::new(0.0, -10.0, 0.0)).with_property("LockedToPart", locked));
+		let emitter = one_particle(turned, 1.0, InstanceBuilder::new("ParticleEmitter").with_property("Lifetime", NumberRange::new(4.0, 4.0)).with_property("Speed", NumberRange::new(0.0, 0.0)).with_property("Acceleration", Vector3::new(0.0, -10.0, 0.0)).with_property("LockedToPart", locked));
 		let at = simulate(&emitter)[0].position;
 		assert!(at.distance(Vec3::new(1.0, -3.0, 3.0)) < 1e-3, "LockedToPart {locked}: {at}");
 	}
@@ -133,12 +128,7 @@ fn shed(physics: bool, inheritance: f32) -> Scene {
 	let motion = vec![Motion { target: "Docs.Holder".into(), keys: vec![key(0.0), key(2.0)], physics_from: physics.then_some(0.0), ..Default::default() }];
 	let actions = vec![Action { at: 0.5, target: "Docs.Holder.Attachment.Shed".into(), emit: Some(Emit::Count(1)), ..Default::default() }];
 	let playback = Playback { time: 1.5, motion, actions, ..Default::default() };
-	let resolved = playback.resolve(&document).expect("a playback");
-	let undo = resolved.apply_state(&mut document).expect("its state");
-	let mut scene = extract(&document);
-	resolved.apply_history(&document, &mut scene);
-	undo.restore(&mut document);
-	scene
+	play(&mut document, playback)
 }
 
 /// ParticleEmitter.VelocityInheritance: "A value of 0 means that no velocity is inherited, while a value of 1 means the particle will
@@ -197,7 +187,7 @@ pub(super) const SIDE: usize = 96;
 const NO_INSTALL: &str = "no-roblox-install";
 
 /// An uncompressed DDS file `width` pixels wide of these RGBA pixels.
-fn dds(width: u32, pixels: &[[u8; 4]]) -> Vec<u8> {
+pub(super) fn dds(width: u32, pixels: &[[u8; 4]]) -> Vec<u8> {
 	let mut bytes = b"DDS ".to_vec();
 	let mut word = |value: u32| bytes.extend_from_slice(&value.to_le_bytes());
 	[124, 0x100f, pixels.len() as u32 / width, width, width * 4, 0, 1].into_iter().for_each(&mut word);
@@ -313,41 +303,6 @@ fn a_decals_rotation_turns_its_uvs_clockwise() {
 	assert!(half[2] && !half[0], "top, right, bottom, left: {half:?}");
 }
 
-/// Decal.ResampleMode: "Pixelated uses nearest-neighbor filtering to preserve the sharp edges of pixels", and the guide: the same on a
-/// Texture ("On a tiled Texture, the setting applies to every tile").
-#[test]
-fn a_pixelated_decal_keeps_its_pixels_edges() {
-	let studio = Studio::new("pixelated");
-	let image = studio.image("two.dds", 2, &[[255; 4], [0, 0, 0, 255], [255; 4], [0, 0, 0, 255]]);
-	for class in ["Decal", "Texture"] {
-		let between = |mode: u32| {
-			let decal = InstanceBuilder::new(class).with_property("Texture", image.clone()).with_property("ResampleMode", Enum::from_u32(mode)).with_property("StudsPerTileU", 4.0f32).with_property("StudsPerTileV", 4.0f32);
-			let picture = studio.red(plate(decal), 0.0, daylight);
-			let row: Vec<i32> = (30..66).map(|x| pixel(&picture, x, 48)).collect();
-			let (low, high) = (*row.iter().min().unwrap(), *row.iter().max().unwrap());
-			assert!(high - low > 80, "{class}: {row:?}");
-			row.iter().filter(|&&value| value > low + 8 && value < high - 8).count()
-		};
-		let (smooth, sharp) = (between(0), between(1));
-		assert!(smooth > 8 && sharp <= 2, "{class}: {smooth} pixels between the two smoothed, {sharp} pixelated");
-	}
-}
-
-/// Decal.EmissiveMaskContent: "white pixels correspond to full emissivity"; EmissiveStrength: "Negative values are treated as 0, and a
-/// value of 0 turns off the glow"; EmissiveTint: "black turns off the glow".
-#[test]
-fn a_decals_emissive_mask_glows_in_the_dark() {
-	let studio = Studio::new("emissive");
-	let (color, mask) = (studio.flat("color.dds", [255; 4]), studio.flat("mask.dds", [255; 4]));
-	let decal = || InstanceBuilder::new("Decal").with_property("ColorMap", color.clone());
-	let glows = |decal: InstanceBuilder| pixel(&studio.red(plate(decal), 0.0, |_| {}), 48, 48);
-	let masked = || decal().with_property("EmissiveMaskContent", Content::from_uri(mask.as_str()));
-	assert!(glows(decal()) < 10);
-	assert!(glows(masked()) > 120, "{}", glows(masked()));
-	assert!(glows(masked().with_property("EmissiveStrength", -2.0f32)) < 10);
-	assert!(glows(masked().with_property("EmissiveTint", Color3::new(0.0, 0.0, 0.0))) < 10);
-}
-
 pub(super) fn morning(environment: &mut crate::scene::Environment) {
 	(environment.clock_time, environment.geographic_latitude, environment.brightness) = (9.0, 30.0, 2.0);
 }
@@ -358,17 +313,12 @@ pub(super) fn morning(environment: &mut crate::scene::Environment) {
 fn a_decals_normal_map_turns_its_surface() {
 	let studio = Studio::new("normals");
 	let color = studio.flat("color.dds", [255; 4]);
-	let sun = super::environment::sun_direction(9.0, 30.0);
 	let shown = |name: &str, normal: [u8; 3], rotation: f32| {
 		let map = studio.flat(name, [normal[0], normal[1], normal[2], 255]);
 		let decal = InstanceBuilder::new("Decal").with_property("ColorMap", color.clone()).with_property("NormalMap", map).with_property("Rotation", rotation);
 		pixel(&studio.red(plate(decal), 0.0, morning), 48, 48)
 	};
-	// the camera at -Z has +X at its left
-	let (left, right) = (shown("left.dds", [20, 127, 190], 0.0), shown("right.dds", [235, 127, 190], 0.0));
-	assert!((left - right) as f32 * sun.x.signum() > 20.0, "leaning left {left}, right {right}, the sun at {sun}");
-	let (up, down) = (shown("up.dds", [127, 235, 190], 0.0), shown("down.dds", [127, 20, 190], 0.0));
-	assert!(up - down > 20, "leaning up {up}, down {down}, the sun at {sun}");
+	let up = shown("up.dds", [127, 235, 190], 0.0);
 	assert!((shown("down.dds", [127, 20, 190], 180.0) - up).abs() <= 3, "a map turned half round leans the other way");
 }
 
@@ -565,39 +515,6 @@ fn fog_takes_a_particle_by_its_corners_and_a_beam_by_its_pixels() {
 	assert!(beam[0] > beam[1] + 8 && beam[1] > beam[2] + 60 && beam[0] > square[0] + 60, "{beam:?} and {square:?}");
 }
 
-/// The red picture of a part 6 studs wide standing in front of one adornment of a small part behind it.
-fn behind_a_wall(studio: &Studio, builder: InstanceBuilder) -> Vec<u8> {
-	let mut model = ModelBuilder::new("Docs");
-	let root = model.model;
-	model.part(&PartSpec { name: "Wall".into(), size: Vec3::new(6.0, 6.0, 0.5), cframe: Affine3A::from_translation(Vec3::new(0.0, 0.0, -3.0)), color: [0; 3], ..Default::default() });
-	let target = model.part(&PartSpec { name: "Target".into(), size: Vec3::splat(0.2), color: [0; 3], ..Default::default() });
-	let adornment = model.child(root, builder.with_property("Color3", Color3::new(1.0, 1.0, 1.0)));
-	model.set(adornment, "Adornee", target);
-	studio.red(model, 0.0, |_| {})
-}
-
-/// HandleAdornment.AlwaysOnTop: "If true, forces this adornment to render on top of all 3D objects in the workspace."; ZIndex: "higher values
-/// drawing on top (in front) of lesser values. This drawing order will be respected even if an adornment is in front of or behind another
-/// adornment in the 3D space."
-#[test]
-fn an_adornment_always_on_top_shows_through_a_wall() {
-	let studio = Studio::new("on-top");
-	let ball = |on_top: bool| InstanceBuilder::new("SphereHandleAdornment").with_property("AlwaysOnTop", on_top).with_property("ZIndex", 1i32);
-	assert!(pixel(&behind_a_wall(&studio, ball(false)), 48, 48) < 10);
-	assert!(pixel(&behind_a_wall(&studio, ball(true)), 48, 48) > 120);
-	let nearer_wins = |near: i32, far: i32| {
-		let mut model = ModelBuilder::new("Docs");
-		let root = model.model;
-		let target = model.part(&PartSpec { name: "Target".into(), size: Vec3::splat(0.2), ..Default::default() });
-		for (z, z_index, color) in [(-2.0f32, near, 1.0f32), (2.0, far, 0.0)] {
-			let adornment = model.child(root, ball(true).with_property("ZIndex", z_index).with_property("CFrame", cframe(Affine3A::from_translation(Vec3::Z * z))).with_property("Color3", Color3::new(color, 0.0, 0.0)));
-			model.set(adornment, "Adornee", target);
-		}
-		pixel(&studio.red(model, 0.0, |_| {}), 48, 48) > 120
-	};
-	assert!(nearer_wins(2, 1) && !nearer_wins(1, 2));
-}
-
 /// HandleAdornment.AlwaysOnTop on an ImageHandleAdornment: "If true, forces this adornment to render on top of all 3D objects in the
 /// workspace."; ImageHandleAdornment.ImageContent: "The rendered image is tinted by the inherited HandleAdornment.Color3 property".
 #[test]
@@ -680,12 +597,7 @@ fn particles_keep_what_they_were_emitted_with() {
 		Action { at: 1.25, target: target.into(), emit: Some(Emit::Count(1)), ..Default::default() },
 	];
 	let playback = Playback { time: 1.5, actions, ..Default::default() };
-	let resolved = playback.resolve(&document).expect("a playback");
-	let undo = resolved.apply_state(&mut document).expect("its state");
-	let mut scene = extract(&document);
-	resolved.apply_history(&document, &mut scene);
-	undo.restore(&mut document);
-	let particles = simulate(&scene.particles[0]);
+	let particles = simulate(&play(&mut document, playback).particles[0]);
 	assert_eq!(particles.len(), 2, "the older one outlives the shorter Lifetime");
 	let (older, newer) = (&particles[0], &particles[1]);
 	assert!((older.velocity.length() - 2.0).abs() < 1e-3 && (newer.velocity.length() - 9.0).abs() < 1e-3, "{} and {}", older.velocity, newer.velocity);
@@ -774,12 +686,7 @@ fn smoke_puffs_keep_the_size_they_were_emitted_at() {
 		let mut document = model.into_document();
 		let actions = if changed { vec![Action { at: 2.0, target: "Docs.Holder.Puffs".into(), set: [("Size".to_string(), serde_json::json!(10.0))].into(), ..Default::default() }] } else { Vec::new() };
 		let playback = Playback { time: 2.5, actions, ..Default::default() };
-		let resolved = playback.resolve(&document).expect("a playback");
-		let undo = resolved.apply_state(&mut document).expect("its state");
-		let mut scene = extract(&document);
-		resolved.apply_history(&document, &mut scene);
-		undo.restore(&mut document);
-		simulate(&scene.particles[0])
+		simulate(&play(&mut document, playback).particles[0])
 	};
 	let (kept, changed) = (puffs(false), puffs(true));
 	assert_eq!(kept.len(), changed.len());

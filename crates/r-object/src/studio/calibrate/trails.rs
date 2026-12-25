@@ -4,8 +4,9 @@
 
 use glam::{Affine3A, Vec3};
 use rbx_dom_weak::InstanceBuilder;
-use rbx_dom_weak::types::{Color3, ColorSequence, ColorSequenceKeypoint, ContentId, Enum, NumberSequence, NumberSequenceKeypoint, Variant};
+use rbx_dom_weak::types::{Color3, ColorSequence, ColorSequenceKeypoint, Content, Enum, NumberSequence, NumberSequenceKeypoint, Variant};
 
+use super::particles::constant;
 use super::timeline::{Timeline, register};
 use super::{Experiment, Run, dark};
 use crate::render::camera::CameraSpec;
@@ -23,17 +24,13 @@ fn numbers(keys: &[(f32, f32)]) -> Variant {
 	NumberSequence { keypoints: keys.iter().map(|(time, value)| NumberSequenceKeypoint::new(*time, *value, 0.0)).collect() }.into()
 }
 
-fn constant(value: f32) -> Variant {
-	numbers(&[(0.0, value), (1.0, value)])
-}
-
 fn colors(keys: &[(f32, [f32; 3])]) -> Variant {
 	ColorSequence { keypoints: keys.iter().map(|(time, c)| ColorSequenceKeypoint::new(*time, Color3::new(c[0], c[1], c[2]))).collect() }.into()
 }
 
 /// A trail on an invisible mover part at `at`: its attachments at `a0` and `a1` in the part's frame,
 /// white, opaque, unlit, Brightness 1, Lifetime 100 and MinLength 0 unless `set` overrides.
-fn add_trail(model: &mut ModelBuilder, name: &str, at: Affine3A, a0: Vec3, a1: Vec3, set: &[(&str, Variant)]) {
+pub(super) fn add_trail(model: &mut ModelBuilder, name: &str, at: Affine3A, a0: Vec3, a1: Vec3, set: &[(&str, Variant)]) {
 	let part = model.part(&PartSpec { name: name.into(), cframe: at, size: Vec3::splat(0.2), transparency: 1.0, cast_shadow: false, ..Default::default() });
 	let attachment0 = model.child(part, InstanceBuilder::new("Attachment").with_name("A0").with_property("CFrame", cframe(Affine3A::from_translation(a0))));
 	let attachment1 = model.child(part, InstanceBuilder::new("Attachment").with_name("A1").with_property("CFrame", cframe(Affine3A::from_translation(a1))));
@@ -53,18 +50,13 @@ fn add_trail(model: &mut ModelBuilder, name: &str, at: Affine3A, a0: Vec3, a1: V
 		.with_property("FaceCamera", false)
 		.with_property("Enabled", true);
 	for (property, value) in set {
-		let property = if *property == "Texture" { "TextureContent" } else { *property };
-		let value = match (property, value) {
-			("TextureContent", Variant::ContentId(uri)) => rbx_dom_weak::types::Content::from_uri(uri.as_str()).into(),
-			_ => value.clone(),
-		};
-		trail = trail.with_property(property, value);
+		trail = trail.with_property(*property, value.clone());
 	}
 	model.child(part, trail);
 }
 
 /// Relative keys: a straight move of `distance` along the mover's X axis over `seconds`.
-fn line(distance: f32, seconds: f32) -> Vec<MotionKey> {
+pub(super) fn line(distance: f32, seconds: f32) -> Vec<MotionKey> {
 	vec![MotionKey { at: 0.0, cframe: vec![0.0, 0.0, 0.0], ..Default::default() }, MotionKey { at: seconds, cframe: vec![distance, 0.0, 0.0], ..Default::default() }]
 }
 
@@ -186,7 +178,7 @@ pub fn trail_shading() -> Experiment {
 /// Trail textures: the arrow pointer (asymmetric both ways) and blockUpperLeft in each TextureMode
 /// and two TextureLengths, still and while moving, with FaceCamera.
 pub fn trail_texture() -> Experiment {
-	let texture = |uri: &str, mode: u32, length: f32| -> Props { vec![("Texture", ContentId::from(uri).into()), ("TextureMode", Enum::from_u32(mode).into()), ("TextureLength", length.into())] };
+	let texture = |uri: &str, mode: u32, length: f32| -> Props { vec![("TextureContent", Content::from_uri(uri).into()), ("TextureMode", Enum::from_u32(mode).into()), ("TextureLength", length.into())] };
 	let tall = (Vec3::new(0.0, 1.5, 0.0), Vec3::new(0.0, -1.5, 0.0));
 	let cases = vec![
 		Case { a0: tall.0, a1: tall.1, ..case("stretch-1", texture(ARROW, 0, 1.0)) },

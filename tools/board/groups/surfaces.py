@@ -38,11 +38,6 @@ def cases():
 	return out + more()
 
 
-# --- lane 2: surface types on the other shapes, seen from below, far and grazing, on odd sizes, colours and materials,
-# with transparency, reflectance and a decal, under other light, far from the origin, the joint surfaces up close, and
-# what a part made without setting its surfaces shows ---
-
-
 def more():
 	out = []
 	for shape, cls, extra in (("wedge", "WedgePart", {}), ("cornerwedge", "CornerWedgePart", {}), ("ball", "Part", {"Shape": e("PartType.Ball")}),
