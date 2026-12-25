@@ -1,6 +1,6 @@
 # Beams and Trails that narrow, curve or turn
 
-Thirteen scripts, each for the command bar of an empty place. Each makes 4 to 8 beams or trails, 4 to a row, counted from 1 along the rows. The trails play their path in the first 0.35 s and stay for 20 s; the pictures were taken after that.
+Fourteen scripts, each for the command bar of an empty place. Each makes 4 to 8 beams or trails, 4 to a row, counted from 1 along the rows (`spots.luau` 32, 8 to a row). The trails play their path in the first 0.35 s and stay for 20 s; the pictures were taken after that.
 
 | script | what it shows |
 | --- | --- |
@@ -15,13 +15,14 @@ Thirteen scripts, each for the command bar of an empty place. Each makes 4 to 8 
 | `corners.luau`, `turns.luau` | `FaceCamera` trails with a corner in their path, back on themselves, or towards the camera |
 | `swords.luau` | `FaceCamera` trails that swing, a picture along them |
 | `spins.luau` | trails that turn around their own middle |
+| `spots.luau` | 16 more that turn around their own middle, and 16 that go a way and half of it back, at places and angles that don't come out even |
 
 The stripes and the picture are files of the Studio install, read at run time and not copied here.
 
 Studio 0.751.0.7511605, unmodified, a new empty place, graphics quality level 21, driven by the scripts and the documented screen capture:
 
-- `*-studio-edit-1.png`, `*-studio-edit-2.png`: Edit mode, two separate sessions
-- `*-studio-client.png`: a play test's client (not for `curves`, `thins` and `swords`)
+- `*-studio-edit-1.png`, `*-studio-edit-2.png`: Edit mode, two separate sessions (`spots` has one)
+- `*-studio-client.png`: a play test's client (not for `curves`, `thins`, `swords` and `spots`)
 
 The beams and trails are the same in all of them, except in `thins.luau`: the width there changes with the trail's age, and the pictures aren't from the same moment.
 
@@ -47,7 +48,8 @@ The five changes build on each other, but for the first: *tip* (where a beam's t
 | `turns.luau` | 38,308 |  | 45,554 | 45,554 | 45,554 | 19 |
 | `swords.luau` | 18,571 |  | 9,848 | 9,845 | 9,844 | 3 |
 | `spins.luau` | 14,731 |  | 14,731 | 14,731 | 14,731 | 11 |
+| `spots.luau` | 390,342 |  |  |  | 387,928 | 37,840 |
 
-(`main` and `tip` for `tips.luau`; a column holds the changes to its left too, except *tip*.) The rest in `thins.luau` is the width's age.
+(`main` and `tip` for `tips.luau`; a column holds the changes to its left too, except *tip*.) The rest in `thins.luau` is the width's age. The rest in `spots.luau` is 4 of the 16 that spin: numbers 7, 8, 11 and 13 take a random shape in Studio too, from the last digit of their middle's place.
 
-The pictures are cropped to the beams and trails.
+The pictures are cropped to the beams and trails. The black corner at the lower right of some covers a plugin's notice.
