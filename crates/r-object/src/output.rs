@@ -143,18 +143,23 @@ pub fn write_atomic_with(path: &Path, write: impl FnOnce(&mut BufWriter<std::fs:
 
 /// Whether two files hold the same bytes, read a chunk at a time.
 fn same_files(a: &Path, b: &Path) -> bool {
-	use std::io::Read;
 	let (Ok(meta_a), Ok(meta_b)) = (std::fs::metadata(a), std::fs::metadata(b)) else { return false };
 	if !meta_b.is_file() || meta_a.len() != meta_b.len() {
 		return false;
 	}
 	let (Ok(file_a), Ok(file_b)) = (std::fs::File::open(a), std::fs::File::open(b)) else { return false };
-	let (mut reader_a, mut reader_b) = (std::io::BufReader::with_capacity(1 << 20, file_a), std::io::BufReader::with_capacity(1 << 20, file_b));
+	same_bytes(file_a, file_b)
+}
+
+/// Whether `a` and `b` read the same bytes to their ends, a chunk at a time (no when a read fails).
+pub(crate) fn same_bytes(a: impl std::io::Read, b: impl std::io::Read) -> bool {
+	use std::io::Read;
+	let (mut reader_a, mut reader_b) = (std::io::BufReader::with_capacity(1 << 20, a), std::io::BufReader::with_capacity(1 << 20, b));
 	let (mut chunk_a, mut chunk_b) = (vec![0u8; 1 << 16], vec![0u8; 1 << 16]);
 	loop {
 		let Ok(read) = reader_a.read(&mut chunk_a) else { return false };
 		if read == 0 {
-			return true;
+			return matches!(reader_b.read(&mut chunk_b), Ok(0));
 		}
 		if reader_b.read_exact(&mut chunk_b[..read]).is_err() || chunk_a[..read] != chunk_b[..read] {
 			return false;

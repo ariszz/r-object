@@ -127,7 +127,7 @@ By default, checkouts, builds, and state directories on the same machine share d
 - **Calibration images:** Calibration runs only write `studio.png` and `r-object.png` by default. `diff.png` and `side-by-side.png` are generated only when `R_OBJECT_DIFF_IMAGES=1` (always enabled for `r-object compare`), or on demand with `python tools/analysis/side_by_side.py <experiment or dir>`.
 - **Keeping snapshots:** `python tools/keep.py <tag> [filter]` saves `r-object.png` and `background.png` as hard links named `<tag>.png` / `<tag>-background.png`, which take zero extra disk space until overwritten.
 - **Unchanged writes:** Rewriting a file with identical bytes updates its timestamp without rewriting disk blocks, so its hard links stay intact. Fast PNG outputs use adaptive row filtering (23–37% smaller than the Up filter for ~1 ms extra per image).
-- **Cleanup (`r-object clean`):** Deduplicates identical files within each category (`out/` PNGs, downloaded assets including shared state dirs, Studio captures, and decoded material packs; never linking captures against `out/`). Flags:
+- **Cleanup (`r-object clean`):** Deduplicates identical files within each category (`out/` PNGs, downloaded assets including shared state dirs, Studio captures, and decoded material packs; never linking captures against `out/`). Files written in the last 10 minutes are left alone, and so is a file that changes while the command runs: copies are compared byte for byte as they are linked. Flags:
   - `--dry-run`: report savings without changing files.
   - `--older-than <days>`: delete `diff.png` and `side-by-side.png` under `out/` older than `<days>`.
   - `--out <dir>`: target a different output directory.

@@ -9,13 +9,15 @@
 //! that a group keeps a second file.
 
 use std::collections::HashMap;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use rayon::prelude::*;
 use serde::Serialize;
 
-/// Names written within this long are left alone: a writer may be about to replace them again.
+/// Files written within this long are left alone, neither replaced nor linked to: a writer may be about
+/// to write them again.
 pub const SETTLE: Duration = Duration::from_secs(10 * 60);
 /// Smaller files are left alone: they live in the file table (or one cluster) and free next to nothing.
 const MIN_SIZE: u64 = 4096;
@@ -36,7 +38,8 @@ pub struct Linked {
 	pub links: usize,
 	/// Bytes freed (in a dry run: that would be).
 	pub freed: u64,
-	/// Names left as they were: written in the last [`SETTLE`], changed meanwhile, or failing to link.
+	/// Names left as they were: written in the last [`SETTLE`], changed or open to a writer meanwhile, or
+	/// failing to link.
 	pub skipped: usize,
 }
 
@@ -104,11 +107,15 @@ fn temporary(path: &Path) -> bool {
 }
 
 /// The file a name names, and how many names it has.
-#[cfg(windows)]
 fn identity(path: &Path) -> Option<(FileId, u32)> {
+	identity_of(&File::open(path).ok()?)
+}
+
+/// [`identity`] of an open file.
+#[cfg(windows)]
+fn identity_of(file: &File) -> Option<(FileId, u32)> {
 	use std::os::windows::io::AsRawHandle;
 	use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
-	let file = std::fs::File::open(path).ok()?;
 	// SAFETY: a plain struct of integers, filled by the call below
 	let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
 	// SAFETY: the handle of a file open for the whole call
@@ -119,39 +126,113 @@ fn identity(path: &Path) -> Option<(FileId, u32)> {
 }
 
 #[cfg(not(windows))]
-fn identity(path: &Path) -> Option<(FileId, u32)> {
+fn identity_of(file: &File) -> Option<(FileId, u32)> {
 	use std::os::unix::fs::MetadataExt;
-	let metadata = std::fs::metadata(path).ok()?;
+	let metadata = file.metadata().ok()?;
 	Some((FileId { volume: metadata.dev(), index: metadata.ino() }, metadata.nlink() as u32))
 }
 
 fn hash(path: &Path) -> Option<blake3::Hash> {
-	let file = std::fs::File::open(path).ok()?;
+	let file = File::open(path).ok()?;
 	let mut hasher = blake3::Hasher::new();
 	hasher.update_reader(file).ok()?;
 	Some(hasher.finalize())
 }
 
-/// Makes `name` another name of `keeper`'s file: a hard link under a temporary name, renamed over
-/// `name`, so a reader finds either name complete at every moment. Left alone when `name` no
-/// longer names the file `expected` (replaced since the walk).
-fn link(keeper: &Path, name: &Path, expected: FileId) -> std::io::Result<()> {
-	if identity(name).map(|(id, _)| id) != Some(expected) {
-		return Err(std::io::Error::other("replaced since it was read"));
+/// Whether a file last written at `modified` has been left alone for [`SETTLE`].
+fn settled(modified: SystemTime) -> bool {
+	SystemTime::now().duration_since(modified).unwrap_or_default() >= SETTLE
+}
+
+/// Opens the file at `path` (not one a symbolic link there leads to) to read. On Windows no program can
+/// write into it, by any of its names, until the file returned is closed, and this fails while one has
+/// it open to write; its names can still be replaced. Elsewhere nothing keeps a writer out.
+fn hold(path: &Path) -> std::io::Result<File> {
+	if !std::fs::symlink_metadata(path)?.is_file() {
+		return Err(std::io::Error::other("no longer a file"));
 	}
+	let mut options = File::options();
+	options.read(true);
+	#[cfg(windows)]
+	{
+		use std::os::windows::fs::OpenOptionsExt;
+		use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
+		options.share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
+	}
+	options.open(path)
+}
+
+/// Where [`link`] has got to: the tests change its files there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+	/// Both files were hashed, nothing is done yet.
+	Hashed,
+	/// The link is made, under its temporary name.
+	Linked,
+	/// The two files were compared, the rename is next.
+	Compared,
+}
+
+#[cfg(test)]
+thread_local! {
+	static AT_STEP: std::cell::RefCell<Option<Box<dyn FnMut(Step)>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn at(step: Step) {
+	AT_STEP.with_borrow_mut(|hook| {
+		if let Some(hook) = hook.as_mut() {
+			hook(step);
+		}
+	});
+}
+
+#[cfg(not(test))]
+#[inline]
+fn at(_step: Step) {}
+
+/// Makes `name` another name of the file at `keeper` (`name_id` and `keeper_id`: the files the walk found
+/// there). A reader finds `name` complete and with the bytes it had, at every moment:
+///
+/// - The link is made under a temporary name first. `keeper` may have been rewritten since it was hashed,
+///   so what is compared with `name`, byte for byte, is the file that link leads to, and a rename then puts
+///   that link in `name`'s place. `keeper`'s path is not looked at again.
+/// - Both files are held open from before the comparison until after the rename: on Windows neither can be
+///   written into in between ([`hold`]). Elsewhere a write before the last check shows in the file's time;
+///   a later one into the kept file is a write into a linked file (see the module's note).
+/// - When a file isn't as the walk found it (another file, other bytes, written in the last [`SETTLE`]) or
+///   a step fails, `name` stays as it is and the temporary link goes.
+///
+/// What is left: a new file that another program renames to `name` after the last look and before the
+/// rename, two calls apart, is replaced too. No call replaces a name only while it leads to a given file.
+fn link(keeper: &Path, keeper_id: FileId, name: &Path, name_id: FileId) -> std::io::Result<()> {
+	at(Step::Hashed);
 	let file_name = name.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
 	let temporary = name.with_file_name(format!(".{file_name}.{}.link.tmp", std::process::id()));
 	let _ = std::fs::remove_file(&temporary);
 	std::fs::hard_link(keeper, &temporary)?;
-	std::fs::rename(&temporary, name).inspect_err(|_| {
+	let replaced = (|| -> std::io::Result<()> {
+		at(Step::Linked);
+		let (kept, old) = (hold(&temporary)?, hold(name)?);
+		let same = crate::output::same_bytes(&kept, &old);
+		at(Step::Compared);
+		let as_found = |file: &File, id: FileId| identity_of(file).is_some_and(|(found, _)| found == id) && file.metadata().and_then(|metadata| metadata.modified()).is_ok_and(settled);
+		// `name` itself last: a new file may have been put there while the old one was compared
+		if !(same && as_found(&kept, keeper_id) && as_found(&old, name_id) && identity(name).is_some_and(|(found, _)| found == name_id)) {
+			return Err(std::io::Error::other("changed since it was read"));
+		}
+		std::fs::rename(&temporary, name)
+	})();
+	replaced.inspect_err(|_| {
 		let _ = std::fs::remove_file(&temporary);
 	})
 }
 
 /// Makes the identical files under `roots` (those `accept` takes, 4 KiB and more) one file with
 /// several names: each other name becomes a hard link to the most recently written of them (so no
-/// name looks older than it was). Contents are compared by BLAKE3 hash, files already one file are
-/// read once. Names written in the last [`SETTLE`] stay as they are. With `dry_run` it only counts.
+/// name looks older than it was). Copies are found by BLAKE3 hash, files already one file read once,
+/// and compared byte for byte as each is linked. Files written in the last [`SETTLE`] stay out of it.
+/// With `dry_run` it only counts.
 pub fn link_duplicates(roots: &[PathBuf], accept: &(dyn Fn(&Path) -> bool + Sync), dry_run: bool) -> Linked {
 	let mut found = Vec::new();
 	for root in roots {
@@ -188,11 +269,15 @@ pub fn link_duplicates(roots: &[PathBuf], accept: &(dyn Fn(&Path) -> bool + Sync
 			None => report.skipped += files[id].names.len(),
 		}
 	}
-	let now = SystemTime::now();
-	for ids in groups.values_mut().filter(|ids| ids.len() > 1) {
+	for ids in groups.values().filter(|ids| ids.len() > 1) {
 		report.groups += 1;
+		let (mut ids, fresh): (Vec<FileId>, Vec<FileId>) = ids.iter().copied().partition(|id| settled(files[id].modified));
+		report.skipped += fresh.iter().map(|id| files[id].names.len()).sum::<usize>();
 		ids.sort_by_key(|id| std::cmp::Reverse((files[id].modified, files[id].links)));
-		let (mut keeper, mut keeper_links) = (ids[0], files[&ids[0]].links);
+		let Some(&first) = ids.first() else {
+			continue;
+		};
+		let (mut keeper, mut keeper_links) = (first, files[&first].links);
 		for id in &ids[1..] {
 			let held = &files[id];
 			// a keeper at the link limit: this file keeps its names and takes the next ones
@@ -203,8 +288,7 @@ pub fn link_duplicates(roots: &[PathBuf], accept: &(dyn Fn(&Path) -> bool + Sync
 			let keeper_path = &files[&keeper].names[0].path;
 			let mut relinked = 0;
 			for name in &held.names {
-				let settled = now.duration_since(name.modified).unwrap_or_default() >= SETTLE;
-				if settled && (dry_run || link(keeper_path, &name.path, *id).is_ok()) {
+				if dry_run || link(keeper_path, keeper, &name.path, *id).is_ok() {
 					relinked += 1;
 					keeper_links += 1;
 					report.links += 1;
@@ -256,7 +340,12 @@ mod tests {
 	fn file(path: &Path, bytes: &[u8], age: Duration) {
 		std::fs::create_dir_all(path.parent().unwrap()).unwrap();
 		std::fs::write(path, bytes).unwrap();
-		std::fs::File::options().write(true).open(path).unwrap().set_modified(SystemTime::now() - age).unwrap();
+		aged(path, age);
+	}
+
+	/// Gives a file the time it would have if it was last written `age` ago.
+	fn aged(path: &Path, age: Duration) {
+		File::options().write(true).open(path).unwrap().set_modified(SystemTime::now() - age).unwrap();
 	}
 
 	fn same_file(a: &Path, b: &Path) -> bool {
@@ -285,19 +374,20 @@ mod tests {
 		let roots = [dir.clone()];
 
 		let dry = link_duplicates(&roots, &png, true);
-		assert_eq!((dry.files, dry.groups, dry.links, dry.freed, dry.skipped), (8, 1, 3, 30_000, 1));
+		assert_eq!((dry.files, dry.groups, dry.links, dry.freed, dry.skipped), (8, 1, 2, 20_000, 2));
 		assert!(!same_file(&one, &two), "a dry run changes nothing");
 
 		let report = link_duplicates(&roots, &png, false);
-		assert_eq!((report.groups, report.links, report.freed, report.skipped), (1, 3, 30_000, 1));
-		// the most recently written one keeps its name and the settled ones are names of it now; a name
-		// written two minutes ago stays as it was
-		assert!(same_file(&fresher, &one) && same_file(&one, &two) && same_file(&two, &three));
-		assert!(!same_file(&two, &other) && !same_file(&two, &fresh));
+		assert_eq!((report.groups, report.links, report.freed, report.skipped), (1, 2, 20_000, 2));
+		// the most recently written of the settled files is kept and the others are names of it now; those
+		// written a minute or two ago stay files of their own, and nothing is linked to them
+		assert!(same_file(&one, &two) && same_file(&two, &three));
+		assert!(!same_file(&two, &other) && !same_file(&two, &fresh) && !same_file(&two, &fresher) && !same_file(&fresh, &fresher));
 		assert_eq!(std::fs::read(&three).unwrap(), a);
+		assert!(three.metadata().unwrap().modified().unwrap() > SystemTime::now() - 2 * hour, "the file of an hour ago is the one kept");
 		// nothing more to do; what is shared is counted
 		let again = link_duplicates(&roots, &png, false);
-		assert_eq!((again.groups, again.links, again.shared, again.skipped), (1, 0, 30_000, 1));
+		assert_eq!((again.groups, again.links, again.shared, again.skipped), (1, 0, 20_000, 2));
 		// a name replaced by a rename leaves the file to the other names
 		crate::output::write_atomic(&two, &b).unwrap();
 		assert_eq!((std::fs::read(&one).unwrap(), std::fs::read(&two).unwrap()), (a.clone(), b.clone()));
@@ -316,6 +406,81 @@ mod tests {
 		assert_eq!((gone.files, gone.freed, gone.failed), (2, 10_000, 0));
 		assert!(!old.join("p.png").exists() && std::fs::read(dir.join("q-elsewhere.png")).unwrap() == b);
 		assert_eq!(remove_older(&roots, &png, day + day / 2, true).files, 1, "only q-elsewhere.png is two days old");
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	/// Links `other.png` (a day old) to `kept.png` (an hour old, so the one kept), both holding `bytes`, in
+	/// a new `dir`, with `change` run when [`link`] gets to `step`.
+	fn link_while(dir: &Path, bytes: &[u8], step: Step, mut change: impl FnMut() + 'static) -> Linked {
+		let _ = std::fs::remove_dir_all(dir);
+		file(&dir.join("kept.png"), bytes, Duration::from_secs(3600));
+		file(&dir.join("other.png"), bytes, Duration::from_secs(86400));
+		AT_STEP.set(Some(Box::new(move |reached| {
+			if reached == step {
+				change();
+			}
+		})));
+		let report = link_duplicates(&[dir.to_path_buf()], &|path: &Path| path.extension().is_some_and(|extension| extension == "png"), false);
+		AT_STEP.set(None);
+		assert_eq!((report.groups, report.links + report.skipped), (1, 1), "one copy, linked or left");
+		assert_eq!(std::fs::read_dir(dir).unwrap().count(), 2, "no temporary link is left");
+		report
+	}
+
+	/// Whichever of the two files a program writes while they are linked, at whatever moment and in
+	/// whatever way, each name goes on reading what was last written to it.
+	#[test]
+	fn a_write_meanwhile_reaches_no_other_name() {
+		let dir = std::env::temp_dir().join(format!("r-object-clean-race-{}", std::process::id()));
+		let (a, b) = (vec![7u8; 10_000], vec![9u8; 10_000]);
+		for step in [Step::Hashed, Step::Linked, Step::Compared] {
+			for changed in ["kept.png", "other.png"] {
+				for in_place in [false, true] {
+					let case = format!("{changed} {} at {step:?}", if in_place { "written into" } else { "replaced" });
+					let wrote = std::rc::Rc::new(std::cell::Cell::new(None));
+					let (path, new, result) = (dir.join(changed), b.clone(), wrote.clone());
+					let report = link_while(&dir, &a, step, move || {
+						let written = if in_place { std::fs::write(&path, &new).is_ok() } else { crate::output::write_atomic(&path, &new).is_ok() };
+						// with its time set back nothing but the contents can tell, as long as they are still to be compared
+						if written && step != Step::Compared {
+							aged(&path, Duration::from_secs(3600));
+						}
+						result.set(Some(written));
+					});
+					let wrote = wrote.get().expect("link got to the step");
+					// the files compared are held: on Windows no program can write into them
+					assert_eq!(wrote, !(cfg!(windows) && in_place && step == Step::Compared), "{case}");
+					for name in ["kept.png", "other.png"] {
+						let expected = if wrote && name == changed { &b } else { &a };
+						assert!(std::fs::read(dir.join(name)).unwrap() == *expected, "{case}: {name} holds other bytes");
+					}
+					// a new file at the kept one's path comes too late to matter once the link is made
+					let linked = !wrote || (changed == "kept.png" && !in_place && step != Step::Hashed);
+					assert_eq!(report.links == 1, linked, "{case}");
+				}
+			}
+		}
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	/// Whichever step fails, the name keeps its file.
+	#[test]
+	fn a_failed_link_leaves_the_file() {
+		let dir = std::env::temp_dir().join(format!("r-object-clean-fail-{}", std::process::id()));
+		let a = vec![7u8; 10_000];
+		// no link can be made: the file to keep has been moved away
+		let folder = dir.clone();
+		let report = link_while(&dir, &a, Step::Hashed, move || std::fs::rename(folder.join("kept.png"), folder.join("moved.png")).unwrap());
+		assert_eq!(report.links, 0);
+		assert!(std::fs::read(dir.join("other.png")).unwrap() == a);
+		// the link can't take the name's place: it is gone
+		let folder = dir.clone();
+		let report = link_while(&dir, &a, Step::Compared, move || {
+			let link = std::fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().path()).find(|path| temporary(path)).expect("the temporary link");
+			std::fs::remove_file(link).unwrap();
+		});
+		assert_eq!(report.links, 0);
+		assert!(std::fs::read(dir.join("other.png")).unwrap() == a && !same_file(&dir.join("kept.png"), &dir.join("other.png")));
 		let _ = std::fs::remove_dir_all(&dir);
 	}
 }
