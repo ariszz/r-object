@@ -1,0 +1,1 @@
+r-object render r-object-boards.luau --offline --no-service --size 2734x1236@1 --time 5 --camera '{"mode":"lookAt","eye":[0,502,40],"target":[0,502,0],"fov":42}' --out boards
