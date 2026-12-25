@@ -272,6 +272,8 @@ mod recorded_truss_tests;
 #[cfg(test)]
 mod recorded_clothing_tests;
 #[cfg(test)]
+mod recorded_decal_material_tests;
+#[cfg(test)]
 mod recorded_decal_order_tests;
 #[cfg(test)]
 mod recorded_decals_tests;
@@ -7713,7 +7715,7 @@ impl Renderer {
 					tiling = [decal.uv_scale[0], decal.uv_scale[1], decal.uv_offset[0], decal.uv_offset[1]];
 				}
 				let instance_index = instances.len() as u32;
-				let (shine, reflectance) = materials::decal_shine(part.material, context.use_2022);
+				let (shine, reflectance) = materials::decal_shine(part.decal_material(), context.use_2022);
 				let world = part.cframe * local;
 				// below Transparency 0 the opacity keeps growing as 1 - Transparency times the texel's alpha,
 				// at most 1 (`fs_decal`; vfx-decal-negative: an effect's ring, alpha at most 0.45, shows

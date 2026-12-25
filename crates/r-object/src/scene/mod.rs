@@ -397,8 +397,10 @@ pub struct Part {
 	pub geometry: Geometry,
 	/// Part colour, sRGB 0..1.
 	pub color: Vec3,
-	/// `Enum.Material` value.
+	/// `Enum.Material` value: the one it is drawn as, which on a FileMesh or a MeshType Head isn't always its own.
 	pub material: u32,
+	/// The part's own `Material` where `material` isn't it: its Decals and Textures shine by it ([`Part::decal_material`]).
+	pub own_material: Option<u32>,
 	pub material_variant: String,
 	pub transparency: f32,
 	pub reflectance: f32,
@@ -446,6 +448,11 @@ impl Part {
 	/// scene's time (mesh.wgsl `forcefield_band`), so two moments of a scene with one draw apart.
 	pub fn forcefield_texture(&self) -> Option<&String> {
 		self.texture.as_ref().filter(|_| self.material == crate::cost::FORCEFIELD && self.surface_appearance.is_none())
+	}
+
+	/// The `Enum.Material` value its Decals and Textures shine by: the part's own, whatever its mesh is drawn as.
+	pub fn decal_material(&self) -> u32 {
+		self.own_material.unwrap_or(self.material)
 	}
 }
 

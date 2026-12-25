@@ -3705,6 +3705,7 @@ pub(super) mod tests {
 			geometry: Geometry::Block,
 			color: Vec3::ONE,
 			material: 256,
+			own_material: None,
 			material_variant: String::new(),
 			transparency: 0.0,
 			reflectance: 0.0,

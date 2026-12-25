@@ -190,6 +190,7 @@ impl Pieces<'_> {
 			geometry,
 			color: self.color,
 			material: SMOOTH_PLASTIC,
+			own_material: None,
 			material_variant: String::new(),
 			transparency: 0.0,
 			reflectance: 0.0,

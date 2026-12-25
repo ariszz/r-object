@@ -631,6 +631,7 @@ impl Pieces<'_> {
 			geometry,
 			color: color * bright,
 			material: SMOOTH_PLASTIC,
+			own_material: None,
 			material_variant: String::new(),
 			transparency: transparency.max(0.0),
 			reflectance: 0.0,

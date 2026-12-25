@@ -1060,7 +1060,8 @@ fn r6_limb_mesh(name: &str) -> Option<(&'static str, Vec3)> {
 	}
 }
 
-/// The material `part` is drawn as: its own, but for a Part drawn by a FileMesh or a MeshType Head, whose Material shows nowhere.
+/// The material `part` is drawn as: its own, but for a Part drawn by a FileMesh or a MeshType Head, whose Material shows nowhere but in
+/// how its Decals and Textures shine ([`Part::decal_material`]).
 /// Without a texture every material draws as SmoothPlastic there, Neon without its glow: recorded with our own automation tool
 /// (studio-automation ro-issues-1223/neon3, two takes) on a FileMesh ball and a Head under the sun as Neon, Plastic, SmoothPlastic, Wood,
 /// Metal, Foil, DiamondPlate, Glass, Ice and Slate, all within 2 of 255 of each other, and black in the dark. ForceField does so on a
@@ -1438,6 +1439,7 @@ fn read_part(document: &Document, referent: Ref, instance: &Instance, skeletons:
 		geometry,
 		color: props::part_color(instance),
 		material: props::enum_value(instance, "Material", 256),
+		own_material: None,
 		material_variant: material_variant_name(instance),
 		transparency: props::transparency(instance),
 		reflectance: props::f32(instance, "Reflectance", 0.0),
@@ -1564,7 +1566,9 @@ fn read_part(document: &Document, referent: Ref, instance: &Instance, skeletons:
 			_ => {}
 		}
 	}
+	let own_material = part.material;
 	part.material = mesh_material(&part, texture.is_some(), character.is_some());
+	part.own_material = (part.material != own_material).then_some(own_material);
 	if no_face_head(no_face_mesh, character.as_deref(), instance.name.as_str()) {
 		part.decals.clear();
 	}

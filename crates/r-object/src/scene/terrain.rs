@@ -712,6 +712,7 @@ fn part(path: &str, referent: Ref, triangles: &Triangles, key: u64, tile: Option
 		geometry: Geometry::Collision { mesh: Arc::new(local), key, initial_size: size },
 		color: Vec3::ONE,
 		material: SMOOTH_PLASTIC,
+		own_material: None,
 		material_variant: String::new(),
 		transparency,
 		reflectance,

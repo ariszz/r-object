@@ -635,6 +635,7 @@ impl Key {
 			geometry,
 			color,
 			material,
+			own_material,
 			material_variant,
 			transparency,
 			reflectance,
@@ -664,6 +665,7 @@ impl Key {
 		self.geometry(geometry);
 		self.vector(*color);
 		self.number(*material as u64);
+		self.optional(*own_material, |key, material| key.number(material as u64));
 		self.text(material_variant);
 		self.floats(&[*transparency, *reflectance]);
 		self.number(*cast_shadow as u64);
@@ -1300,6 +1302,7 @@ mod tests {
 		changed(&base, |scene| Arc::make_mut(&mut scene.parts[0]).texture = Some("texture".into()));
 		changed(&base, |scene| Arc::make_mut(&mut scene.parts[0]).surfaces[0] = 3);
 		changed(&base, |scene| Arc::make_mut(&mut scene.parts[0]).seed ^= 1);
+		changed(&base, |scene| Arc::make_mut(&mut scene.parts[0]).own_material = Some(1088));
 		let decal = Decal { surface: Default::default(), face: 0, texture: "decal".into(), color: Vec3::ONE, transparency: 0.5, z_index: 1, tiling: None, uv_offset: [0.0; 2], uv_scale: [1.0; 2] };
 		changed(&base, |scene| Arc::make_mut(&mut scene.parts[0]).decals.push(decal.clone()));
 		let mut with_decal = base.clone();

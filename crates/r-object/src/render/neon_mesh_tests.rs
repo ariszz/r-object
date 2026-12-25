@@ -218,7 +218,9 @@ fn a_file_mesh_or_head_shows_no_material() {
 			mesh = mesh.with_property("TextureContent", Content::from_uri(texture));
 		}
 		model.child(card, mesh);
-		crate::scene::extract::extract(&model.into_document()).parts[0].material
+		let scene = crate::scene::extract::extract(&model.into_document());
+		assert_eq!(scene.parts[0].decal_material(), material, "its Decals keep the part's own Material: MeshType {mesh_type} of material {material}");
+		scene.parts[0].material
 	};
 	let (smooth, metal, wood, glass, forcefield) = (272, 1088, 512, 1568, 1584);
 	for material in [materials::NEON, materials::PLASTIC, smooth, metal, wood, glass] {
@@ -236,7 +238,7 @@ fn a_file_mesh_or_head_shows_no_material() {
 }
 
 /// A ball of 4 studs across as a mesh file, the picture's points on it all of one colour.
-fn ball_mesh() -> Vec<u8> {
+pub(super) fn ball_mesh() -> Vec<u8> {
 	const RINGS: u32 = 48;
 	const SIDES: u32 = 96;
 	let mut bytes = b"version 2.00\n".to_vec();
