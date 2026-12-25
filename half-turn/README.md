@@ -6,7 +6,7 @@ Which way round a flat `Beam` (`FaceCamera` off) turns when its `Attachment`s ar
 - `turned.luau`: the same, turned at random.
 - `parts.luau`: turned at random, each arch on a turned part of its own.
 
-Each also returns, per arch, whether `CFrame:Lerp` halfway between the two `WorldCFrame`s keeps the width or pinches it, and the rotations of both. In Studio the arch always looks as `CFrame:Lerp` says, 216 of 216:
+Each also returns, per arch, whether `CFrame:Lerp` halfway between the two `WorldCFrame`s keeps the width or pinches it, and the rotations of both (`GetComponents`, R00 to R22): `steps-`, `turned-` and `parts-rotations.txt`. `more-rotations.txt` has 260 more such pairs, `CFrame:Lerp` alone, turned at random. In Studio the arch always looks as `CFrame:Lerp` says, 216 of 216:
 
 | kept their width | pinched |
 | --- | --- |
@@ -34,6 +34,6 @@ r-object at the same size and camera, `--set Lighting.LightingStyle=1 --set Ligh
 | `turned.luau` | 13 of 72 | 0 of 72 |
 | `parts.luau` | 38 of 72 | 25 of 72 |
 
-The 26 left come from the recording, not from the beam: r-engine's `scene.rbxm` stores a rotation within 1.2e-7 of a quarter turn as the exact quarter turn (rbx_types before 3.2.0 does), and which way round an arch goes hangs on that last bit. With the rotations the scripts return, which are the same in r-engine and Studio, the change goes Studio's way in all 216.
+The 26 left come from the recording, not from the beam: r-engine's `scene.rbxm` stores a rotation within 1.2e-7 of a quarter turn as the exact quarter turn (rbx_types before 3.2.0 does), and which way round an arch goes hangs on that last bit. So 23 of them were right on main by chance and are wrong with the change (22 in `parts.luau`). With the rotations the scripts return, which are the same in r-engine and Studio, the change goes Studio's way in all 216, and as `CFrame:Lerp` does for the 260 other pairs.
 
 The pictures are cropped to the arches.
