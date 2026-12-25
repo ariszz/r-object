@@ -15,3 +15,5 @@ r-object at the same size and camera (`eye` 0, 1000, 60, looking along -Z, `fov`
 - `this-change.png`: with the change
 
 The pictures are cropped to the parts. `compare.png` puts them side by side.
+
+`all-materials.luau` puts black and grey `Decal`s over 43 materials (SmoothPlastic twice), each on a `FileMesh` ball and, below it, on a `Part` of `Shape` `Ball`, with the sky and the ambient light (`fov` 30, `eye` 0, 2000, 60; r-object also with `--set Lighting.PrioritizeLightingQuality=true`). One Edit mode take: `all-materials-studio.png`, beside `all-materials-main.png` and `all-materials-this-change.png`.
