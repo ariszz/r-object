@@ -76,7 +76,7 @@ pub struct Quality {
 	pub sun_rays_depth_of_field: bool,
 	/// A part farther from the camera (to its world box) is not drawn.
 	pub view_distance: f32,
-	/// A part whose Size's length · 3,780 is under its centre's distance · tan(fov / 2) times this is not
+	/// A part whose box's diagonal · 3,780 is under its centre's distance · tan(fov / 2) times this is not
 	/// drawn.
 	pub size_cull: f32,
 	/// The share of what an emitter's Rate emits that it makes (`Emit` bursts in full).
@@ -304,8 +304,8 @@ impl Quality {
 		Self::new(level, environment.lighting_style == crate::scene::environment::LIGHTING_STYLE_SOFT, environment.prioritize_lighting_quality)
 	}
 
-	/// Whether a part with this box, centre and Size length is drawn from `eye` under a vertical field of
-	/// view of `fov` degrees (the view distance and the size cull).
+	/// Whether a part that draws within this box, of this centre and diagonal, is drawn from `eye` under a
+	/// vertical field of view of `fov` degrees (the view distance and the size cull).
 	pub fn drawn(&self, eye: glam::Vec3, fov: f32, (min, max): (glam::Vec3, glam::Vec3), center: glam::Vec3, diameter: f32) -> bool {
 		if crate::lod::box_distance(eye, min, max) > self.view_distance {
 			return false;

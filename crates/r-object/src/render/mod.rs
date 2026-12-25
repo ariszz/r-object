@@ -278,6 +278,8 @@ mod recorded_decals_tests;
 #[cfg(test)]
 mod recorded_camera_tests;
 #[cfg(test)]
+mod recorded_mesh_cull_tests;
+#[cfg(test)]
 mod recorded_meshes_tests;
 #[cfg(test)]
 mod recorded_mesh_sort_tests;

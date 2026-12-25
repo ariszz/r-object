@@ -123,7 +123,7 @@ Measured in Studio 0.742 with `Workspace.MeshStreamingAndImprovedLods = Disabled
   - `Automatic`: uses only the file's high-quality LOD levels. Roblox gives some meshes whose file holds one level, mostly old ones, levels of about half and a quarter of it all the same, and nothing in the file tells which. To count them, press Play in Studio, run [`tools/mesh-levels.luau`](../tools/mesh-levels.luau) in the client's command bar, save the last line it prints and pass it as `--mesh-levels`.
   - `Precise` (and all `SpecialMesh`es): always full detail.
   - Shadows always render at full detail.
-- **Quality culling:** Graphics quality culls parts that are too small on screen or beyond the quality view distance (300 studs at quality 1–3, 700 studs at quality 10).
+- **Quality culling:** Graphics quality culls parts that are too small on screen or beyond the quality view distance (300 studs at quality 1–3, 700 studs at quality 10). `r-object cost` still goes by the part's `Size` and position here, where a render goes by the box round what the part draws ([rendering.md](rendering.md)), so its counts can differ from what is drawn for parts with a `SpecialMesh` or `BlockMesh` and for turned parts.
 - **LOD recommendations:** `r-object cost` flags meshes where switching to `Performance` saves more triangles than the extra draw calls introduced when copies straddle a LOD switch distance (weighted at 20,000 triangles per draw). Typically far scenery (e.g., mountains) benefits while nearby buildings do not.
 
 ## Occlusion

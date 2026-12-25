@@ -16,8 +16,10 @@
 //!   (render::levels keeps the shadow maps on the shared preparation).
 //! - Below quality 19 a part farther from the camera than the quality's view distance (to its box,
 //!   whatever the field of view) is not drawn, and at every quality a part too small on screen is
-//!   not: its Size's length over the distance to its centre times tan(fov / 2) under (28 - quality)
+//!   not: its box's diagonal over the distance to its centre times tan(fov / 2) under (28 - quality)
 //!   / 3,780 (l9, l10, l12, l16: about a pixel of a 1080-pixel-tall view at quality 21, four at 1).
+//!   Both go by the box in world axes round what the part draws: a SpecialMesh's is its mesh's, by its
+//!   Scale and Offset (Studio 0.751: render::recorded_mesh_cull_tests).
 
 use glam::{Affine3A, Vec3};
 use serde::{Deserialize, Serialize};
@@ -126,8 +128,8 @@ impl Lod {
 		}
 	}
 
-	/// Whether a part with this box, centre and Size length shows from `eye` under a vertical field of
-	/// view of `fov` degrees.
+	/// Whether a part that draws within this box, of this centre and diagonal, shows from `eye` under a
+	/// vertical field of view of `fov` degrees.
 	pub fn drawn(self, eye: Vec3, fov: f32, (min, max): (Vec3, Vec3), center: Vec3, diameter: f32) -> bool {
 		if !self.cull {
 			return true;
@@ -216,9 +218,14 @@ pub fn box_distance(eye: Vec3, min: Vec3, max: Vec3) -> f32 {
 	(min - eye).max(eye - max).max(Vec3::ZERO).length()
 }
 
+/// How large a part's box is in world axes: its Size as its CFrame turns it.
+pub fn world_size(cframe: &Affine3A, size: Vec3) -> Vec3 {
+	Vec3::from(cframe.matrix3.abs() * glam::Vec3A::from(size.abs()))
+}
+
 /// A part's box in world axes: its Size around its CFrame.
 pub fn world_box(cframe: &Affine3A, size: Vec3) -> (Vec3, Vec3) {
-	let extent = Vec3::from(cframe.matrix3.abs() * glam::Vec3A::from(size.abs() * 0.5));
+	let extent = world_size(cframe, size) * 0.5;
 	let center = Vec3::from(cframe.translation);
 	(center - extent, center + extent)
 }
