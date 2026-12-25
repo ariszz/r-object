@@ -2,7 +2,7 @@
 
 Level 8. Each square is cut from the full picture:
 
-![Studio, --lod roblox:8 and --quality 8](compare.png)
+![Studio, --lod roblox:8 and --quality 8](https://raw.githubusercontent.com/ariszz/r-object/0e1de65d6f4a41bd43c3fca5435f16b48825621a/quality-level-cull/compare.png)
 
 29 of the 64 squares differ with `--lod roblox:8`, 14 with `--quality 8`.
 
