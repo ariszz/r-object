@@ -1,0 +1,1 @@
+ViewportFrames saved by Studio, copied, or without a camera are drawn at a 1 degree field of view: CameraFieldOfView is in radians
