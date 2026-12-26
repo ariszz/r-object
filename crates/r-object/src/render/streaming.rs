@@ -132,9 +132,6 @@ pub struct Loads {
 	// A shared material input changed. Unlike a part map this can affect the whole scene.
 	#[doc(hidden)]
 	pub geometry_pending: AtomicBool,
-	/// Told of every load that ends, for the tests
-	#[doc(hidden)]
-	pub done: parking_lot::Condvar,
 }
 
 /// Only keep the newest lighting request when the time of day changes every frame.
@@ -559,9 +556,6 @@ impl Loads {
 		let mut pending = self.pending.lock();
 		pending.remove(key);
 		self.changed.store(true, Ordering::Release);
-		if crate::testing::on() {
-			self.done.notify_all();
-		}
 	}
 
 	pub(super) fn defer_capture(&self) {

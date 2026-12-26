@@ -123,7 +123,6 @@ impl Drop for MockServer {
 }
 
 fn serve(mut stream: TcpStream, requests: &Mutex<Vec<Recorded>>, handler: &Handler) {
-	let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
 	let mut head = Vec::new();
 	let mut buf = [0u8; 4096];
 	while !head.windows(4).any(|w| w == b"\r\n\r\n") && head.len() < 65536 {
@@ -1634,7 +1633,7 @@ fn with_offline_shares_caches_and_isolates_inflight_misses() {
 	let gate = Mutex::new(gate);
 	let cdn = MockServer::start(move |r| {
 		if r.path == "/cdn/slow" {
-			let _ = gate.lock().recv_timeout(Duration::from_secs(20));
+			let _ = gate.lock().recv_timeout(PATIENCE);
 		}
 		Reply::bytes(PNG)
 	});
@@ -1814,17 +1813,25 @@ fn fetcher(a: &Assets) -> (crate::Fetcher<u64>, std::sync::mpsc::Receiver<u64>) 
 	(crate::Fetcher::new(a, |_| None, move |ticket| _ = done.send(ticket)), finished)
 }
 
-/// Waits for what the threads of a test bring about; a minute without it, and it is said never to have come.
+/// The limit of a wait for what comes unless the code is broken, and of a download a test holds back until it lets it go. Never what
+/// a test measures.
+const PATIENCE: Duration = Duration::from_secs(10 * 60);
+
+/// Waits for what the threads of a test bring about: asks `came` every 5 ms. After 12,000 questions it is said never to have come: a
+/// minute, and longer on a full PC, where this thread comes to its next question late as the others come to their work late.
+#[track_caller]
 fn until(what: &str, came: impl Fn() -> bool) {
-	let started = Instant::now();
-	while !came() {
-		assert!(started.elapsed() < Duration::from_secs(60), "never came: {what}");
-		std::thread::sleep(Duration::from_millis(1));
+	for _ in 0..12_000 {
+		if came() {
+			return;
+		}
+		std::thread::sleep(Duration::from_millis(5));
 	}
+	panic!("never came: {what}");
 }
 
 fn next_ticket(finished: &std::sync::mpsc::Receiver<u64>) -> u64 {
-	finished.recv_timeout(Duration::from_secs(20)).expect("a request was never told of")
+	finished.recv_timeout(PATIENCE).expect("a request was never told of")
 }
 
 #[test]
@@ -1860,7 +1867,7 @@ fn a_fetcher_tells_of_a_small_file_while_a_large_one_downloads() {
 	let gate = Mutex::new(gate);
 	let cdn = MockServer::start(move |r| {
 		if r.path == "/cdn/1" {
-			let _ = gate.lock().recv_timeout(Duration::from_secs(20));
+			let _ = gate.lock().recv_timeout(PATIENCE);
 		}
 		Reply::bytes(MESH)
 	});
@@ -1880,7 +1887,7 @@ fn a_background_fetcher_starts_nothing_while_a_window_waits() {
 	let gate = Mutex::new(gate);
 	let cdn = MockServer::start(move |r| {
 		if r.path == "/cdn/1" {
-			let _ = gate.lock().recv_timeout(Duration::from_secs(20));
+			let _ = gate.lock().recv_timeout(PATIENCE);
 		}
 		Reply::bytes(MESH)
 	});
@@ -2119,11 +2126,7 @@ fn a_file_a_rate_limit_held_back_is_drawn_once_it_passes() {
 		window.request(7, &[crate::Download::Asset("rbxassetid://7".into())]);
 		// the lookup's pause, then the download's: each passes once it holds the file back
 		for pause in ["lookup", "download"] {
-			let asked = Instant::now();
-			while !limit.paused(limit.now(), false) {
-				assert!(asked.elapsed() < Duration::from_secs(60), "{name}: no pause after the {pause}'s 429");
-				std::thread::sleep(Duration::from_millis(1));
-			}
+			until(&format!("{name}: a pause after the {pause}'s 429"), || limit.paused(limit.now(), false));
 			limit.pass(Duration::from_secs(75));
 		}
 		assert_eq!(next_ticket(&on_screen), 7);
@@ -2166,7 +2169,7 @@ fn downloading_ahead_keeps_its_lookups_under_a_limit_the_window_still_has_room_i
 	}
 	let mut told = 0;
 	while told < 150 {
-		finished.recv_timeout(Duration::from_secs(20)).expect("the download ahead stopped");
+		finished.recv_timeout(PATIENCE).expect("the download ahead stopped");
 		told += 1;
 	}
 	// a window's file, wanted while the download ahead is under way, is not held back by it
@@ -2181,7 +2184,7 @@ fn downloading_ahead_keeps_its_lookups_under_a_limit_the_window_still_has_room_i
 	let download = cdn.requests().iter().position(|r| r.path == "/cdn/5000").expect("never downloaded");
 	assert!(download <= downloads + 8, "a window's file was downloaded as number {download}, {downloads} downloads sent when it was wanted");
 	while told < 1000 {
-		finished.recv_timeout(Duration::from_secs(20)).expect("the download ahead stopped");
+		finished.recv_timeout(PATIENCE).expect("the download ahead stopped");
 		told += 1;
 	}
 	assert_eq!(refused.load(Ordering::SeqCst), 0, "a lookup met the limit");

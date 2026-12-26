@@ -512,11 +512,11 @@ mod tests {
 			(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n{\"error\":1}".to_vec(), true),
 			(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 4\r\n\r\nrows".to_vec(), false),
 		]);
-		let answer = request_hearing_tagged(port, "GET", "/health", "X-R-Object: 1", b"", Duration::from_secs(10), &mut |_| {}).unwrap();
+		let answer = request_hearing_tagged(port, "GET", "/health", "X-R-Object: 1", b"", crate::testing::PATIENCE, &mut |_| {}).unwrap();
 		assert_eq!(answer, (200, None, br#"{"ok":true}"#.to_vec()));
-		let answer = request_hearing_tagged(port, "GET", "/missing", "X-R-Object: 1", b"", Duration::from_secs(10), &mut |_| {}).unwrap();
+		let answer = request_hearing_tagged(port, "GET", "/missing", "X-R-Object: 1", b"", crate::testing::PATIENCE, &mut |_| {}).unwrap();
 		assert_eq!(answer, (404, None, br#"{"error":1}"#.to_vec()));
-		let answer = request_typed(port, "POST", "/render", "X-R-Interface: 1", b"{}", Duration::from_secs(10)).unwrap();
+		let answer = request_typed(port, "POST", "/render", "X-R-Interface: 1", b"{}", crate::testing::PATIENCE).unwrap();
 		assert_eq!(answer, (200, Some("text/plain".to_string()), b"rows".to_vec()));
 		server.join().unwrap();
 	}

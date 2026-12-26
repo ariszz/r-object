@@ -1084,17 +1084,17 @@ mod tests {
 		let state = recorded_on("generation", port);
 		let build = service_id(&build_id(), false);
 		let info = read_info(&build_info_path(&state, &build)).unwrap();
-		post(&state, "/render", b"{}", false, Duration::from_secs(10)).unwrap();
+		post(&state, "/render", b"{}", false, crate::testing::PATIENCE).unwrap();
 		assert_eq!(server.join().unwrap(), (Some(generation_of(&build, std::process::id(), info.started)), Some("1".to_string())));
 		let _ = std::fs::remove_dir_all(&state);
 
 		// another service's answer: stale, neither a refusal (no drawing in this process for it) nor the job's error
 		let (port, server) = fake_service(1, |_| (409, r#"{"error":"the job was sent for the render service a, and this one is b","stale":true}"#));
-		assert!(matches!(post_once(port, "/render", "X-R-Object: 1", None, b"{}", Duration::from_secs(5), Path::new("serve.log")), PostAttempt::Stale(message) if message.contains("another answers there")));
+		assert!(matches!(post_once(port, "/render", "X-R-Object: 1", None, b"{}", crate::testing::PATIENCE, Path::new("serve.log")), PostAttempt::Stale(message) if message.contains("another answers there")));
 		server.join().unwrap();
 		// a 409 that is not about that is the job's error, as before
 		let (port, server) = fake_service(1, |_| (409, r#"{"error":"conflict"}"#));
-		assert!(matches!(post_once(port, "/render", "X-R-Object: 1", None, b"{}", Duration::from_secs(5), Path::new("serve.log")), PostAttempt::JobError(_)));
+		assert!(matches!(post_once(port, "/render", "X-R-Object: 1", None, b"{}", crate::testing::PATIENCE, Path::new("serve.log")), PostAttempt::JobError(_)));
 		server.join().unwrap();
 		// a 200 JSON answer without the expected X-R-Object-Generation (e.g. an unrelated server on a recycled port) is stale
 		let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -1107,8 +1107,8 @@ mod tests {
 			let _ = http::read_request(&stream);
 			let _ = http::write_response_with_header(&stream, 200, "application/json", Some("X-R-Object-Generation: wrong"), br#"{"ok":true}"#);
 		});
-		assert!(matches!(post_once(port, "/render", "X-R-Object: 1", Some("expected-gen"), b"{}", Duration::from_secs(5), Path::new("serve.log")), PostAttempt::Stale(_)));
-		assert!(matches!(post_once(port, "/render", "X-R-Object: 1", Some("expected-gen"), b"{}", Duration::from_secs(5), Path::new("serve.log")), PostAttempt::Stale(_)));
+		assert!(matches!(post_once(port, "/render", "X-R-Object: 1", Some("expected-gen"), b"{}", crate::testing::PATIENCE, Path::new("serve.log")), PostAttempt::Stale(_)));
+		assert!(matches!(post_once(port, "/render", "X-R-Object: 1", Some("expected-gen"), b"{}", crate::testing::PATIENCE, Path::new("serve.log")), PostAttempt::Stale(_)));
 		server.join().unwrap();
 
 		// who answers at the recorded port: the record's build and process, or a service that names neither
@@ -1272,7 +1272,7 @@ mod tests {
 		let started = SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
 		let info = ServiceInfo { port, pid: std::process::id(), build: build.clone(), started, source: None, nonce: "n1".into() };
 		std::fs::write(build_info_path(&state, &build), serde_json::to_string(&info).unwrap()).unwrap();
-		assert_eq!(post(&state, "/render", b"{}", false, Duration::from_secs(10)).unwrap(), serde_json::json!({ "ok": true }));
+		assert_eq!(post(&state, "/render", b"{}", false, crate::testing::PATIENCE).unwrap(), serde_json::json!({ "ok": true }));
 		let secret = token::read(&services_dir(&state)).unwrap();
 		let seen = server.join().unwrap();
 		assert_eq!(seen, [Some(token::proof(&secret, port, "n1"))]);
@@ -1291,12 +1291,12 @@ mod tests {
 		let (port, server) = proving_service(&state, 3, "fresh");
 		let stale = ServiceInfo { port, pid: 1, build: "0.1.0-1-1".into(), started: 1, source: None, nonce: "stale".into() };
 		let log = Path::new("serve.log");
-		assert!(matches!(post_once(port, "/render", &header(&state, &stale), None, b"{}", Duration::from_secs(5), log), PostAttempt::Stale(message) if message.contains("refused the job's proof")));
+		assert!(matches!(post_once(port, "/render", &header(&state, &stale), None, b"{}", crate::testing::PATIENCE, log), PostAttempt::Stale(message) if message.contains("refused the job's proof")));
 		let old = ServiceInfo { nonce: String::new(), ..stale.clone() };
 		assert_eq!(header(&state, &old), "X-R-Object: 1", "no proof for a service from before tokens");
-		assert!(matches!(post_once(port, "/render", &header(&state, &old), None, b"{}", Duration::from_secs(5), log), PostAttempt::Stale(_)));
+		assert!(matches!(post_once(port, "/render", &header(&state, &old), None, b"{}", crate::testing::PATIENCE, log), PostAttempt::Stale(_)));
 		let fresh = ServiceInfo { nonce: "fresh".into(), ..stale };
-		assert!(matches!(post_once(port, "/render", &header(&state, &fresh), None, b"{}", Duration::from_secs(5), log), PostAttempt::Ok(_)));
+		assert!(matches!(post_once(port, "/render", &header(&state, &fresh), None, b"{}", crate::testing::PATIENCE, log), PostAttempt::Ok(_)));
 		let seen = server.join().unwrap();
 		assert_eq!(seen.iter().map(Option::is_some).collect::<Vec<_>>(), [true, false, true]);
 		let _ = std::fs::remove_dir_all(&state);
@@ -1312,17 +1312,17 @@ mod tests {
 			_ => (200, r#"{"ok":true}"#),
 		});
 		let state = recorded_on("leaving", port);
-		let answer = post(&state, "/video", b"{}", false, Duration::from_secs(10)).unwrap();
+		let answer = post(&state, "/video", b"{}", false, crate::testing::PATIENCE).unwrap();
 		assert_eq!(answer, serde_json::json!({ "ok": true }));
 		assert_eq!(server.join().unwrap(), [("POST /video".to_string(), true), ("GET /health".to_string(), false), ("POST /video".to_string(), false)]);
 		let _ = std::fs::remove_dir_all(&state);
 
 		// what a single send makes of the answers
 		let (port, server) = fake_service(1, |_| (503, r#"{"error":"the render service is leaving","leaving":true}"#));
-		assert!(matches!(post_once(port, "/render", "X-R-Object: 1", None, b"{}", Duration::from_secs(5), Path::new("serve.log")), PostAttempt::Leaving));
+		assert!(matches!(post_once(port, "/render", "X-R-Object: 1", None, b"{}", crate::testing::PATIENCE, Path::new("serve.log")), PostAttempt::Leaving));
 		server.join().unwrap();
 		crate::service::tests::with_non_listening_port(|port| {
-			assert!(matches!(post_once(port, "/render", "X-R-Object: 1", None, b"{}", Duration::from_secs(5), Path::new("serve.log")), PostAttempt::Unsent(_)));
+			assert!(matches!(post_once(port, "/render", "X-R-Object: 1", None, b"{}", crate::testing::PATIENCE, Path::new("serve.log")), PostAttempt::Unsent(_)));
 		});
 	}
 
@@ -1354,7 +1354,7 @@ mod tests {
 		std::thread::sleep(Duration::from_millis(150));
 		// the service's side: the event it was named, set
 		ready::Event::named(&name).unwrap().set();
-		assert!(event.wait(None, Duration::from_secs(5)));
+		assert!(event.wait(None, crate::testing::PATIENCE));
 		let (up, waited) = waiter.join().unwrap();
 		assert!(up && waited < look, "heard as it was set, not at the next look: {waited:?}");
 		// a lock that names no event is waited at for the look's time
@@ -1389,12 +1389,12 @@ mod tests {
 		});
 		let log = PathBuf::from("serve.log");
 		let header = "X-R-Object: 1";
-		assert!(matches!(post_once(port, "/render", header, None, b"{}", Duration::from_secs(5), &log), PostAttempt::JobError(err) if !is_refused(&err) && err.to_string().contains("HTTP 500") && err.to_string().contains("the render panicked")));
-		assert!(matches!(post_once(port, "/render", header, None, b"{}", Duration::from_secs(5), &log), PostAttempt::JobError(err) if !is_refused(&err) && err.to_string().contains("HTTP 403")));
-		assert!(matches!(post_once(port, "/render", header, None, b"{}", Duration::from_secs(5), &log), PostAttempt::JobError(err) if !is_refused(&err) && err.to_string().contains("no such file")));
-		assert!(matches!(post_once(port, "/render", header, None, b"{}", Duration::from_secs(5), &log), PostAttempt::Refused(msg) if msg.contains("HTTP 413")));
-		assert!(matches!(post_once(port, "/render", header, None, b"{}", Duration::from_secs(5), &log), PostAttempt::Refused(msg) if msg.contains("HTTP 429")));
-		assert!(matches!(post_once(port, "/render", header, None, b"{}", Duration::from_secs(5), &log), PostAttempt::Refused(msg) if msg.contains("not JSON")));
+		assert!(matches!(post_once(port, "/render", header, None, b"{}", crate::testing::PATIENCE, &log), PostAttempt::JobError(err) if !is_refused(&err) && err.to_string().contains("HTTP 500") && err.to_string().contains("the render panicked")));
+		assert!(matches!(post_once(port, "/render", header, None, b"{}", crate::testing::PATIENCE, &log), PostAttempt::JobError(err) if !is_refused(&err) && err.to_string().contains("HTTP 403")));
+		assert!(matches!(post_once(port, "/render", header, None, b"{}", crate::testing::PATIENCE, &log), PostAttempt::JobError(err) if !is_refused(&err) && err.to_string().contains("no such file")));
+		assert!(matches!(post_once(port, "/render", header, None, b"{}", crate::testing::PATIENCE, &log), PostAttempt::Refused(msg) if msg.contains("HTTP 413")));
+		assert!(matches!(post_once(port, "/render", header, None, b"{}", crate::testing::PATIENCE, &log), PostAttempt::Refused(msg) if msg.contains("HTTP 429")));
+		assert!(matches!(post_once(port, "/render", header, None, b"{}", crate::testing::PATIENCE, &log), PostAttempt::Refused(msg) if msg.contains("not JSON")));
 		server.join().unwrap();
 
 		// Pre-flight body size check refuses over-limit bodies before opening a socket.

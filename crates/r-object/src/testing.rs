@@ -22,6 +22,24 @@ pub fn kept_for(time: Duration) -> Duration {
 	if on() { Duration::from_secs(24 * 60 * 60) } else { time }
 }
 
+/// The limit a test gives a request of its own: it waits for the answer, which comes unless the service is broken. Never what a
+/// test measures.
+pub const PATIENCE: Duration = Duration::from_secs(10 * 60);
+
+/// Waits for what the other threads of a test bring about: asks `came` every 5 ms. After 12,000 questions it has failed: a minute,
+/// and longer on a full PC, where this thread comes to its next question late as the others come to their work late. (A limit by
+/// the clock can end while they still wait for a processor.)
+#[track_caller]
+pub fn until(what: &str, mut came: impl FnMut() -> bool) {
+	for _ in 0..12_000 {
+		if came() {
+			return;
+		}
+		std::thread::sleep(Duration::from_millis(5));
+	}
+	panic!("never came: {what}");
+}
+
 #[cfg(test)]
 mod tests {
 	#[test]

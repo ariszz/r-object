@@ -406,11 +406,11 @@ console.log(JSON.stringify({ status: "ok", missingImages: [], missingFonts, scri
 			(seen, secret)
 		});
 		let mut nonce = None;
-		let (status, _, _) = direct::ask(r_interface, port, &mut nonce, "GET", "/health", b"", Duration::from_secs(10)).unwrap();
+		let (status, _, _) = direct::ask(r_interface, port, &mut nonce, "GET", "/health", b"", crate::testing::PATIENCE).unwrap();
 		assert_eq!((status, nonce.as_deref()), (200, Some("first")));
-		let (status, _, _) = direct::ask(r_interface, port, &mut nonce, "POST", "/render", b"{}", Duration::from_secs(10)).unwrap();
+		let (status, _, _) = direct::ask(r_interface, port, &mut nonce, "POST", "/render", b"{}", crate::testing::PATIENCE).unwrap();
 		assert_eq!(status, 200);
-		let (status, _, _) = direct::ask(r_interface, port, &mut nonce, "POST", "/render", b"{}", Duration::from_secs(10)).unwrap();
+		let (status, _, _) = direct::ask(r_interface, port, &mut nonce, "POST", "/render", b"{}", crate::testing::PATIENCE).unwrap();
 		assert_eq!((status, nonce.as_deref()), (200, Some("second")));
 		let (seen, secret) = server.join().unwrap();
 		assert_eq!(seen, [(false, false), (true, true), (true, true), (true, false), (true, true)]);

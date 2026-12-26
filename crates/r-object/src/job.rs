@@ -1874,11 +1874,7 @@ mod tests {
 		// what a draw does: counts itself, then waits for `waiting` jobs to wait for it
 		let draw = |mark: usize, waiting: usize| -> Result<Drawn> {
 			draws.fetch_add(1, Ordering::SeqCst);
-			let start = Instant::now();
-			while drawing.waiting.load(Ordering::SeqCst) < waiting {
-				assert!(start.elapsed() < Duration::from_secs(20), "{waiting} jobs never waited for the draw");
-				std::thread::sleep(Duration::from_millis(2));
-			}
+			crate::testing::until("the jobs that wait for the draw", || drawing.waiting.load(Ordering::SeqCst) >= waiting);
 			Ok(drawn(mark))
 		};
 		let under_way = || drawing.draws.lock().len();

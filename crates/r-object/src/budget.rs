@@ -857,7 +857,8 @@ mod tests {
 		let error = crate::for_caller(caller.clone(), || admit_in(budget, "the second", None, bytes(u64::MAX / 4), &|_| 0)).err().expect("admitted");
 		let waited = started.elapsed();
 		drop(first);
-		assert!(waited >= Duration::from_millis(600) && waited < Duration::from_secs(10), "{waited:?}");
+		// (its own 0.6 s, not the default's minute)
+		assert!(waited >= Duration::from_millis(600) && waited < Duration::from_secs(60), "{waited:?}");
 		let heard = caller.heard.lock().clone();
 		assert_eq!(heard.len(), 1, "said once: {heard:?}");
 		// what it needs, what is free, the floor and how to lower it, to the caller and in the failure

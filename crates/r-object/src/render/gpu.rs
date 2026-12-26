@@ -1558,7 +1558,6 @@ impl Drop for Gpu {
 #[cfg(test)]
 mod lost_tests {
 	use std::sync::Arc;
-	use std::time::{Duration, Instant};
 
 	use super::Gpu;
 
@@ -1590,12 +1589,12 @@ mod lost_tests {
 		assert!(!gpu.is_lost());
 		gpu.device.destroy();
 		// (a poll after it finds it: the poller's, or this one, which panics inside wgpu once it has)
-		let started = Instant::now();
-		while !gpu.is_lost() && started.elapsed() < Duration::from_secs(10) {
-			let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| gpu.poll(wgpu::PollType::Poll)));
-			std::thread::sleep(Duration::from_millis(5));
-		}
-		assert!(gpu.is_lost(), "the destroyed device is lost");
+		crate::testing::until("the loss of the destroyed device", || {
+			gpu.is_lost() || {
+				let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| gpu.poll(wgpu::PollType::Poll)));
+				false
+			}
+		});
 		assert_eq!(told.lock().as_slice(), ["Destroyed"]);
 		let _ = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("after the loss"), size: 16, usage: wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
 		let encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());

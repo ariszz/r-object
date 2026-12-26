@@ -1,4 +1,5 @@
 	use crate::render::fixture_state::{FixtureState, file_uri};
+	use crate::testing::until;
 	/// What no draw has asked for is held for the first minutes and not a moment longer.
 	#[test]
 	fn a_read_ahead_holds_for_the_first_minutes_of_a_visit() {
@@ -24,21 +25,15 @@
 		let over = Arc::new(AtomicBool::new(false));
 		let ends = over.clone();
 		let ahead = renderer.read_ahead_while(lines, 1, u64::MAX, move |_, _| !ends.load(Ordering::Acquire));
-		let until = |done: &dyn Fn() -> bool| {
-			let deadline = Instant::now() + Duration::from_secs(10);
-			while !done() && Instant::now() < deadline {
-				std::thread::sleep(Duration::from_millis(20));
-			}
-		};
-		until(&|| ahead.loaded.load(Ordering::Acquire) == 2);
+		until("both files, read ahead", || ahead.loaded.load(Ordering::Acquire) == 2);
 		// a draw asks for one: it holds it from then on, and the read-ahead lets go of it
 		let key = (super::super::content_key("rbxasset://textures/asked.png"), TextureUse::Color);
 		let drawn = renderer.textures.ready(&key).expect("read ahead").expect("loaded");
-		until(&|| ahead.asked.load(Ordering::Acquire) == 1);
+		until("the one a draw asked for", || ahead.asked.load(Ordering::Acquire) == 1);
 		assert_eq!((ahead.asked.load(Ordering::Acquire), ahead.never_asked.load(Ordering::Acquire)), (1, 0));
 		// the other, asked for by none, is let go when the hold ends
 		over.store(true, Ordering::Release);
-		until(&|| ahead.never_asked.load(Ordering::Acquire) == 1);
+		until("the one no draw asked for", || ahead.never_asked.load(Ordering::Acquire) == 1);
 		assert_eq!((ahead.asked.load(Ordering::Acquire), ahead.never_asked.load(Ordering::Acquire)), (1, 1));
 		drop(drawn);
 	}
@@ -56,10 +51,7 @@
 		let config = r_object_assets::AssetConfig { offline: true, studio_content: Some(content), ..r_object_assets::AssetConfig::new(state.path()) };
 		let lines = |names: &[&str]| names.iter().map(|name| format!("image Color rbxasset://textures/{name}.png")).collect::<Vec<_>>();
 		let wait = |ahead: &ReadAhead, files: u64| {
-			let deadline = Instant::now() + Duration::from_secs(20);
-			while ahead.loaded.load(Ordering::Acquire) + ahead.absent.load(Ordering::Acquire) < files && !ahead.capped.load(Ordering::Acquire) && Instant::now() < deadline {
-				std::thread::sleep(Duration::from_millis(5));
-			}
+			until("the end of the read-ahead", || ahead.loaded.load(Ordering::Acquire) + ahead.absent.load(Ordering::Acquire) >= files || ahead.capped.load(Ordering::Acquire));
 		};
 		let renderer = Renderer::new(crate::render::test_gpu(), r_object_assets::Assets::new(config.clone())).unwrap();
 		let mut listed = lines(&["first", "missing", "second"]);
@@ -102,10 +94,7 @@
 			.with_window(&mut kept, |window, _| {
 				let stream = window.surface_stream().expect("a window streams");
 				for name in ["warm", "read"] {
-					let deadline = Instant::now() + Duration::from_secs(10);
-					while stream.image(window, &uri(name), TextureUse::Color).is_err() && Instant::now() < deadline {
-						std::thread::sleep(Duration::from_millis(5));
-					}
+					until("an image the window asks for", || stream.image(window, &uri(name), TextureUse::Color).is_ok());
 				}
 				Ok(())
 			})
@@ -337,11 +326,7 @@
 		release.send(()).unwrap();
 		load.join().unwrap();
 		let shot = renderer.render_kept(&scene, &views, &capture).unwrap().0;
-		{
-			let mut pending = loads.pending.lock();
-			loads.done.wait_while_for(&mut pending, |keys| !keys.is_empty(), Duration::from_secs(30));
-			assert!(pending.is_empty());
-		}
+		until("the end of the window's loads", || loads.pending.lock().is_empty());
 		if !pack {
 			assert_eq!(kept.streamed_images(), [uri]);
 		}
@@ -416,9 +401,7 @@
 		load.join().unwrap();
 		{
 			let loads = kept.maps.loads.get().unwrap();
-			let mut pending = loads.pending.lock();
-			loads.done.wait_while_for(&mut pending, |keys| !keys.is_empty(), Duration::from_secs(30));
-			assert!(pending.is_empty());
+			until("the end of the window's loads", || loads.pending.lock().is_empty());
 		}
 		let whole = draw(&mut kept);
 		let fresh = renderer.render_viewport(&world, &view, None).unwrap().0.remove(0).rgba;
@@ -477,7 +460,7 @@
 			std::thread::spawn(move || {
 				loader.packs.get_or_load_checked(&uri, &loader.assets, || {
 					ready.send(()).unwrap();
-					drop(gate.try_read_for(Duration::from_secs(30)));
+					drop(gate.read());
 					Ok(LoadOutcome { value: super::super::TexturePack::default(), keep: true })
 				}).unwrap();
 			})
@@ -492,19 +475,13 @@
 		let uri = file_uri(&file);
 		let image = Key::Image(uri, TextureUse::Color);
 		loads.schedule(&renderer, image.clone());
-		{
-			let mut pending = loads.pending.lock();
-			loads.done.wait_while_for(&mut pending, |keys| keys.contains_key(&image), Duration::from_secs(20));
-			assert!(!pending.contains_key(&image), "a local file waited behind a download");
-			assert_eq!(pending.len(), stuck.len());
-		}
+		until("the local file: it waited behind a download", || !loads.pending.lock().contains_key(&image));
+		assert_eq!(loads.pending.lock().len(), stuck.len());
 		drop(closed);
 		for holder in holders {
 			holder.join().unwrap();
 		}
-		let mut pending = loads.pending.lock();
-		loads.done.wait_while_for(&mut pending, |keys| !keys.is_empty(), Duration::from_secs(20));
-		assert!(pending.is_empty(), "the downloads' threads never took the rest");
+		until("the end of the rest, on the downloads' threads", || loads.pending.lock().is_empty());
 	}
 
 	#[test]
@@ -696,10 +673,7 @@
 			release.send(()).unwrap();
 			worker.join().unwrap();
 			let loads = kept.maps.loads.get().unwrap();
-			let mut pending = loads.pending.lock();
-			loads.done.wait_while_for(&mut pending, |keys| !keys.is_empty(), Duration::from_secs(30));
-			assert!(pending.is_empty());
-			drop(pending);
+			until("the end of the window's loads", || loads.pending.lock().is_empty());
 			let misses = renderer.meshes.misses.load(Ordering::Relaxed);
 			let complete = renderer.render_interactive(&scene, &views, &mut kept).unwrap().0;
 			let reference = renderer.render_kept(&scene, &views, &ClipKept::live()).unwrap().0;

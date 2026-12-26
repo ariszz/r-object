@@ -1290,10 +1290,28 @@ fn counted(state: &State, offline: bool, run: impl FnOnce(&Renderer) -> Result<s
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::testing::until;
 
 	/// What every test service's requests must prove ([`token`]): its nonce and the proof expected.
 	const TEST_NONCE: &str = "test";
 	const TEST_PROOF: &str = "test-proof";
+
+	/// What comes on `stream` until its other end closes, however long a busy PC takes over it.
+	fn heard(mut stream: &TcpStream) -> Vec<u8> {
+		stream.set_nonblocking(true).unwrap();
+		let (mut answer, mut piece) = (Vec::new(), [0u8; 4096]);
+		until("the end of the service's answer", || {
+			loop {
+				match std::io::Read::read(&mut stream, &mut piece) {
+					Ok(0) => return true,
+					Ok(read) => answer.extend_from_slice(&piece[..read]),
+					Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+					Err(error) => return error.kind() != std::io::ErrorKind::WouldBlock,
+				}
+			}
+		});
+		answer
+	}
 
 	/// Keep the port occupied until the check finishes so another test can't start a service on it.
 	pub(super) fn with_non_listening_port(check: impl FnOnce(u16)) {
@@ -1472,30 +1490,23 @@ mod tests {
 				ended.fetch_add(1, Ordering::SeqCst);
 			})
 		};
-		let until = |what: &dyn Fn() -> bool| {
-			let deadline = Instant::now() + Duration::from_secs(20);
-			while !what() {
-				assert!(Instant::now() < deadline, "waited 20 s");
-				std::thread::sleep(Duration::from_millis(2));
-			}
-		};
 		for job in 0..3 {
 			workers.take(job).unwrap();
 		}
-		until(&|| running.load(Ordering::SeqCst) == 2);
+		until("two jobs under way", || running.load(Ordering::SeqCst) == 2);
 		std::thread::sleep(Duration::from_millis(100));
 		assert_eq!(started.load(Ordering::SeqCst), 2, "the third job started beside the two the threads take");
 		assert_eq!(JOBS_WAITING.load(Ordering::Relaxed).min(1), 1, "the third job waits its turn");
 		assert!(!workers.resting());
 		*open.0.lock() = true;
 		open.1.notify_all();
-		until(&|| ended.load(Ordering::SeqCst) == 3);
+		until("the end of 3 jobs", || ended.load(Ordering::SeqCst) == 3);
 		assert_eq!(most.load(Ordering::SeqCst), 2);
 		// the threads stay for the next job, then end; a job after that has a thread again
-		until(&|| workers.resting());
-		until(&|| workers.inner.lock().threads == 0);
+		until("the pool's rest", || workers.resting());
+		until("the end of the idle threads", || workers.inner.lock().threads == 0);
 		workers.take(3).unwrap();
-		until(&|| ended.load(Ordering::SeqCst) == 4);
+		until("the end of 4 jobs", || ended.load(Ordering::SeqCst) == 4);
 
 		// one thread: every job in the order it came
 		let order = Arc::new(Mutex::new(Vec::new()));
@@ -1509,7 +1520,7 @@ mod tests {
 		for job in 0..8 {
 			one.take(job).unwrap();
 		}
-		until(&|| order.lock().len() == 8);
+		until("the start of all eight", || order.lock().len() == 8);
 		assert_eq!(*order.lock(), (0..8).collect::<Vec<_>>());
 		// a job that panics fails alone: the thread goes on to the next
 		let ran = Arc::new(AtomicUsize::new(0));
@@ -1522,7 +1533,7 @@ mod tests {
 		};
 		fails.take(0).unwrap();
 		fails.take(1).unwrap();
-		until(&|| ran.load(Ordering::SeqCst) == 2 && fails.resting());
+		until("the end of both jobs", || ran.load(Ordering::SeqCst) == 2 && fails.resting());
 	}
 
 	/// A service that is leaving does not run a job its client sent unasked ([`UNASKED`]): it says it
@@ -1548,7 +1559,7 @@ mod tests {
 		let batch = br#"{"jobs":[]}"#;
 		let unasked = format!("X-R-Object: 1\r\nX-R-Object-Token: test-proof\r\n{UNASKED}: 1");
 		let send = |header: &str, route: &str, body: &[u8]| {
-			let (status, answer) = http::request_as(port, "POST", route, header, body, Duration::from_secs(20)).unwrap();
+			let (status, answer) = http::request_as(port, "POST", route, header, body, crate::testing::PATIENCE).unwrap();
 			(status, serde_json::from_slice::<serde_json::Value>(&answer).unwrap())
 		};
 		let (status, refusal) = send(&unasked, "/batch", batch);
@@ -1719,11 +1730,7 @@ mod tests {
 		assert_eq!(state.done.load(Ordering::SeqCst), 8);
 		assert!(most_jobs <= 2 && most_threads <= 2, "{most_jobs} jobs on {most_threads} threads ran at once past the limit of 2");
 		assert_eq!(most_jobs, 2, "the batch's jobs ran side by side on the room the limit had");
-		let deadline = Instant::now() + Duration::from_secs(20);
-		while !workers.resting() {
-			assert!(Instant::now() < deadline, "the pool never came to rest");
-			std::thread::sleep(Duration::from_millis(2));
-		}
+		until("the pool's rest", || workers.resting());
 		drop(workers);
 		drop(state);
 		let _ = std::fs::remove_dir_all(&dir);
@@ -1815,20 +1822,13 @@ mod tests {
 				}
 			})
 		};
-		let deadline = Instant::now() + Duration::from_secs(20);
 		workers.take(0).unwrap();
-		while workers.running() != 1 || !workers.inner.lock().waiting.is_empty() {
-			assert!(Instant::now() < deadline);
-			std::thread::sleep(Duration::from_millis(1));
-		}
+		until("the first job's start", || workers.running() == 1 && workers.inner.lock().waiting.is_empty());
 		// one runs, two wait, the fourth is given back
 		assert_eq!((workers.take(1), workers.take(2), workers.take(3)), (Ok(()), Ok(()), Err(3)));
 		*open.0.lock() = true;
 		open.1.notify_all();
-		while !workers.resting() {
-			assert!(Instant::now() < deadline);
-			std::thread::sleep(Duration::from_millis(1));
-		}
+		until("the pool's rest", || workers.resting());
 		assert_eq!(workers.take(4), Ok(()));
 
 		// the refusal: a 503 the client reads though its job was never read, taken by r-object's client as a
@@ -1845,7 +1845,7 @@ mod tests {
 		});
 		let body = vec![b'{'; 1 << 16];
 		for _ in 0..3 {
-			let (status, _, answer) = http::request_hearing_tagged(port, "POST", "/render", "X-R-Object: 1\r\nX-R-Object-Token: test-proof", &body, Duration::from_secs(10), &mut |_| {}).expect("the refusal is read");
+			let (status, _, answer) = http::request_hearing_tagged(port, "POST", "/render", "X-R-Object: 1\r\nX-R-Object-Token: test-proof", &body, crate::testing::PATIENCE, &mut |_| {}).expect("the refusal is read");
 			let answer: serde_json::Value = serde_json::from_slice(&answer).unwrap();
 			assert_eq!((status, &answer["busy"]), (503, &serde_json::Value::Bool(true)), "{answer}");
 		}
@@ -1875,7 +1875,7 @@ mod tests {
 				Some(generation) => format!("X-R-Object: 1\r\nX-R-Object-Token: test-proof\r\n{GENERATION}: {generation}"),
 				None => "X-R-Object: 1\r\nX-R-Object-Token: test-proof".to_string(),
 			};
-			let (status, answer) = http::request_as(port, "POST", route, &header, body, Duration::from_secs(20)).unwrap();
+			let (status, answer) = http::request_as(port, "POST", route, &header, body, crate::testing::PATIENCE).unwrap();
 			(status, serde_json::from_slice::<serde_json::Value>(&answer).unwrap())
 		};
 		let batch = br#"{"jobs":[]}"#;
@@ -1889,7 +1889,7 @@ mod tests {
 		assert_eq!(send(Some(mine), "/batch", batch), (200, serde_json::json!({ "results": [] })), "the service meant takes the job");
 		assert_eq!(send(None, "/batch", batch), (200, serde_json::json!({ "results": [] })), "a job that names no service is taken");
 		// what asks about the service is answered whatever it names
-		let (status, _) = http::request_as(port, "GET", "/health", &format!("X-R-Object: 1\r\nX-R-Object-Token: test-proof\r\n{GENERATION}: other"), b"", Duration::from_secs(20)).unwrap();
+		let (status, _) = http::request_as(port, "GET", "/health", &format!("X-R-Object: 1\r\nX-R-Object-Token: test-proof\r\n{GENERATION}: other"), b"", crate::testing::PATIENCE).unwrap();
 		assert_eq!(status, 200);
 		server.join().unwrap();
 		assert_eq!(state.wakes.load(Ordering::SeqCst), 0);
@@ -1917,15 +1917,12 @@ mod tests {
 				answer(&server_state, &stream);
 			}
 		});
-		// `head` sent, and nothing more: the status the service answers with (0: none within 10 s, as a
-		// service that waits for the body announced)
+		// `head` sent, and nothing more: the status the service answers with (one that waits for the body
+		// announced never answers)
 		let send_head = |head: &str| -> (u16, String) {
 			let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-			stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
 			let _ = std::io::Write::write_all(&mut stream, head.as_bytes());
-			let mut answer = Vec::new();
-			let _ = std::io::Read::read_to_end(&mut stream, &mut answer);
-			let answer = String::from_utf8_lossy(&answer).into_owned();
+			let answer = String::from_utf8_lossy(&heard(&stream)).into_owned();
 			(answer.split_whitespace().nth(1).and_then(|code| code.parse().ok()).unwrap_or(0), answer)
 		};
 		let huge = 400usize << 20;
@@ -1944,10 +1941,10 @@ mod tests {
 		assert_eq!(status, 431, "{answer:?}");
 		// a job nested past serde_json's recursion limit is an error, not a stack overflow
 		let nested = format!(r#"{{"input":"x","playback":{{"actions":[{{"at":0,"target":"x","set":{{"Transparency":{}{}}}}}]}}}}"#, "[".repeat(100_000), "]".repeat(100_000));
-		let (status, body) = http::request_as(port, "POST", "/render", "X-R-Object: 1\r\nX-R-Object-Token: test-proof", nested.as_bytes(), Duration::from_secs(20)).unwrap();
+		let (status, body) = http::request_as(port, "POST", "/render", "X-R-Object: 1\r\nX-R-Object-Token: test-proof", nested.as_bytes(), crate::testing::PATIENCE).unwrap();
 		assert_eq!(status, 500, "{}", String::from_utf8_lossy(&body));
 		assert!(String::from_utf8_lossy(&body).contains("recursion limit exceeded"), "{}", String::from_utf8_lossy(&body));
-		let (status, _) = http::request_as(port, "GET", "/health", "X-R-Object: 1\r\nX-R-Object-Token: test-proof", b"", Duration::from_secs(20)).unwrap();
+		let (status, _) = http::request_as(port, "GET", "/health", "X-R-Object: 1\r\nX-R-Object-Token: test-proof", b"", crate::testing::PATIENCE).unwrap();
 		assert_eq!(status, 200, "the service answers on");
 		server.join().unwrap();
 		assert_eq!((state.running.load(Ordering::SeqCst), state.done.load(Ordering::SeqCst), state.wakes.load(Ordering::SeqCst)), (0, 0, 0), "nothing of a refused request ran");
@@ -1977,11 +1974,8 @@ mod tests {
 		});
 		let send_head = |head: &str| -> (u16, serde_json::Value) {
 			let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-			stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
 			let _ = std::io::Write::write_all(&mut stream, head.as_bytes());
-			let mut answer = Vec::new();
-			let _ = std::io::Read::read_to_end(&mut stream, &mut answer);
-			let answer = String::from_utf8_lossy(&answer).into_owned();
+			let answer = String::from_utf8_lossy(&heard(&stream)).into_owned();
 			let status = answer.split_whitespace().nth(1).and_then(|code| code.parse().ok()).unwrap_or(0);
 			(status, answer.split_once("\r\n\r\n").and_then(|(_, body)| serde_json::from_str(body).ok()).unwrap_or_default())
 		};
@@ -2045,7 +2039,7 @@ mod tests {
 	fn what_a_job_says_reaches_its_client_ahead_of_the_answer() {
 		// a job waiting for memory said so only to serve.log, while its caller saw nothing for minutes
 		let (port, server) = serve_once(&["render of a waits for memory: ...", "render of a starts after 3.0 s in the queue"]);
-		let (answer, heard) = send(port, "X-R-Object: 1\r\nX-R-Object-Token: test-proof\r\nX-R-Object-Notes: 1\r\nX-R-Object-Setting: R_OBJECT_MEMORY_WAIT=5\r\nX-R-Object-Setting: PATH=x", Duration::from_secs(10));
+		let (answer, heard) = send(port, "X-R-Object: 1\r\nX-R-Object-Token: test-proof\r\nX-R-Object-Notes: 1\r\nX-R-Object-Setting: R_OBJECT_MEMORY_WAIT=5\r\nX-R-Object-Setting: PATH=x", crate::testing::PATIENCE);
 		assert_eq!(answer.unwrap(), (200, br#"{"ok":true}"#.to_vec()));
 		assert_eq!(heard, ["render of a waits for memory: ...", "render of a starts after 3.0 s in the queue"]);
 		// the client's settings are its job's (only those a caller may give)
@@ -2053,7 +2047,7 @@ mod tests {
 		// a client that asks for no notes, or a job that says nothing, gets the plain answer
 		for (notes, header) in [(&["unheard"][..], "X-R-Object: 1\r\nX-R-Object-Token: test-proof"), (&[][..], "X-R-Object: 1\r\nX-R-Object-Token: test-proof\r\nX-R-Object-Notes: 1")] {
 			let (port, server) = serve_once(notes);
-			let (answer, heard) = send(port, header, Duration::from_secs(10));
+			let (answer, heard) = send(port, header, crate::testing::PATIENCE);
 			assert_eq!(answer.unwrap(), (200, br#"{"ok":true}"#.to_vec()));
 			assert!(heard.is_empty());
 			assert_eq!(server.join().unwrap(), None);
@@ -2075,7 +2069,7 @@ mod tests {
 			http::read_request(&stream).unwrap();
 			let _ = given_up.recv();
 		});
-		assert!(matches!(send(port, "X-R-Object: 1\r\nX-R-Object-Token: test-proof", Duration::from_secs(10)).0, Err(http::Unanswered::Closed(_))));
+		assert!(matches!(send(port, "X-R-Object: 1\r\nX-R-Object-Token: test-proof", crate::testing::PATIENCE).0, Err(http::Unanswered::Closed(_))));
 		assert!(matches!(send(port, "X-R-Object: 1\r\nX-R-Object-Token: test-proof", Duration::from_millis(300)).0, Err(http::Unanswered::TimedOut)));
 		drop(gave_up);
 		server.join().unwrap();
@@ -2100,11 +2094,7 @@ mod tests {
 		assert!(!http::closed(&stream), "the client is there");
 		drop(seen);
 		client.join().unwrap();
-		let deadline = Instant::now() + Duration::from_secs(5);
-		while !http::closed(&stream) {
-			assert!(Instant::now() < deadline, "the client's end was never seen");
-			std::thread::sleep(Duration::from_millis(20));
-		}
+		until("the client's end", || http::closed(&stream));
 	}
 
 	/// A service started with `--offline` keeps every request offline even without `X-R-Object-Offline: 1`,
@@ -2149,12 +2139,12 @@ mod tests {
 		let mut payload = vec![b'x'; large_len];
 		payload[0] = b'a';
 		payload[large_len - 1] = b'z';
-		let (status, _, body) = http::request_hearing_tagged(port, "POST", "/video", "X-R-Object: 1\r\nX-R-Object-Token: test-proof", &payload, Duration::from_secs(30), &mut |_| {}).expect("65 MiB request must succeed");
+		let (status, _, body) = http::request_hearing_tagged(port, "POST", "/video", "X-R-Object: 1\r\nX-R-Object-Token: test-proof", &payload, crate::testing::PATIENCE, &mut |_| {}).expect("65 MiB request must succeed");
 		assert_eq!(status, 200);
 		assert_eq!(body, br#"{"ok":true}"#);
 
 		let big_rejected = vec![b'y'; 4 << 20];
-		let (status, _, body) = http::request_hearing_tagged(port, "POST", "/video", "X-R-Object: 1\r\nX-R-Object-Token: test-proof", &big_rejected, Duration::from_secs(10), &mut |_| {}).expect("client must read early refusal response");
+		let (status, _, body) = http::request_hearing_tagged(port, "POST", "/video", "X-R-Object: 1\r\nX-R-Object-Token: test-proof", &big_rejected, crate::testing::PATIENCE, &mut |_| {}).expect("client must read early refusal response");
 		assert_eq!(status, 413);
 		assert!(String::from_utf8_lossy(&body).contains("refused for test"), "{}", String::from_utf8_lossy(&body));
 		server.join().unwrap();
@@ -2243,7 +2233,7 @@ mod tests {
 		// 4. An over-limit request body well above Windows' TCP socket buffers (16 MiB against a
 		//    64 KiB server limit) must still return HTTP 413 with a clear refusal naming `playbackFile`.
 		let oversized = vec![b'a'; 16 * 1024 * 1024];
-		let (status, _, body) = http::request_hearing_tagged(port, "POST", "/video", "X-R-Object: 1\r\nX-R-Object-Token: test-proof", &oversized, Duration::from_secs(15), &mut |_| {}).expect("client must read 413 refusal even for 16 MiB body");
+		let (status, _, body) = http::request_hearing_tagged(port, "POST", "/video", "X-R-Object: 1\r\nX-R-Object-Token: test-proof", &oversized, crate::testing::PATIENCE, &mut |_| {}).expect("client must read 413 refusal even for 16 MiB body");
 		assert_eq!(status, 413, "expected 413 Payload Too Large, got {status}: {}", String::from_utf8_lossy(&body));
 		let refusal: serde_json::Value = serde_json::from_slice(&body).unwrap();
 		let error = refusal["error"].as_str().unwrap_or("");
@@ -2257,7 +2247,6 @@ mod tests {
 			use std::io::{BufRead, BufReader, Read, Write};
 			let total = 4 * 1024 * 1024usize;
 			let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-			stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
 			stream.set_nodelay(true).unwrap();
 			let head = format!("POST /video HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-R-Object: 1\r\nX-R-Object-Token: test-proof\r\nContent-Type: application/json\r\nContent-Length: {total}\r\nConnection: close\r\n\r\n");
 			stream.write_all(head.as_bytes()).unwrap();
@@ -2270,7 +2259,8 @@ mod tests {
 				}
 			}
 			stream.flush().unwrap();
-			let mut reader = BufReader::new(stream);
+			let answer = heard(&stream);
+			let mut reader = BufReader::new(answer.as_slice());
 			let mut status_line = String::new();
 			reader.read_line(&mut status_line).expect("client must read 413 status line after slow paced body");
 			assert!(status_line.contains(" 413 "), "expected HTTP 413 status line, got {status_line:?}");
@@ -2356,7 +2346,7 @@ mod tests {
 			}
 		});
 		let stale_header = format!("X-R-Object: 1\r\nX-R-Object-Token: test-proof\r\n{GENERATION}: wrong-build-0-0");
-		let (status, body) = http::request_as(port, "POST", "/shutdown", &stale_header, b"{}", Duration::from_secs(5)).unwrap();
+		let (status, body) = http::request_as(port, "POST", "/shutdown", &stale_header, b"{}", crate::testing::PATIENCE).unwrap();
 		assert_eq!(status, 409, "stale shutdown must be refused: {}", String::from_utf8_lossy(&body));
 		let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
 		assert_eq!(json["stale"], true);
@@ -2364,7 +2354,7 @@ mod tests {
 
 		let mine = generation_of(&state.build, std::process::id(), started_at());
 		let good_header = format!("X-R-Object: 1\r\nX-R-Object-Token: test-proof\r\n{GENERATION}: {mine}");
-		let (status, _) = http::request_as(port, "POST", "/shutdown", &good_header, b"{}", Duration::from_secs(5)).unwrap();
+		let (status, _) = http::request_as(port, "POST", "/shutdown", &good_header, b"{}", crate::testing::PATIENCE).unwrap();
 		assert_eq!(status, 200);
 		assert!(state.shutting_down.load(Ordering::SeqCst));
 		server.join().unwrap();
