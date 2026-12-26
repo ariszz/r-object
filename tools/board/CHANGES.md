@@ -2,6 +2,34 @@
 
 Changes to how the scene board is recorded and judged, newest first. Each entry gives the scores before and after.
 
+## 2026-12-26: drawn again on r-object f441afcc
+
+757 match, 2,739 differ, 461 not measured → 862 match, 2,623 differ, 472 not measured. The share goes from 19.13 % to 21.78 % (862 of 3,957).
+Every scene is drawn with r-object f441afcc (was ded576b0). The recordings, the rules and the limits are the same.
+
+- **111 scenes start matching:** 28 in grazing, 19 materials, 8 edges, 7 sun, 6 characters, 5 pairs, 4 each in color and banding, 3 each in materials-legacy,
+  surfaces, mesh-parts and ambient, 2 each in glass, decals, lights, sky and particles, and one each in lighting-style, atmosphere, world-text, avatars, quality,
+  composite, cross and tricks. In grazing it is mostly the floors with an image seen at a low angle, in materials the 13 blocks lit by a lamp at night.
+- **Closer on average.** Over the 3,485 scenes scored both times, the pixels past the floor fall from 3.26 % to 2.84 % on average. 305 scenes are better by a
+  point or more, most of them in materials, grazing, characters and composite. 14 are worse. Nine of those are floors of one material seen at a low angle
+  (Glass 10.5 to 20.2 %, Ice 13.6 to 17.2, Limestone 6.0 to 9.5, CrackedLava 10.3 to 12.9, Rock 9.9 to 12.3, Slate 16.5 to 18.5, Marble 6.7 to 8.4,
+  CorrodedMetal 8.5 to 10.2, Glacier 13.3 to 14.7), the others particles/fuzz-12 (41.2 to 49.6), composite/arena-day (4.5 to 6.3),
+  sky/clouds-0.6-0.7-clock-17.8 (35.2 to 36.7) and decals/fuzz-26 and -27 (12.7 to 13.7, 1.6 to 2.9).
+- **6 scenes stop matching:**
+
+| Scene | What fails now | What moved it |
+|---|---|---|
+| materials/Rock-floor-grazing | the mean colour of 2 of its 60 tiles | the floor's texture starts at another place; with the place the recording shows, it matches |
+| coplanar/fuzz-06 | the textures' median fit, 1.26 of 1.2 allowed (was 1.19) | the start of a texture as well, with small parts from the common highlight and the texture filter; with the recording's place, it matches |
+| coplanar/decal-on-flush-plate | 35 wrong pixels of 16, in two tiles, each off by 1 level of 255 | the highlight's one width and strength for every surface |
+| glass/Glass-Cylinder-t0.6 | 655 wrong pixels of 631, in one tile (2,019 to 2,023 in the picture) | no single change to the shaders |
+| glass/fuzz-23 | 543 of 529, in one tile (the picture as a whole is closer: 1,642 to 1,521) | not the shaders |
+| pairs/row16 | 73 of 68, in one tile (350 to 408 in the picture) | no single change to the shaders |
+
+  They were traced by drawing them with one change taken out at a time.
+- **11 that differed aren't measured now:** six of the fires in effects, avatars/fuzz-15 and -16, banding/sun-glare-floor-Glass, pairs/single-material-glass
+  and cross/neon-behind-glass-t0. r-object fits now wherever their recordings agree with each other, and those differ on too many pixels to say more.
+
 ## 2026-12-24: drawn again on r-object ded576b0
 
 658 match, 2,829 differ, 470 not measured → 757 match, 2,739 differ, 461 not measured. The share goes from 16.63 % to 19.13 % (757 of 3,957).
