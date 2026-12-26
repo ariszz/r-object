@@ -9,6 +9,9 @@ This page maps out the crates, tools, and directories in `r-object`.
   - `service/`: the background render service and its client.
   - `viewport.rs`: the `r-object viewport-worker` JSON protocol for `ViewportFrame` rendering.
   - `studio/`: the Studio parity harness and calibration experiments.
+- **`crates/r-object-base`, `-scene`, `-playback`, `-extract`, `-calibrate-scenes`, `-calibrate`, `-draw`, `-light`, `-gui`, `-effects`, `-render`, `-compare`, `-cost`, `-video`, `-service`** — The layers of that library, one crate each, so that an edit rebuilds its own layer and those above it. Their folders hold only a manifest: the sources are in `crates/r-object/src`, where `crate_<name>.rs` is a crate's root. `r-object` shows all of them under the paths they always had.
+  - [moved-files.md](moved-files.md) says which crate each file belongs to, and where parts of it went.
+- **`crates/r-object-test-kit`, `crates/r-object-tests-*`** — Unit tests that need several layers, and what they share.
 - **`crates/r-object/examples/tools`** — Diagnostic and probe utilities (scans, dumps, one-off renders) grouped into a single example binary so Cargo compiles and links them once instead of once per tool. Run `cargo run -p r-object --release --example tools` to list available tools, or pass `-- <tool> [args]` to run one. To add a tool, create a file with a `pub fn main()` reading `std::env::args()` and register it in `main.rs`.
 - **`crates/r-object-mesh`** — Roblox mesh decoder covering FileMesh versions 1.00–7.00 (including Draco-compressed meshes) and union mesh data.
 - **`crates/r-object-image`** — Texture decoder supporting PNG, JPEG, WebP, GIF, BMP, TGA, DDS, and KTX2 (with zstd and BCn block compression).

@@ -208,7 +208,8 @@ impl FastMarks {
 }
 
 /// A live scene's document walked into a scene kept from frame to frame (module docs).
-pub(crate) struct KeptWalk {
+#[doc(hidden)]
+pub struct KeptWalk {
 	scene: Scene,
 	slots: Vec<Slot>,
 	ids: FastMap<Ref, u32>,
@@ -294,7 +295,8 @@ pub(crate) struct KeptWalk {
 
 impl KeptWalk {
 	/// The whole walk of `document`.
-	pub(crate) fn new(document: &Document, without_screen: bool) -> Self {
+	#[doc(hidden)]
+	pub fn new(document: &Document, without_screen: bool) -> Self {
 		let mut walk = Self {
 			scene: Scene { setting: document.setting.as_deref().map(super::super::load::path_segment), play: document.play, scripted: document.scripted, ..Default::default() },
 			slots: Vec::new(),
@@ -453,7 +455,8 @@ impl KeptWalk {
 	}
 
 	/// The scene at the document's state.
-	pub(crate) fn scene(&self) -> &Scene {
+	#[doc(hidden)]
+	pub fn scene(&self) -> &Scene {
 		&self.scene
 	}
 
@@ -512,7 +515,8 @@ impl KeptWalk {
 	/// ([`super::super::playback::Resolved::apply_history`]), which comes after.
 	/// For a frame drawn by a camera that may show what `view` holds (none: anything): what changed in the ViewportFrame
 	/// worlds of a GUI outside it is read when the GUI comes into it (the GUI keeps what it showed).
-	pub(crate) fn update_seen(&mut self, document: &Document, changes: &Changes, view: Option<guis::ViewCone>) {
+	#[doc(hidden)]
+	pub fn update_seen(&mut self, document: &Document, changes: &Changes, view: Option<guis::ViewCone>) {
 		self.stepped = 0;
 		self.moved = 0;
 		self.frame_edits.clear();

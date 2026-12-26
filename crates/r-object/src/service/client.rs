@@ -36,7 +36,7 @@ mod ready {
 	use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 	use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects};
 
-	pub struct Event(HANDLE);
+	pub struct Event(pub(crate) HANDLE);
 
 	// SAFETY: an event's handle may be used from any thread
 	unsafe impl Send for Event {}

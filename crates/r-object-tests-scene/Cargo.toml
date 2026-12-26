@@ -1,0 +1,43 @@
+# A part of r-object's library: its files are in ../r-object/src, and ../r-object/src/crate_tests_scene.rs names its modules.
+[package]
+name = "r-object-tests-scene"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "../r-object/src/crate_tests_scene.rs"
+doctest = false
+
+[features]
+default = []
+x264 = []
+dhat-heap = []
+
+[dependencies]
+
+r-object-assets = { workspace = true }
+r-object-archive = { workspace = true }
+glam = { workspace = true }
+serde_json = { workspace = true }
+rayon = { workspace = true }
+png = { workspace = true }
+rbx_binary = { workspace = true }
+rbx_dom_weak = { workspace = true }
+rbx_reflection = { workspace = true }
+rbx_reflection_database = { workspace = true }
+rbx_xml = { workspace = true }
+
+[dev-dependencies]
+r-object-base = { path = "../r-object-base" }
+r-object-scene = { path = "../r-object-scene" }
+r-object-playback = { path = "../r-object-playback" }
+r-object-extract = { path = "../r-object-extract" }
+r-object-draw = { path = "../r-object-draw" }
+r-object-light = { path = "../r-object-light" }
+r-object-effects = { path = "../r-object-effects" }
+r-object-render = { path = "../r-object-render" }
+r-object-compare = { path = "../r-object-compare" }
+r-object-video = { path = "../r-object-video" }

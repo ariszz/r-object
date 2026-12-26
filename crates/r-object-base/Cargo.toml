@@ -1,0 +1,43 @@
+# A part of r-object's library: its files are in ../r-object/src, and ../r-object/src/crate_base.rs names its modules.
+[package]
+name = "r-object-base"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+build = "../r-object/build.rs"
+
+[lib]
+path = "../r-object/src/crate_base.rs"
+doctest = false
+
+[features]
+default = []
+x264 = []
+dhat-heap = []
+
+[dependencies]
+
+r-object-assets = { workspace = true }
+anyhow = { workspace = true }
+glam = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+parking_lot = { workspace = true }
+rayon = { workspace = true }
+blake3 = { workspace = true }
+libloading = { workspace = true }
+png = { workspace = true }
+crc32fast = { workspace = true }
+wgpu = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+mimalloc = { workspace = true }
+libmimalloc-sys = { workspace = true }
+windows-sys = { workspace = true }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+wgpu = { workspace = true, features = ["metal"] }
+
+[build-dependencies]

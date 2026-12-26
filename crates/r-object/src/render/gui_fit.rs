@@ -9,9 +9,12 @@ use super::r_interface;
 
 /// The scale a GUI's image is drawn at and the room around its canvas, device pixels: left, top, right, bottom.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Fit {
-	pub(super) scale: f32,
-	pub(super) margins: [u32; 4],
+#[doc(hidden)]
+pub struct Fit {
+	#[doc(hidden)]
+	pub scale: f32,
+	#[doc(hidden)]
+	pub margins: [u32; 4],
 }
 
 /// A margin holding `need` pixels and a little more, so that content changing every frame (a counter, a text typed out)
@@ -37,19 +40,22 @@ fn shared(room: u32, first: u32, second: u32) -> (u32, u32) {
 
 impl Fit {
 	/// Device pixels of the image of a canvas.
-	pub(super) fn size(&self, canvas: [f32; 2]) -> (u32, u32) {
+	#[doc(hidden)]
+	pub fn size(&self, canvas: [f32; 2]) -> (u32, u32) {
 		r_interface::cell_size(canvas, self.scale, self.margins)
 	}
 
 	/// The image's extent in canvas fractions: (left, top, right, bottom), beyond 0..1 by the margins.
-	pub(super) fn extent(&self, canvas: [f32; 2]) -> [f32; 4] {
+	#[doc(hidden)]
+	pub fn extent(&self, canvas: [f32; 2]) -> [f32; 4] {
 		let [width, height] = canvas.map(|size| size * self.scale);
 		let [left, top, right, bottom] = self.margins.map(|margin| margin as f32);
 		[-left / width, -top / height, 1.0 + right / width, 1.0 + bottom / height]
 	}
 
 	/// Whether an image drawn with this fit has everything `wanted` asks for.
-	pub(super) fn holds(&self, wanted: &Fit) -> bool {
+	#[doc(hidden)]
+	pub fn holds(&self, wanted: &Fit) -> bool {
 		self.scale == wanted.scale && self.margins.iter().zip(&wanted.margins).all(|(have, want)| have >= want)
 	}
 
@@ -57,7 +63,8 @@ impl Fit {
 	/// A side that has the room keeps it as it is. Content too far out for a texture of `largest` a side is drawn at half the
 	/// scale, its layout and its text's rasters kept at `glyph_scale`; what even that does not hold is cut, both sides of the
 	/// canvas alike. (A client draws all of it, wherever it ends.)
-	pub(super) fn reaching(&self, canvas: [f32; 2], glyph_scale: f32, reach: [f32; 4], largest: u32) -> Fit {
+	#[doc(hidden)]
+	pub fn reaching(&self, canvas: [f32; 2], glyph_scale: f32, reach: [f32; 4], largest: u32) -> Fit {
 		let needs = |scale: f32| reach.map(|side| if side.is_finite() && side > 0.0 { (side.min(1e6) * scale).ceil() as u32 + 1 } else { 0 });
 		if needs(self.scale).iter().zip(&self.margins).all(|(need, margin)| need <= margin) {
 			return *self;

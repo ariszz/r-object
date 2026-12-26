@@ -452,7 +452,8 @@ pub fn light_materials() -> Experiment {
 }
 
 /// Straight down onto `center` from `height` studs above it (+Z up in the image, +X to the left).
-pub(super) fn above(center: Vec3, height: f32, fov: f32) -> CameraSpec {
+#[doc(hidden)]
+pub fn above(center: Vec3, height: f32, fov: f32) -> CameraSpec {
 	CameraSpec::LookAt { eye: (center + Vec3::new(0.0, height, -0.05)).into(), target: center.into(), fov }
 }
 

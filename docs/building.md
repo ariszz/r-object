@@ -166,7 +166,7 @@ does not, and keeps the library's original defaults:
 cargo build --release                      # target/release/r-object
 cargo test --release --workspace           # tests; some need a GPU or a Studio install, see CONTRIBUTING.md
 cargo build --profile dist                 # whole-program build (thin LTO, stripped)
-cargo test --profile iter -p r-object --lib -- <filter>  # iteration: r-object's crates at opt-level 1 without ThinLTO
+cargo test --profile iter --lib -- <filter>  # iteration: r-object's crates at opt-level 1 without ThinLTO
 ```
 
 For changes to `render/materials.rs`, `cargo test --profile iter --locked --manifest-path tests/materials/Cargo.toml --lib`

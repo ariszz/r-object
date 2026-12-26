@@ -81,14 +81,14 @@ struct Render {
 	gui_scale: f32,
 }
 
-pub(super) struct Picture {
+pub(crate) struct Picture {
 	pub rgba: Vec<u8>,
 	pub companion: Option<Vec<u8>>,
 	pub attempts: u32,
 	pub origin: Origin,
 }
 
-pub(super) struct Origin {
+pub(crate) struct Origin {
 	source: Source,
 	original: Option<Original>,
 	current: Option<Check>,

@@ -34,9 +34,7 @@ use super::collision::Triangles;
 use super::load::Document;
 use super::{Geometry, Part, Scene, props};
 
-mod live;
 mod old_materials;
-pub(crate) use live::LiveTerrain;
 
 /// The Terrain property r-engine's recorder writes the voxels to (BinaryString, [`Voxels::encode`])
 pub const VOXELS: &str = "RVoxels";
@@ -45,17 +43,20 @@ pub const SMOOTH_GRID: &str = "SmoothGrid";
 const MAGIC: &[u8; 4] = b"RTV1";
 /// Cells per side of a chunk: one drawn part per chunk and kind
 pub const CHUNK: i32 = 16;
-const CHUNK_CELLS: usize = (CHUNK * CHUNK * CHUNK) as usize;
+#[doc(hidden)]
+pub const CHUNK_CELLS: usize = (CHUNK * CHUNK * CHUNK) as usize;
 /// Studs per cell side (Terrain: "a 4×4×4 grid of cells")
 pub const CELL: f32 = 4.0;
 /// The farthest cell on each axis (Terrain.MaxExtents: -32000 to 32000 in cell coordinates)
 pub const MAX_CELL: i32 = 32000;
 /// The occupancy the surface passes through (own)
 const ISO: f32 = 0.5;
-const SMOOTH_PLASTIC: u32 = 272;
+#[doc(hidden)]
+pub const SMOOTH_PLASTIC: u32 = 272;
 const WATER: u32 = 2048;
 /// The most transparent a water part gets.
-pub(super) const CLEAR_WATER: f32 = 0.999;
+#[doc(hidden)]
+pub const CLEAR_WATER: f32 = 0.999;
 /// Slot 0 is Air and slot 1 is Water (Custom terrain materials)
 pub const AIR_SLOT: u8 = 0;
 pub const WATER_SLOT: u8 = 1;
@@ -76,7 +77,8 @@ pub const WATER_TRANSPARENCY: f32 = 0.3;
 pub const WATER_REFLECTANCE: f32 = 1.0;
 /// Studs a built-in material's tile is across on the terrain, as on a part (render::materials, BUILT_IN_STUDS_PER_TILE): the
 /// terrain's chunks are placed a whole number of tiles apart, so their textures meet without a seam
-const BUILT_IN_TILE: f32 = 8.0;
+#[doc(hidden)]
+pub const BUILT_IN_TILE: f32 = 8.0;
 /// Grass blades per square stud of grass facing up (own)
 pub const GRASS_PER_STUD2: f32 = 1.5;
 /// A blade's width at its foot in studs (own)
@@ -85,8 +87,10 @@ const BLADE_WIDTH: f32 = 0.2;
 const WAVE_STEPS: f32 = 64.0;
 const SWAY_STEPS: f32 = 32.0;
 /// Path suffixes of the drawn parts that move with time
-const WATER_SUFFIX: &str = "#water";
-const GRASS_SUFFIX: &str = "#grass";
+#[doc(hidden)]
+pub const WATER_SUFFIX: &str = "#water";
+#[doc(hidden)]
+pub const GRASS_SUFFIX: &str = "#grass";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Cell {
@@ -384,7 +388,8 @@ impl Look {
 	}
 
 	/// What the solid surfaces and their blades are made with ([`mesh_chunk`]): the water's colour is its part's alone ([`water_part`])
-	fn ground(&self) -> ([[u8; 3]; SLOTS], [bool; SLOTS], bool) {
+	#[doc(hidden)]
+	pub fn ground(&self) -> ([[u8; 3]; SLOTS], [bool; SLOTS], bool) {
 		let mut colors = self.colors;
 		colors[usize::from(WATER_SLOT)] = [0; 3];
 		(colors, self.grass, self.decoration)
@@ -396,7 +401,8 @@ pub struct Drawn {
 	key: u64,
 	path: String,
 	referent: Ref,
-	look: Look,
+	#[doc(hidden)]
+	pub look: Look,
 	meshed: Arc<Vec<ChunkMesh>>,
 }
 
@@ -439,9 +445,11 @@ pub fn find(document: &Document) -> Option<Ref> {
 }
 
 /// What one chunk draws, its positions in world studs (empty: nothing of the kind)
-struct ChunkMesh {
+#[doc(hidden)]
+pub struct ChunkMesh {
 	/// What it was made from: its cells, those around them and the look. The same chunk is the same part in two scenes.
-	key: u64,
+	#[doc(hidden)]
+	pub key: u64,
 	solid: Triangles,
 	/// The slots of `solid`'s triangles (the cell each lies on: [`surface`])
 	faces: Vec<u8>,
@@ -460,17 +468,20 @@ fn hash_of(value: impl Hash) -> u64 {
 }
 
 /// A recording starts with binary voxels. A playback action can set them as base64 text.
-fn recorded_bytes(instance: &Instance) -> Option<Vec<u8>> {
+#[doc(hidden)]
+pub fn recorded_bytes(instance: &Instance) -> Option<Vec<u8>> {
 	let bytes = props::binary(instance, VOXELS)?;
 	Some(if bytes.starts_with(MAGIC) { bytes } else { unbase64(&bytes).unwrap_or(bytes) })
 }
 
-fn decode_warning(path: &str, error: &str) -> String {
+#[doc(hidden)]
+pub fn decode_warning(path: &str, error: &str) -> String {
 	format!("{path}: {error}: the terrain is not drawn")
 }
 
 /// Adds the terrain's parts to a scene being extracted (solid surfaces now, water and grass for the scene's time)
-pub(crate) fn add(document: &Document, scene: &mut Scene) {
+#[doc(hidden)]
+pub fn add(document: &Document, scene: &mut Scene) {
 	scene.terrain = None;
 	let Some(referent) = find(document) else { return };
 	let Some(instance) = document.dom.get_by_ref(referent) else { return };
@@ -530,19 +541,21 @@ pub fn moving(scene: &Scene) -> bool {
 }
 
 /// Where the scene's water and grass are in their cycles at `time`: they look alike at two times that share it
-#[cfg(test)]
-pub(crate) fn moves_at(scene: &Scene, time: f32) -> [f32; 2] {
+#[doc(hidden)]
+pub fn moves_at(scene: &Scene, time: f32) -> [f32; 2] {
 	scene.terrain.as_ref().map_or([0.0; 2], |drawn| phases(&drawn.look, time).into())
 }
 
 /// Where the water's waves and the grass's sway are in their cycles at `time`
-fn phases(look: &Look, time: f32) -> (f32, f32) {
+#[doc(hidden)]
+pub fn phases(look: &Look, time: f32) -> (f32, f32) {
 	let waves_hz = if look.water.wave_size > 0.0 { look.water.wave_speed / 60.0 } else { 0.0 };
 	(phase(time, waves_hz, WAVE_STEPS), phase(time, sway(look.wind).0, SWAY_STEPS))
 }
 
 /// A chunk's solid surface: missing slots in purple, then each dressed slot's faces in their material
-fn solid_parts(path: &str, referent: Ref, mesh: &ChunkMesh, dresses: &[Option<Dress>]) -> Vec<Arc<Part>> {
+#[doc(hidden)]
+pub fn solid_parts(path: &str, referent: Ref, mesh: &ChunkMesh, dresses: &[Option<Dress>]) -> Vec<Arc<Part>> {
 	let key = hash_of((mesh.key, "solid"));
 	let (plain, dressed) = undress(&mesh.solid, &mesh.faces, dresses);
 	// (which of the chunk's triangles the undressed part holds: a slot may take a dress while the cells stay)
@@ -561,7 +574,8 @@ fn solid_parts(path: &str, referent: Ref, mesh: &ChunkMesh, dresses: &[Option<Dr
 	parts
 }
 
-fn water_part(path: &str, referent: Ref, mesh: &ChunkMesh, look: &Look, phase: f32) -> Option<Part> {
+#[doc(hidden)]
+pub fn water_part(path: &str, referent: Ref, mesh: &ChunkMesh, look: &Look, phase: f32) -> Option<Part> {
 	if mesh.water.indices.is_empty() {
 		return None;
 	}
@@ -574,7 +588,8 @@ fn water_part(path: &str, referent: Ref, mesh: &ChunkMesh, look: &Look, phase: f
 	part(&format!("{path}{WATER_SUFFIX}"), referent, &moved, key, None, transparency, reflectance, false, false).map(|part| Part { material: WATER, ..part })
 }
 
-fn grass_part(path: &str, referent: Ref, mesh: &ChunkMesh, look: &Look, phase: f32) -> Option<Part> {
+#[doc(hidden)]
+pub fn grass_part(path: &str, referent: Ref, mesh: &ChunkMesh, look: &Look, phase: f32) -> Option<Part> {
 	if mesh.grass.is_empty() {
 		return None;
 	}
@@ -595,7 +610,8 @@ fn phase(time: f32, hz: f32, steps: f32) -> f32 {
 /// A textured material's look on the terrain: its base material, the MaterialVariant (and the studs its tiles are across) that the
 /// faces up, to the sides and down take (Enum.TerrainFace's order; no name: the base material's own maps), and its tint: `tint`
 /// times `level`, which is above 1 where bytes can't hold it ([`old_materials`])
-struct Dress {
+#[doc(hidden)]
+pub struct Dress {
 	base: u32,
 	faces: [(String, f32); 3],
 	tint: [u8; 3],
@@ -603,13 +619,15 @@ struct Dress {
 }
 
 /// The name a MaterialVariant's TerrainDetail of a face is kept under among the variants ([`super::Materials`])
-pub(super) fn detail_name(variant: &str, face: u32) -> String {
+#[doc(hidden)]
+pub fn detail_name(variant: &str, face: u32) -> String {
 	format!("{variant}\0terrain {face}")
 }
 
 /// Each slot's MaterialVariant: the one it names, else its base material's override. Without either, Terrain:SetMaterialSlot
 /// uses the base material's own appearance in the slot's tint. A deleted variant leaves that same base and tint.
-fn dresses(voxels: &Voxels, look: &Look, materials: &super::Materials) -> Vec<Option<Dress>> {
+#[doc(hidden)]
+pub fn dresses(voxels: &Voxels, look: &Look, materials: &super::Materials) -> Vec<Option<Dress>> {
 	let mut dresses: Vec<Option<Dress>> = (0..SLOTS).map(|_| None).collect();
 	let defaults = DEFAULT_MATERIALS.map(material_value);
 	for (slot, dress) in dresses.iter_mut().enumerate() {
@@ -916,7 +934,8 @@ fn mesh(voxels: &Voxels, look: &Look) -> Vec<ChunkMesh> {
 }
 
 /// One chunk's surfaces; none where it draws nothing
-fn mesh_chunk(voxels: &Voxels, look: &Look, chunk: IVec3) -> Option<ChunkMesh> {
+#[doc(hidden)]
+pub fn mesh_chunk(voxels: &Voxels, look: &Look, chunk: IVec3) -> Option<ChunkMesh> {
 	let field = Field::of(voxels, chunk);
 	let (solid, faces) = surface(&field, &field.solid, |inside, outside| field.solid[inside] > ISO && field.solid[outside] <= ISO, INVALID);
 	let water_inside = |index: usize| field.liquid[index] > ISO && field.solid[index] <= ISO;
@@ -1034,6 +1053,3 @@ fn waves(triangles: &Triangles, size: f32, phase: f32) -> Triangles {
 	moved
 }
 
-#[cfg(test)]
-#[path = "terrain_tests.rs"]
-pub(super) mod tests;

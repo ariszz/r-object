@@ -115,7 +115,10 @@ export function normalPackages(metadata, name = "r-object") {
 	}
 	visit(root.id);
 
-	const selected = [...seen].map((id) => packages.get(id));
+	// The crates that r-object's own library is cut into have their sources in its folder: they are r-object, no third party
+	const own = `${slashed(path.resolve(path.dirname(root.manifest_path)))}/`;
+	const isPart = (pkg) => pkg !== root && Boolean(pkg.targets?.some((target) => slashed(path.resolve(target.src_path)).startsWith(own)));
+	const selected = [...seen].map((id) => packages.get(id)).filter((pkg) => !isPart(pkg));
 	return selected.sort((a, b) => a.name.localeCompare(b.name, "en") || a.version.localeCompare(b.version, "en"));
 }
 

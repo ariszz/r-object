@@ -98,7 +98,8 @@ pub fn read(document: &Document, referent: Ref, instance: &Instance, warnings: &
 }
 
 /// The world CFrames of a Beam's two attachments; none when one is missing, outside what is drawn, or not on a part.
-pub(crate) fn ends(document: &Document, instance: &Instance) -> Option<(Affine3A, Affine3A)> {
+#[doc(hidden)]
+pub fn ends(document: &Document, instance: &Instance) -> Option<(Affine3A, Affine3A)> {
 	let attachment = |name: &str| -> Option<Affine3A> {
 		let Some(Variant::Ref(target)) = props::get(instance, name) else {
 			return None;
@@ -112,7 +113,8 @@ pub(crate) fn ends(document: &Document, instance: &Instance) -> Option<(Affine3A
 }
 
 /// The Beam `instance` is between its `ends`, by its scalar properties and what is read of it apart.
-pub(crate) fn between(instance: &Instance, (attachment0, attachment1): (Affine3A, Affine3A), path: String, color: Vec<(f32, Vec3)>, transparency: Vec<(f32, f32, f32)>, texture_offset: f32) -> Beam {
+#[doc(hidden)]
+pub fn between(instance: &Instance, (attachment0, attachment1): (Affine3A, Affine3A), path: String, color: Vec<(f32, Vec3)>, transparency: Vec<(f32, f32, f32)>, texture_offset: f32) -> Beam {
 	Beam {
 		path,
 		referent: instance.referent(),
@@ -140,7 +142,8 @@ pub(crate) fn between(instance: &Instance, (attachment0, attachment1): (Affine3A
 
 /// Whether an instance is part of what is drawn: under one of the document's roots (a model's
 /// instances, a place's Workspace children), or anywhere in a place's Workspace (its Terrain too).
-pub(super) fn drawn(document: &Document, referent: Ref) -> bool {
+#[doc(hidden)]
+pub fn drawn(document: &Document, referent: Ref) -> bool {
 	let root = document.dom.root_ref();
 	let mut current = referent;
 	while let Some(instance) = document.dom.get_by_ref(current) {
@@ -167,7 +170,8 @@ pub(super) fn drawn(document: &Document, referent: Ref) -> bool {
 /// Folders two deep, a pivot moved at run time: 13 of 13 cases). Studio's captures of uploaded models
 /// had put them at the box's centre (vfx-attachment-model, vfx-model-frames), the pivot such a model
 /// gets without its WorldPivotData. 325 of one game's emitters in 7 effects sit on such attachments.
-pub(crate) fn world_cframe(document: &Document, referent: Ref) -> Option<Affine3A> {
+#[doc(hidden)]
+pub fn world_cframe(document: &Document, referent: Ref) -> Option<Affine3A> {
 	let attachment = document.dom.get_by_ref(referent)?;
 	if !props::is_a(attachment, "Attachment") {
 		return None;
@@ -179,7 +183,8 @@ pub(crate) fn world_cframe(document: &Document, referent: Ref) -> Option<Affine3
 /// The nearest part, model or attachment supplies the frame, even across Folders.
 /// A missing immediate parent leaves the endpoint unavailable. A Folder with no
 /// spatial ancestor uses the world. Playback converts recorded world poses in this same frame.
-pub(crate) fn parent_frame(document: &Document, parent: Ref) -> Option<Affine3A> {
+#[doc(hidden)]
+pub fn parent_frame(document: &Document, parent: Ref) -> Option<Affine3A> {
 	let mut current = parent;
 	let mut nearest = None;
 	let mut above = Vec::new();
@@ -210,7 +215,8 @@ pub(crate) fn parent_frame(document: &Document, parent: Ref) -> Option<Affine3A>
 }
 
 /// Reject malformed links back to a model or its mounting attachment.
-pub(super) fn primary_part(document: &Document, primary: Ref) -> Option<(&Instance, Affine3A)> {
+#[doc(hidden)]
+pub fn primary_part(document: &Document, primary: Ref) -> Option<(&Instance, Affine3A)> {
 	let part = document.dom.get_by_ref(primary)?;
 	if !props::is_a(part, "BasePart") {
 		return None;
@@ -220,7 +226,8 @@ pub(super) fn primary_part(document: &Document, primary: Ref) -> Option<(&Instan
 
 /// A model's pivot, as a Roblox client reads it: its PrimaryPart's CFrame times that part's
 /// PivotOffset, else its WorldPivotData, else the centre of the box its parts fill (world axes).
-pub(crate) fn model_pivot(document: &Document, model: Ref) -> Affine3A {
+#[doc(hidden)]
+pub fn model_pivot(document: &Document, model: Ref) -> Affine3A {
 	let Some(instance) = document.dom.get_by_ref(model) else {
 		return Affine3A::IDENTITY;
 	};
@@ -253,7 +260,8 @@ fn parts_box_center(document: &Document, referent: Ref) -> Vec3 {
 
 /// World-aligned part bounds shared with playback's historical model pivots.
 #[derive(Clone, Copy)]
-pub(super) struct PartsBox {
+#[doc(hidden)]
+pub struct PartsBox {
 	low: Vec3,
 	high: Vec3,
 }
@@ -265,7 +273,8 @@ impl Default for PartsBox {
 }
 
 impl PartsBox {
-	pub(super) fn add(&mut self, cframe: Affine3A, size: Vec3) {
+	#[doc(hidden)]
+	pub fn add(&mut self, cframe: Affine3A, size: Vec3) {
 		let half = size * 0.5;
 		for corner in 0..8 {
 			let sign = Vec3::new(if corner & 1 == 0 { -1.0 } else { 1.0 }, if corner & 2 == 0 { -1.0 } else { 1.0 }, if corner & 4 == 0 { -1.0 } else { 1.0 });
@@ -275,7 +284,8 @@ impl PartsBox {
 		}
 	}
 
-	pub(super) fn center(self) -> Vec3 {
+	#[doc(hidden)]
+	pub fn center(self) -> Vec3 {
 		if self.low.x > self.high.x { Vec3::ZERO } else { (self.low + self.high) * 0.5 }
 	}
 }

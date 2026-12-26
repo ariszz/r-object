@@ -26,8 +26,8 @@
 //! ([`job_queue`], [`CONTROL_QUEUE`]) are refused, not kept.
 
 pub mod client;
-pub mod http;
-pub mod token;
+pub use r_object_base::service::http;
+pub use r_object_base::service::token;
 mod warm;
 
 use std::collections::VecDeque;
@@ -46,19 +46,21 @@ use crate::output;
 use crate::render::Renderer;
 use crate::render::gpu::{Gpu, GpuAdapter};
 
+#[doc(hidden)]
+pub use r_object_base::service::in_base;
+#[doc(hidden)]
+pub use r_object_draw::service::in_draw;
+pub(crate) use in_base::GENERATION;
+pub use in_base::build_id;
+pub(crate) use in_draw::{RememberedGpu, remember_discrete_gpu, remembered_gpu, write_remembered_gpu};
+#[cfg(test)]
+pub(crate) use in_draw::REMEMBERED_GPU;
+
 /// The header of a job its client sent without asking `/health` first (the service a state dir records
 /// is sent its jobs unasked, `client::post`). A service that is leaving does not run such a job: it
 /// answers 503 with `"leaving": true`, and the client finds or starts the service that stays. A job
 /// sent after `/health` (another program's) it runs to its end, as before.
 pub(crate) const UNASKED: &str = "X-R-Object-Unasked";
-
-/// The header of a job naming the service its client means to send it to ([`generation_of`]): the
-/// build, process and start a state dir's record gave it. A service that is not that one answers 409
-/// with `"stale": true` before it runs anything of the job, and the client finds or starts the
-/// service of its build. A record outlives its service when the process is killed, and its port is the
-/// next listener's: another build's service, or another state dir's, then drew the job with its own
-/// rules and caches.
-pub(crate) const GENERATION: &str = "X-R-Object-Generation";
 
 /// What [`GENERATION`] carries for the service a record names.
 pub(crate) fn generation_of(build: &str, pid: u32, started: u64) -> String {
@@ -102,14 +104,6 @@ pub fn services_dir(state_dir: &Path) -> PathBuf {
 
 pub fn build_info_path(state_dir: &Path, build: &str) -> PathBuf {
 	services_dir(state_dir).join(format!("{build}.json"))
-}
-
-/// Identifies the running binary: version, size and modification time of the executable.
-pub fn build_id() -> String {
-	let exe = std::env::current_exe().ok();
-	let meta = exe.as_ref().and_then(|exe| std::fs::metadata(exe).ok());
-	let modified = meta.as_ref().and_then(|meta| meta.modified().ok()).and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map(|time| time.as_millis()).unwrap_or(0);
-	format!("{}-{}-{}", env!("CARGO_PKG_VERSION"), meta.map(|meta| meta.len()).unwrap_or(0), modified)
 }
 
 /// What a service is: its binary and the environment settings its pictures and counts depend on.
@@ -346,69 +340,6 @@ const RELIEVE_EVERY: Duration = Duration::from_secs(3);
 
 fn unix_now() -> u64 {
 	SystemTime::now().duration_since(UNIX_EPOCH).map(|time| time.as_secs()).unwrap_or(0)
-}
-
-/// The GPU a service of this state dir started on (`<state dir>/gpu.json`): its Vulkan adapter and the
-/// Vulkan loader's driver manifests of its vendor. The next service is started with only those
-/// drivers loaded (`VK_LOADER_DRIVERS_SELECT`, [`client`]): the loader otherwise starts every GPU's
-/// driver to list its devices, an integrated GPU's for 1.4-2.1 s of a 2.3-3.1 s start beside a
-/// discrete one (`examples/gpu_start.rs`, 2026-10-10; 0.5-1.1 s with the discrete GPU's alone).
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct RememberedGpu {
-	pub adapter: String,
-	pub drivers: String,
-	#[serde(default)]
-	pub fallback: bool,
-}
-
-/// Its file in a state dir (and the content store's, which a state dir without one starts from:
-/// output::read_state_file).
-pub(crate) const REMEMBERED_GPU: &str = "gpu.json";
-
-/// The GPU remembered for `state_dir` (else the content store's), if any.
-pub(crate) fn remembered_gpu(state_dir: &Path) -> Option<RememberedGpu> {
-	serde_json::from_slice(&output::read_state_file(state_dir, REMEMBERED_GPU)?).ok()
-}
-
-/// Remembers `gpu` for `state_dir` and the content store.
-pub(crate) fn write_remembered_gpu(state_dir: &Path, gpu: &RememberedGpu) {
-	if let Ok(text) = serde_json::to_string_pretty(gpu) {
-		let _ = output::write_state_file(state_dir, REMEMBERED_GPU, text.as_bytes());
-	}
-}
-
-/// The driver manifests of a vendor's Vulkan driver on Windows (NVIDIA's nv-vk64.json, AMD's
-/// amd-vulkan64.json, Intel's igvk64.json), as the loader's globs take them: a `*` only at the ends
-/// ("nv-vk*.json" matched nothing, "*nv-vk*" NVIDIA's alone).
-pub(crate) fn vendor_drivers(vendor: u32) -> Option<&'static str> {
-	match vendor {
-		0x10de => Some("*nv-vk*"),
-		0x1002 => Some("*amd-vulkan*"),
-		0x8086 => Some("*igvk*"),
-		_ => None,
-	}
-}
-
-/// Remembers a discrete Vulkan adapter for `state_dir` so future processes load only its driver
-/// manifest. Repairs legacy entries that recorded an empty `drivers` string without marking
-/// `fallback = true`, while respecting explicit filter-mismatch tombstones (`fallback = true`).
-pub(crate) fn remember_discrete_gpu(state_dir: &Path, adapter: &wgpu::AdapterInfo) {
-	if remembered_gpu(state_dir).is_some_and(|known| known.adapter == adapter.name && (!known.drivers.is_empty() || known.fallback)) {
-		return;
-	}
-	if adapter.backend == wgpu::Backend::Vulkan
-		&& adapter.device_type == wgpu::DeviceType::DiscreteGpu
-		&& let Some(drivers) = vendor_drivers(adapter.vendor)
-	{
-		write_remembered_gpu(
-			state_dir,
-			&RememberedGpu {
-				adapter: adapter.name.clone(),
-				drivers: drivers.into(),
-				fallback: false,
-			},
-		);
-	}
 }
 
 /// A service started with the remembered GPU's drivers alone (`R_OBJECT_VULKAN_ADAPTER` names the adapter

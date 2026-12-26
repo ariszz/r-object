@@ -17,13 +17,16 @@ thread_local! {
 /// The emitters a clip's thread plays and simulates itself: an attack's 500, some 3,000 particles, took
 /// 0.4 ms a frame on the pool's eight threads and no longer on the frame's own, the clip 0.55 core-seconds
 /// less of its 5.2.
-pub(crate) const CLIP_EMITTERS: usize = 2048;
+#[doc(hidden)]
+pub const CLIP_EMITTERS: usize = 2048;
 
 /// Marks the calling thread as one of a clip's until dropped.
-pub(crate) struct ClipThread(bool);
+#[doc(hidden)]
+pub struct ClipThread(bool);
 
 impl ClipThread {
-	pub(crate) fn enter() -> Self {
+	#[doc(hidden)]
+	pub fn enter() -> Self {
 		ClipThread(CLIP.replace(true))
 	}
 }
@@ -35,7 +38,8 @@ impl Drop for ClipThread {
 }
 
 /// Whether a loop of `items` goes to rayon's threads: from a clip's thread only when it has `least` or more.
-pub(crate) fn spread(items: usize, least: usize) -> bool {
+#[doc(hidden)]
+pub fn spread(items: usize, least: usize) -> bool {
 	items >= least || !CLIP.get()
 }
 

@@ -5,34 +5,60 @@
 //! and the environment (Lighting, Sky, Atmosphere, post effects). Asset URIs stay unresolved here;
 //! the renderer fetches and decodes them through its caches.
 
-pub(crate) mod adornments;
+#[doc(hidden)]
+pub mod adornments;
 pub mod bones;
 pub mod beams;
 pub mod build;
 pub mod character;
 pub mod chrome;
 pub mod collision;
-pub(crate) mod constraints;
-#[cfg(test)]
-mod docs_light_tests;
-#[cfg(test)]
-mod documented_tests;
+#[doc(hidden)]
+pub mod constraints;
 pub mod environment;
-pub mod extract;
+pub mod extract {
+    #[doc(hidden)]
+    pub mod in_scene;
+    /// `Enum.MeshType` values
+    pub mod mesh_type;
+    #[allow(unused_imports)]
+    pub(crate) use crate::scene::load::Document;
+    #[allow(unused_imports)]
+    pub(crate) use crate::scene::extract::in_scene::{current_seed, walk_stops};
+    #[allow(unused_imports)]
+    pub(crate) use crate::scene::props;
+}
 pub mod follow;
-pub mod guis;
-pub mod legacy;
-pub mod live;
+pub mod guis {
+    #[doc(hidden)]
+    pub mod in_scene;
+    #[allow(unused_imports)]
+    pub(crate) use crate::scene::guis::in_scene::{Gui, SkippedGui};
+    #[allow(unused_imports)]
+    pub(crate) use crate::scene::{Scene, props};
+}
+pub mod legacy {
+    #[doc(hidden)]
+    pub mod in_scene;
+}
 pub mod load;
-pub(crate) mod nonfinite;
+#[doc(hidden)]
+pub mod nonfinite;
 pub mod particles;
-pub mod playback;
+pub mod playback {
+    #[doc(hidden)]
+    pub mod in_scene;
+    #[allow(unused_imports)]
+    pub(crate) use crate::scene::playback::in_scene::{Birth, Births, Change, resolve};
+    #[allow(unused_imports)]
+    pub(crate) use crate::scene::load::Document;
+    #[allow(unused_imports)]
+    pub(crate) use anyhow::bail;
+}
 pub mod terrain;
 pub mod camera;
 pub mod props;
-pub mod session;
 pub mod trails;
-pub mod typed_delta;
 
 use std::sync::Arc;
 
@@ -43,7 +69,6 @@ pub use bones::Skeleton;
 pub use beams::Beam;
 pub use environment::Environment;
 pub use particles::ParticleEmitter;
-pub use playback::Playback;
 pub use trails::Trail;
 
 /// Parts up to this Transparency draw as opaque ones, ambient occlusion included (ao-transparency:
@@ -95,7 +120,8 @@ pub const NO_SUN_SHADOW_MAPS: &str = "RObjectNoSunShadowMaps";
 /// can update GPU scene data in O(dirty) without holding strong `Arc<Part>` clones (letting `KeptWalk`
 /// mutate `Part` and `Skeleton` in place with zero heap allocations).
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LivePartEdit {
+#[doc(hidden)]
+pub struct LivePartEdit {
 	pub cframe: bool,
 	pub tiling: bool,
 	pub transparency: bool,
@@ -109,7 +135,8 @@ pub(crate) struct LivePartEdit {
 
 /// Frame-level incremental part delta attached to a `KeptWalk`-owned [`Scene`].
 #[derive(Clone, Debug, Default)]
-pub(crate) struct LiveSceneEdits {
+#[doc(hidden)]
+pub struct LiveSceneEdits {
 	pub walk_id: u64,
 	pub generation: u64,
 	pub resized: bool,
@@ -127,7 +154,7 @@ pub(crate) struct LiveSceneEdits {
 /// `KeptWalk` can take the `LiveSceneEdits` fast path.
 #[doc(hidden)]
 #[derive(Default)]
-pub struct SceneLiveEdits(pub(crate) Option<LiveSceneEdits>);
+pub struct SceneLiveEdits(#[doc(hidden)] pub Option<LiveSceneEdits>);
 
 impl Clone for SceneLiveEdits {
 	fn clone(&self) -> Self {
@@ -241,7 +268,8 @@ impl Scene {
 
 	/// Gives the Sky in each ViewportFrame the SkyboxOrientation of Lighting's Sky, none without one
 	/// (https://create.roblox.com/docs/environment/skybox#orientation). Only a frame whose angle differs is copied.
-	pub(crate) fn turn_viewport_skies(&mut self) {
+	#[doc(hidden)]
+	pub fn turn_viewport_skies(&mut self) {
 		let angle = self.environment.sky.as_ref().map_or(Vec3::ZERO, |sky| sky.skybox_orientation);
 		for viewport in self.guis.iter_mut().flat_map(|gui| gui.viewports.iter_mut()) {
 			if viewport.scene.environment.sky.as_ref().is_none_or(|sky| sky.skybox_orientation == angle) {
@@ -257,12 +285,14 @@ impl Scene {
 
 	/// Whether the scene holds what a ViewportFrame leaves out (local lights, Highlights and the Glass
 	/// they keep, GUIs, particles, beams, trails).
-	pub(crate) fn has_more_than_parts(&self) -> bool {
+	#[doc(hidden)]
+	pub fn has_more_than_parts(&self) -> bool {
 		!(self.lights.is_empty() && self.highlights.is_empty() && self.kept_glass.is_empty() && self.guis.is_empty() && self.particles.is_empty() && self.beams.is_empty() && self.trails.is_empty())
 	}
 
 	/// Leaves out what a ViewportFrame does not draw ([`Scene::has_more_than_parts`]).
-	pub(crate) fn keep_parts_only(&mut self) {
+	#[doc(hidden)]
+	pub fn keep_parts_only(&mut self) {
 		self.lights.clear();
 		self.highlights.clear();
 		self.kept_glass.clear();
@@ -623,7 +653,7 @@ pub struct SurfaceAppearance {
 }
 
 /// One as `extract` reads it with no property set.
-#[cfg(test)]
+#[doc(hidden)]
 impl Default for SurfaceAppearance {
 	fn default() -> Self {
 		Self { color_map: None, normal_map: None, metalness_map: None, roughness_map: None, texture_pack: None, alpha_mode: 0, color: Vec3::ONE, emissive_mask: None, pixelated: false, emissive_strength: 1.0, emissive_tint: Vec3::ONE }

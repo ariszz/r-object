@@ -2,17 +2,14 @@
 //! built on the CPU for every view (FaceCamera depends on the camera) and drawn with the beams'
 //! pipeline and shading into the √-space scene target.
 
-use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::Arc;
 
 use glam::Vec3;
 
 use super::beams::{BEAM_RADIANCE, BeamVertex};
-use super::camera::Camera;
-use super::resources::TextureUse;
 use crate::scene::particles::{color_at, number_at};
-use crate::scene::{Scene, Trail};
+use crate::scene::Trail;
+
 
 /// How many evenly spaced values a trail's Color, Transparency and WidthScale are sampled into over
 /// a point's life, as beams and particles do.
@@ -20,7 +17,8 @@ const SEQUENCE_SAMPLES: usize = 32;
 
 /// A view's trail geometry: one vertex buffer, each trail's vertex range and the point it sorts by.
 pub struct ViewTrails {
-	buffer: Option<wgpu::Buffer>,
+	#[doc(hidden)]
+	pub buffer: Option<wgpu::Buffer>,
 	pub draws: Vec<TrailDraw>,
 	/// The box where its trails with LightInfluence read the lights' voxels (render::voxel_field).
 	pub lit: Option<(Vec3, Vec3)>,
@@ -35,75 +33,6 @@ pub struct TrailDraw {
 	pub adds: bool,
 	pub over: bool,
 	pub screen: [f32; 4],
-}
-
-impl super::Renderer {
-	/// Each trail's texture bind group: white without a texture and where it cannot be loaded, as beams.
-	pub(super) fn trail_textures_with(&self, scene: &Scene, preloaded: &HashMap<String, Arc<super::resources::GpuTexture>>, missing: &mut Vec<String>) -> Vec<Option<Arc<wgpu::BindGroup>>> {
-		let mut groups: HashMap<Option<String>, Option<Arc<wgpu::BindGroup>>> = HashMap::new();
-		scene
-			.trails
-			.iter()
-			.map(|trail| {
-				groups
-					.entry(trail.texture.clone())
-					.or_insert_with(|| {
-						let texture = match trail.texture.as_ref().map(|uri| {
-							let key = uri.to_string();
-							match preloaded.get(&key) {
-								Some(tex) => Ok(tex.clone()),
-								None => self.effect_image(&key, TextureUse::Color),
-							}
-						}) {
-							None => None,
-							Some(Ok(texture)) => {
-								// one drawn in place of another: drawn, and reported
-								missing.extend(texture.stand_in.as_deref().map(|why| format!("{}: {why}", trail.path)));
-								Some(texture)
-							}
-							Some(Err(error)) => {
-								if !error.is::<super::streaming::Pending>() {
-									missing.push(format!("{}: {error:#} (drawn without its texture)", trail.path));
-								}
-								None
-							}
-						};
-						let view = texture.as_ref().map_or_else(|| self.defaults.white.view.clone(), |texture| texture.view());
-						Some(Arc::new(self.beams.texture_group(&self.gpu.device, &view)))
-					})
-					.clone()
-			})
-			.collect()
-	}
-
-	/// The trails' triangles seen from `camera`.
-	pub(super) fn trail_geometry(&self, scene: &Scene, camera: &Camera, aspect: f32, lease: &super::reuse::Lease) -> ViewTrails {
-		let view_proj = camera.view_projection(aspect);
-		let mut vertices = Vec::new();
-		let mut draws = Vec::new();
-		for (index, trail) in scene.trails.iter().enumerate() {
-			let start = vertices.len() as u32;
-			if let Some(center) = triangles(trail, camera.eye, &mut vertices)
-				&& vertices.len() as u32 > start
-			{
-				let screen = super::particles::clip_box(vertices[start as usize..].iter().map(|vertex| Vec3::from(vertex.position)), &view_proj);
-				draws.push(TrailDraw { trail: index, vertices: start..vertices.len() as u32, center, adds: trail.light_emission > 0.0, over: trail.light_emission < 1.0, screen });
-			}
-		}
-		let buffer = (!vertices.is_empty()).then(|| lease.buffer("trails", wgpu::BufferUsages::VERTEX, bytemuck::cast_slice(&vertices)));
-		ViewTrails { buffer, draws, lit: super::beams::lit_bounds(&vertices) }
-	}
-
-	/// Draws one trail of `view` into the main pass (the frame bind group is set).
-	pub(super) fn draw_trail(&self, pass: &mut wgpu::RenderPass<'_>, view: &ViewTrails, draw: &TrailDraw, groups: &[Option<Arc<wgpu::BindGroup>>], samples: u32) {
-		let (Some(buffer), Some(group)) = (&view.buffer, &groups[draw.trail]) else {
-			return;
-		};
-		pass.set_pipeline(self.beams.pipeline(samples));
-		pass.set_vertex_buffer(0, buffer.slice(..));
-		pass.set_bind_group(1, group.as_ref(), &[]);
-		pass.draw(draw.vertices.clone(), 0..1);
-	}
 }
 
 /// A sequence resampled into [`SEQUENCE_SAMPLES`] values, taken at `f` (0..1), linear in between.

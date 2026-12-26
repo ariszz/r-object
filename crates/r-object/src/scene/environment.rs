@@ -178,7 +178,8 @@ pub(crate) fn migrate_compatibility(dom: &mut rbx_dom_weak::WeakDom, lighting: r
 /// float32 rounding, https://devforum.roblox.com/t/compatibility-lighting-brightness-is-not-migrated-correctly-when-opening-a-place-file-in-studio/4715913/2): clamped to 0-5, from 0.5 up 3.135266 + (0.5605744 - 3.135266) / (1 + (b / 92.74922)^3.400255)^3365850,
 /// below it b x 1.44611366946, in float32 throughout (`1 + ...` rounded before the outer power, which is what makes 1 come out
 /// 1.98125: in double it would be 1.84).
-pub(crate) fn compatibility_brightness(brightness: f32) -> f32 {
+#[doc(hidden)]
+pub fn compatibility_brightness(brightness: f32) -> f32 {
 	let b = brightness.clamp(0.0, 5.0);
 	if b >= 0.5 {
 		let inner: f32 = 1.0 + (b / 92.749_22_f32).powf(3.400_255);
@@ -449,7 +450,8 @@ impl Environment {
 	}
 
 	/// Applies the post effects of the current camera, which work there as in Lighting; a ColorGradingEffect works in Lighting alone.
-	pub(crate) fn apply_camera(&mut self, dom: &WeakDom, camera: &Instance) {
+	#[doc(hidden)]
+	pub fn apply_camera(&mut self, dom: &WeakDom, camera: &Instance) {
 		for child in camera.children().iter().filter_map(|&child| dom.get_by_ref(child)) {
 			if props::is_a(child, "PostEffect") && child.class != "ColorGradingEffect" {
 				self.apply_child(child);
@@ -458,7 +460,8 @@ impl Environment {
 	}
 
 	/// The Sky a ViewportFrame holds, turned as Lighting's Sky is: a frame has no SkyboxOrientation of its own.
-	pub(crate) fn viewport_sky(document: &super::load::Document, frame: &Instance) -> Option<Sky> {
+	#[doc(hidden)]
+	pub fn viewport_sky(document: &super::load::Document, frame: &Instance) -> Option<Sky> {
 		let sky = Self::from_lighting(&document.dom, frame).sky?;
 		let lighting = document.lighting.and_then(|lighting| document.dom.get_by_ref(lighting));
 		let global = lighting.and_then(|lighting| Self::from_lighting(&document.dom, lighting).sky);

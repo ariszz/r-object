@@ -83,7 +83,7 @@ pub const SKIPPED_COLOR_LEVEL: f32 = 0.975;
 /// What an image's white reflects, of a white part's (shaders/common.wgsl TEXTURE_ALBEDO_SCALE).
 pub const TEXTURE_ALBEDO: f32 = 0.977;
 /// The same of a material's or SurfaceAppearance's colour map (shaders/common.wgsl MAP_ALBEDO_SCALE).
-#[cfg(test)]
+#[doc(hidden)]
 pub const MAP_ALBEDO: f32 = 0.977;
 
 /// How a Decal or Texture without maps of its own shines, by its part's `Enum.Material` and whether the place has the 2022

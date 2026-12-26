@@ -67,7 +67,7 @@ export const DOC_TESTS = [
 	['render::docs_lighting_tests', 'render/docs_lighting_tests.rs', 'lighting'],
 	['render::docs_post_tests', 'render/docs_post_tests.rs', 'post'],
 	['render::docs_sky_tests', 'render/docs_sky_tests.rs', 'sky'],
-	['scene::terrain::tests', 'scene/terrain_tests.rs', 'terrain'],
+	['scene::terrain::tests', 'scene/terrain/tests.rs', 'terrain'],
 	['render::gaps_tests', 'render/gaps_tests.rs', 'world-gui'],
 	['render::local_light_tests', 'render/local_light_tests.rs', 'lights'],
 	['render::vfx_docs_tests', 'render/vfx_docs_tests.rs', 'vfx'],

@@ -159,12 +159,14 @@ fn code(root: &Path, sources: &[PathBuf], crates: &BTreeMap<String, String>, man
 }
 
 fn main() {
-	let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+	// The crates of r-object's library that read what this says have it as their script too: the package is the folder beside theirs
+	let here = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+	let root = if here.ends_with("r-object") { here.clone() } else { here.join("../r-object") };
 	let workspace = root.join("../..");
 	let lock_file = workspace.join("Cargo.lock");
 	let manifests = [workspace.join("Cargo.toml"), root.join("Cargo.toml"), root.join("../r-object-image/Cargo.toml"), root.join("../r-object-mesh/Cargo.toml"), root.join("../r-object-assets/Cargo.toml")];
 	for manifest in manifests.iter().chain([&lock_file]) {
-		rerun(&root, manifest);
+		rerun(&here, manifest);
 	}
 	let read = |path: &Path| std::fs::read_to_string(path).unwrap_or_default();
 	let packages = lock_packages(&read(&lock_file));
@@ -172,8 +174,8 @@ fn main() {
 	let image = [root.join("../r-object-image/src"), root.join("../r-object-image/Cargo.toml")];
 	// the files beside r-object-image's, relative to this crate; tests/texture_code.rs reads this list and
 	// fails when one of them uses code it leaves out
-	let making = ["src/render/texels.rs"];
-	let texels = code(&root, &[&image[..], &making.map(|file| root.join(file))].concat(), &image_crates, &manifests);
+	let making = ["src/render/texels.rs", "src/render/texels/in_render.rs"];
+	let texels = code(&here, &[&image[..], &making.map(|file| root.join(file))].concat(), &image_crates, &manifests);
 	println!("cargo:rustc-env=R_OBJECT_TEXTURE_CODE={texels:016x}");
 	println!("cargo:rustc-env=R_OBJECT_TEXTURE_SOURCES={}", making.join(";"));
 	let hashed: BTreeSet<&str> = image_crates.keys().filter_map(|key| key.split(' ').next()).collect();
@@ -182,7 +184,7 @@ fn main() {
 	// pieces' compression (zstd)
 	let mut gui_crates = image_crates.clone();
 	gui_crates.extend(closure(&packages, "r-object", &BTreeSet::from(["zstd".to_string()])));
-	let gui = code(&root, &[&image[..], &["gui_files.rs", "gui_fit.rs", "gui_letters.rs"].map(|file| root.join("src/render").join(file))].concat(), &gui_crates, &manifests);
+	let gui = code(&here, &[&image[..], &["gui_files.rs", "gui_fit.rs", "gui_letters.rs"].map(|file| root.join("src/render").join(file))].concat(), &gui_crates, &manifests);
 	println!("cargo:rustc-env=R_OBJECT_GUI_CODE={gui:016x}");
 
 	println!("cargo::rustc-check-cfg=cfg(r_object_x264)");
@@ -192,11 +194,14 @@ fn main() {
 		let named = std::env::var_os("R_OBJECT_X264_LIB_DIR").filter(|dir| !dir.is_empty()).map(PathBuf::from);
 		let x264 = named.expect("the x264 feature links ror_x264.lib: build it with `python vendor/x264/build.py <x264 checkout> <nasm.exe> <folder>` and set R_OBJECT_X264_LIB_DIR to that folder (docs/building.md)");
 		let lib = x264.join("ror_x264.lib");
-		rerun(&root, &lib);
+		rerun(&here, &lib);
 		assert!(lib.is_file(), "R_OBJECT_X264_LIB_DIR: {} holds no ror_x264.lib (vendor/x264/build.py builds it)", x264.display());
 		if lib.is_file() {
-			println!("cargo:rustc-link-search=native={}", x264.display());
-			println!("cargo:rustc-link-lib=static=ror_x264");
+			// (the crate that calls it links it, once)
+			if here.ends_with("r-object-base") {
+				println!("cargo:rustc-link-search=native={}", x264.display());
+				println!("cargo:rustc-link-lib=static=ror_x264");
+			}
 			println!("cargo:rustc-cfg=r_object_x264");
 		}
 	}

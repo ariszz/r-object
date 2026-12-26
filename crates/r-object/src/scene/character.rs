@@ -250,7 +250,8 @@ pub(super) fn asset_names(name: &str) -> Option<ContentNames> {
 
 /// A CharacterMesh asset: its Content property, or its int64 asset id (MeshId, BaseTextureId and OverlayTextureId are int64
 /// on the class page; 0 is none).
-pub(super) fn character_mesh_asset(instance: &Instance, ContentNames { content, legacy: id }: ContentNames) -> Option<String> {
+#[doc(hidden)]
+pub fn character_mesh_asset(instance: &Instance, ContentNames { content, legacy: id }: ContentNames) -> Option<String> {
 	props::content(instance, &[content]).or_else(|| match instance.properties.get(&rbx_dom_weak::ustr(id))? {
 		rbx_dom_weak::types::Variant::Int64(number) if *number > 0 => Some(format!("rbxassetid://{number}")),
 		rbx_dom_weak::types::Variant::Int32(number) if *number > 0 => Some(format!("rbxassetid://{number}")),

@@ -10,7 +10,8 @@ use super::props;
 
 /// A number as a playback writes it: JSON's own, or `"nan"`, `"inf"` and `"-inf"` for what JSON
 /// has no number for.
-pub(crate) fn number(value: &Value) -> Option<f64> {
+#[doc(hidden)]
+pub fn number(value: &Value) -> Option<f64> {
 	match value {
 		Value::Number(number) => number.as_f64(),
 		Value::String(text) => word(text),
@@ -18,7 +19,8 @@ pub(crate) fn number(value: &Value) -> Option<f64> {
 	}
 }
 
-pub(crate) fn word(text: &str) -> Option<f64> {
+#[doc(hidden)]
+pub fn word(text: &str) -> Option<f64> {
 	match text {
 		"nan" => Some(f64::NAN),
 		"inf" => Some(f64::INFINITY),
@@ -28,7 +30,8 @@ pub(crate) fn word(text: &str) -> Option<f64> {
 }
 
 /// [`number`]'s inverse (`json!` makes a NaN or an infinity `null`).
-pub(crate) fn json(number: f64) -> Value {
+#[doc(hidden)]
+pub fn json(number: f64) -> Value {
 	if number.is_finite() {
 		serde_json::json!(number)
 	} else if number.is_nan() {
@@ -52,7 +55,8 @@ fn spelled(value: &Value) -> bool {
 
 /// An infinite field of view as Roblox's setter clamps it (to 1..120). A NaN stays one: a written
 /// NaN is ignored, so what reads it holds the value before.
-pub(crate) fn field_of_view(fov: f32) -> f32 {
+#[doc(hidden)]
+pub fn field_of_view(fov: f32) -> f32 {
 	match fov {
 		f32::INFINITY => 120.0,
 		f32::NEG_INFINITY => 1.0,
@@ -61,11 +65,13 @@ pub(crate) fn field_of_view(fov: f32) -> f32 {
 }
 
 /// Roblox limits the property on an instance. Renderer camera keys keep their finite values.
-pub(crate) fn instance_field_of_view(fov: f32) -> f32 {
+#[doc(hidden)]
+pub fn instance_field_of_view(fov: f32) -> f32 {
 	fov.clamp(1.0, 120.0)
 }
 
-pub(super) fn is_field_of_view(property: &str) -> bool {
+#[doc(hidden)]
+pub fn is_field_of_view(property: &str) -> bool {
 	matches!(property, "FieldOfView" | "CameraFieldOfView")
 }
 
@@ -73,7 +79,8 @@ pub(super) fn is_field_of_view(property: &str) -> bool {
 /// left as it was. Only GUI objects and their modifiers draw a NaN or an infinity here; a field of
 /// view is clamped as Roblox clamps it (a NaN left as it was); elsewhere (the 3D scene) the property keeps the value it
 /// had. Text that reads "nan" stays text.
-pub(crate) fn taken(instance: Option<&Instance>, property: &str, value: &Value) -> Option<Value> {
+#[doc(hidden)]
+pub fn taken(instance: Option<&Instance>, property: &str, value: &Value) -> Option<Value> {
 	if !(spelled(value) || value.is_number() && is_field_of_view(property)) {
 		return Some(value.clone());
 	}
@@ -93,7 +100,8 @@ pub(crate) fn taken(instance: Option<&Instance>, property: &str, value: &Value) 
 }
 
 /// Whether a value holds a NaN or an infinity.
-pub(crate) fn holds(value: &Variant) -> bool {
+#[doc(hidden)]
+pub fn holds(value: &Variant) -> bool {
 	let udim = |value: &UDim| !value.scale.is_finite();
 	match value {
 		Variant::Float32(value) => !value.is_finite(),
@@ -110,7 +118,8 @@ pub(crate) fn holds(value: &Variant) -> bool {
 
 /// Whether a property of a GUI instance holds one that changes what is drawn: a UISizeConstraint's
 /// MaxSize is infinite as it is made.
-pub(crate) fn matters(class: &str, property: &str, value: &Variant) -> bool {
+#[doc(hidden)]
+pub fn matters(class: &str, property: &str, value: &Variant) -> bool {
 	holds(value) && !(class == "UISizeConstraint" && property == "MaxSize" && matches!(value, Variant::Vector2(size) if !size.x.is_nan() && !size.y.is_nan() && size.x > 0.0 && size.y > 0.0))
 }
 
@@ -179,7 +188,8 @@ fn udim_of(instance: &Instance, property: &str) -> UDim {
 
 /// Rewrites a GUI's own copy (`root` and everything under it) so that finite values draw what a
 /// Roblox client draws with the NaNs and infinities it holds. Whether it held any.
-pub(crate) fn sanitize_gui(dom: &mut WeakDom, root: Ref) -> bool {
+#[doc(hidden)]
+pub fn sanitize_gui(dom: &mut WeakDom, root: Ref) -> bool {
 	let mut found: Vec<Ref> = Vec::new();
 	let mut stack = vec![root];
 	while let Some(referent) = stack.pop() {

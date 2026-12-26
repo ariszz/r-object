@@ -6,7 +6,66 @@
 //! (other agents wait for it).
 
 #[cfg(windows)]
-pub mod calibrate;
+pub mod calibrate {
+    pub use r_object_calibrate::studio::calibrate::*;
+    #[doc(hidden)]
+    pub mod attacks;
+    pub mod exposure;
+    pub mod guis {
+        pub use r_object_calibrate::studio::calibrate::guis::*;
+        #[doc(hidden)]
+        pub mod in_compare;
+        #[allow(unused_imports)]
+        pub(crate) use r_object_scene::render::camera::CameraSpec;
+        #[allow(unused_imports)]
+        pub(crate) use r_object_calibrate_scenes::studio::calibrate::in_calibrate_scenes::{Experiment, Run};
+    }
+    #[doc(hidden)]
+    pub mod in_compare;
+    pub mod particles {
+        pub use r_object_calibrate_scenes::studio::calibrate::particles::*;
+        #[doc(hidden)]
+        pub mod in_compare;
+        pub use crate::studio::calibrate::particles::in_compare::{particle_model, particle_view};
+        #[allow(unused_imports)]
+        pub(crate) use r_object_scene::render::camera::CameraSpec;
+        #[allow(unused_imports)]
+        pub(crate) use r_object_scene::scene::environment::Environment;
+        #[allow(unused_imports)]
+        pub(crate) use r_object_calibrate_scenes::studio::calibrate::in_calibrate_scenes::{Experiment, Run, dark};
+        #[allow(unused_imports)]
+        pub(crate) use r_object_scene::scene::build::PartSpec;
+    }
+    #[doc(hidden)]
+    pub mod sweep;
+    pub mod timeline {
+        pub use r_object_calibrate_scenes::studio::calibrate::timeline::*;
+        #[doc(hidden)]
+        pub mod in_compare;
+        pub(crate) use crate::studio::calibrate::timeline::in_compare::capture;
+        pub use crate::studio::calibrate::timeline::in_compare::scene;
+        #[allow(unused_imports)]
+        pub(crate) use r_object_scene::render::camera::Camera;
+        #[allow(unused_imports)]
+        pub(crate) use r_object_scene::scene::load::Document;
+        #[allow(unused_imports)]
+        pub(crate) use anyhow::bail;
+    }
+    pub(crate) use crate::studio::calibrate::in_compare::project;
+    pub use crate::studio::calibrate::in_compare::{run, experiment, cap_terms};
+    #[allow(unused_imports)]
+    pub(crate) use r_object_scene::render::camera::CameraSpec;
+    #[allow(unused_imports)]
+    pub(crate) use r_object_scene::scene::environment::Environment;
+    #[allow(unused_imports)]
+    pub(crate) use r_object_scene::scene::build::PartSpec;
+    #[allow(unused_imports)]
+    pub(crate) use anyhow::bail;
+    #[allow(unused_imports)]
+    pub(crate) use r_object_calibrate_scenes::studio::calibrate::in_calibrate_scenes::{captured_view, dark, from_document};
+    #[allow(unused_imports)]
+    pub(crate) use crate::{output, scene};
+}
 #[cfg(windows)]
 pub mod capture;
 pub mod compare;

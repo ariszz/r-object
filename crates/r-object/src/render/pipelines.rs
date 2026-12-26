@@ -16,18 +16,25 @@ pub const SUN_MOMENTS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16F
 pub const POINT_MOMENTS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub const OUTPUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
-pub(super) const COMMON: &str = include_str!("../../shaders/common.wgsl");
+#[doc(hidden)]
+pub const COMMON: &str = include_str!("../../shaders/common.wgsl");
 const MESH_BOUND: &str = include_str!("../../shaders/mesh_bound.wgsl");
 const MESH_BINDLESS: &str = include_str!("../../shaders/mesh_bindless.wgsl");
 const MESH: &str = include_str!("../../shaders/mesh.wgsl");
 /// The lights' voxels read from the view's field (render::voxel_field), for particles, beams and trails,
 /// and surfaces under LightingStyle Soft
-pub(super) const VOXEL_READ: &str = include_str!("../../shaders/voxel_read.wgsl");
-pub(super) const SHADOW: &str = include_str!("../../shaders/shadow.wgsl");
-pub(super) const LIGHTS: &str = include_str!("../../shaders/lights.wgsl");
-const SHADOW_BLUR: &str = include_str!("../../shaders/shadow_blur.wgsl");
-const POINT_SHADOW_MOMENTS: &str = include_str!("../../shaders/point_shadow_moments.wgsl");
-pub(crate) const FULLSCREEN: &str = include_str!("../../shaders/fullscreen.wgsl");
+#[doc(hidden)]
+pub const VOXEL_READ: &str = include_str!("../../shaders/voxel_read.wgsl");
+#[doc(hidden)]
+pub const SHADOW: &str = include_str!("../../shaders/shadow.wgsl");
+#[doc(hidden)]
+pub const LIGHTS: &str = include_str!("../../shaders/lights.wgsl");
+#[doc(hidden)]
+pub const SHADOW_BLUR: &str = include_str!("../../shaders/shadow_blur.wgsl");
+#[doc(hidden)]
+pub const POINT_SHADOW_MOMENTS: &str = include_str!("../../shaders/point_shadow_moments.wgsl");
+#[doc(hidden)]
+pub const FULLSCREEN: &str = include_str!("../../shaders/fullscreen.wgsl");
 const SKY: &str = include_str!("../../shaders/sky.wgsl");
 /// Terrain Clouds' generic model, which the sky pass draws (render::clouds)
 const CLOUDS: &str = include_str!("../../shaders/clouds.wgsl");
@@ -42,7 +49,8 @@ pub const OPAQUE_SHARE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unor
 /// Load a WGSL shader from `$R_OBJECT_SHADER_DIR/<name>` when set, falling back to `embedded`.
 /// Lets WGSL edits take effect without rebuilding the binary; the folder is checked against the build's shaders before
 /// a device starts (render::shader_dir).
-pub(crate) fn shader_source(name: &str, embedded: &'static str) -> std::borrow::Cow<'static, str> {
+#[doc(hidden)]
+pub fn shader_source(name: &str, embedded: &'static str) -> std::borrow::Cow<'static, str> {
 	if let Some(dir) = super::shader_dir::dir() {
 		let path = dir.join(name);
 		match std::fs::read_to_string(&path) {
@@ -150,11 +158,13 @@ pub enum Key {
 
 impl Key {
 	/// How many there are ([`Key::index`]).
-	const COUNT: usize = 94;
+	#[doc(hidden)]
+	pub const COUNT: usize = 94;
 
 	/// With a sample count the pipelines are made for: one [`SAMPLE_COUNTS`] lacks draws with the
 	/// first's.
-	fn listed(self) -> Self {
+	#[doc(hidden)]
+	pub fn listed(self) -> Self {
 		let listed = |samples: u32| if SAMPLE_COUNTS.contains(&samples) { samples } else { SAMPLE_COUNTS[0] };
 		match self {
 			Key::Opaque(samples, double_sided) => Key::Opaque(listed(samples), double_sided),
@@ -174,7 +184,8 @@ impl Key {
 	}
 
 	/// Its place among the pipelines kept (a [`Key::listed`] one's).
-	fn index(self) -> usize {
+	#[doc(hidden)]
+	pub fn index(self) -> usize {
 		let sample = |samples: u32| SAMPLE_COUNTS.iter().position(|&count| count == samples).unwrap_or(0);
 		// 1 and 4 samples where they always were, 2 (graphics quality level 17) after the rest
 		let family = |first: usize, two: usize, samples: u32, flag: bool| match sample(samples) {
@@ -229,7 +240,7 @@ impl Key {
 	}
 
 	/// Every key.
-	#[cfg(test)]
+	#[doc(hidden)]
 	pub fn all() -> Vec<Key> {
 		let mut keys = vec![
 			Key::SunDepth,
@@ -306,11 +317,13 @@ impl Maker {
 /// save the driver's cache without it, and its own views find nothing new to save). `R_OBJECT_PROFILE`:
 /// says then which it was and what its making took, so a run shows the pipelines it makes and what
 /// each costs (a software adapter's, and DX12's on any GPU, compile their shaders in every process).
-pub(super) fn making<'a>(made: &'a AtomicU64, label: &'a dyn std::fmt::Debug) -> Making<'a> {
+#[doc(hidden)]
+pub fn making<'a>(made: &'a AtomicU64, label: &'a dyn std::fmt::Debug) -> Making<'a> {
 	Making { made, profile: std::env::var_os("R_OBJECT_PROFILE").is_some().then(|| (label, std::time::Instant::now())) }
 }
 
-pub(super) struct Making<'a> {
+#[doc(hidden)]
+pub struct Making<'a> {
 	made: &'a AtomicU64,
 	profile: Option<(&'a dyn std::fmt::Debug, std::time::Instant)>,
 }
@@ -338,7 +351,7 @@ impl<T> Lazy<T> {
 	}
 
 	/// Whether a view drew one of the kind already.
-	#[cfg(test)]
+	#[doc(hidden)]
 	pub fn is_made(&self) -> bool {
 		self.made.get().is_some()
 	}
@@ -815,7 +828,7 @@ impl Pipelines {
 	}
 
 	/// The keys something drew with already.
-	#[cfg(test)]
+	#[doc(hidden)]
 	pub fn made_keys(&self) -> Vec<Key> {
 		Key::all().into_iter().filter(|key| self.is_made(*key)).collect()
 	}
@@ -1023,8 +1036,8 @@ impl Pipelines {
 		})
 	}
 
-	#[cfg(test)]
-	pub(super) fn ao_depth_check(&self) -> wgpu::RenderPipeline {
+	#[doc(hidden)]
+	pub fn ao_depth_check(&self) -> wgpu::RenderPipeline {
 		self.mesh_pipeline_compare("vs_main", &[Vertex::layout()], AO_SAMPLES, "fs_cutout_depth", None, None, false, wgpu::ColorWrites::ALL, wgpu::CompareFunction::Equal)
 	}
 
@@ -1368,7 +1381,8 @@ impl Pipelines {
 
 	/// Fallback fragment passes for the local lights' shadow moments when `POINT_MOMENTS_FORMAT` cannot
 	/// be bound as a storage texture: [rows, columns, empty].
-	pub(super) fn point_shadow_blur(&self, _device: &wgpu::Device) -> &[wgpu::RenderPipeline; 3] {
+	#[doc(hidden)]
+	pub fn point_shadow_blur(&self, _device: &wgpu::Device) -> &[wgpu::RenderPipeline; 3] {
 		self.point_shadow_blur.get_or_init(|| {
 			let _making = making(&self.made, &"point shadow blur");
 			[
@@ -1382,7 +1396,8 @@ impl Pipelines {
 	/// A live view's kept local-light faces (render::kept_shadows): [a face's depth put back from its static
 	/// casters' (`fs_kept_depth`, the bind group of `depth_layers_layout` binding those as its depth
 	/// array), the face cleared to depth 1 (binding nothing)], each over whatever the face held, under the pass's scissor.
-	pub(super) fn kept_light_depth(&self, device: &wgpu::Device) -> &[wgpu::RenderPipeline; 2] {
+	#[doc(hidden)]
+	pub fn kept_light_depth(&self, device: &wgpu::Device) -> &[wgpu::RenderPipeline; 2] {
 		self.kept_light_depth.get_or_init(|| {
 			let _making = making(&self.made, &"kept light depth");
 			let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("kept light depth"), bind_group_layouts: &[&self.depth_layers_layout], push_constant_ranges: &[] });
@@ -1407,7 +1422,8 @@ impl Pipelines {
 	}
 
 	/// Fused compute passes for the local lights' shadow moments (`point_shadow_moments.wgsl`).
-	pub(super) fn point_shadow_moments(&self, device: &wgpu::Device) -> &PointMomentsPipelines {
+	#[doc(hidden)]
+	pub fn point_shadow_moments(&self, device: &wgpu::Device) -> &PointMomentsPipelines {
 		self.point_shadow_moments.get_or_init(|| {
 			let _making = making(&self.made, &"point shadow moments");
 			let source = shader_source("point_shadow_moments.wgsl", POINT_SHADOW_MOMENTS);
@@ -1694,7 +1710,8 @@ impl AoHistoryPipelines {
 }
 
 /// Compute pipelines for the local lights' shadow moments (`point_shadow_moments.wgsl`).
-pub(super) struct PointMomentsPipelines {
+#[doc(hidden)]
+pub struct PointMomentsPipelines {
 	pub layout: wgpu::BindGroupLayout,
 	pub moments: wgpu::ComputePipeline,
 	pub empty: wgpu::ComputePipeline,
@@ -1745,61 +1762,3 @@ impl PointMomentsPipelines {
 	}
 }
 
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn mobile_opaque_resolve_leaves_other_display_transforms_on_the_full_pipeline() {
-		use super::super::ResolveUniform;
-		let plain = ResolveUniform { params: [0.5, 1.0, 1.0, 0.0], correction: [0.0; 4], tint: [1.0; 4], bloom: [1.0; 4], rays: [0.0, 0.0, 0.0, 0.9] };
-		assert_eq!(plain.pipeline(true), Key::ResolveOpaque);
-		assert_eq!(plain.pipeline(false), Key::Resolve);
-		for (curve, supersample, alpha) in [(0.0, 1.0, 0.0), (2.0, 1.0, 0.0), (1.0, 2.0, 0.0), (1.0, 1.0, 1.0), (1.0, 1.0, 2.0)] {
-			assert_eq!(ResolveUniform { params: [0.5, curve, supersample, alpha], ..plain }.pipeline(true), Key::Resolve);
-		}
-		assert_eq!(ResolveUniform { correction: [0.0, 0.0, 0.0, 1.0], ..plain }.pipeline(true), Key::Resolve);
-		for i in 0..3 {
-			let mut effects = plain;
-			effects.rays[i] = 1.0;
-			assert_eq!(effects.pipeline(true), Key::Resolve);
-		}
-	}
-
-	/// Every key has a place of its own among the pipelines kept, and a sample count the pipelines are
-	/// not made for draws with the first's.
-	#[test]
-	fn every_key_has_its_own_place() {
-		let keys = Key::all();
-		assert_eq!(keys.len(), Key::COUNT);
-		let mut places: Vec<usize> = keys.iter().map(|key| key.index()).collect();
-		places.sort_unstable();
-		assert_eq!(places, (0..Key::COUNT).collect::<Vec<_>>());
-		assert!(keys.iter().all(|key| key.listed() == *key));
-		assert_eq!(Key::Opaque(8, true).listed(), Key::Opaque(SAMPLE_COUNTS[0], true));
-		assert_eq!(Key::Sky(3).listed().index(), Key::Sky(SAMPLE_COUNTS[0]).index());
-	}
-
-	/// A point or spot light's moments (shadow_blur.wgsl, point_shadow_moments.wgsl) and the lookup that
-	/// reads them (lights.wgsl) warp the depth by one exponent.
-	#[test]
-	fn point_shadow_moments_and_lookup_share_their_warp() {
-		let warp = |source: &str| source.lines().find_map(|line| line.strip_prefix("const POINT_SHADOW_WARP: f32 = ")).map(|value| value.trim_end_matches(';').to_string());
-		let (moments, compute, lookup) = (warp(SHADOW_BLUR), warp(POINT_SHADOW_MOMENTS), warp(LIGHTS));
-		assert!(moments.is_some() && moments == lookup && compute == lookup, "shadow_blur.wgsl warps by {moments:?}, point_shadow_moments.wgsl by {compute:?}, lights.wgsl by {lookup:?}");
-	}
-
-	/// The compute pass and the two fragment passes blur and store a light's moments by the same functions.
-	#[test]
-	fn point_shadow_passes_share_their_blur() {
-		for name in ["point_shadow_reach", "point_shadow_weight", "stored_moments", "column_pair"] {
-			let body = |source: &str| {
-				let source = source.replace('\r', "");
-				let from = source.find(&format!("fn {name}(")).expect(name);
-				source[from..from + source[from..].find("\n}\n").expect(name)].to_string()
-			};
-			let without_comments = |text: String| text.lines().filter(|line| !line.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
-			assert_eq!(without_comments(body(SHADOW_BLUR)), without_comments(body(POINT_SHADOW_MOMENTS)), "{name}");
-		}
-	}
-}

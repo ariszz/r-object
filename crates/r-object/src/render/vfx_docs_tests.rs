@@ -3,16 +3,20 @@
 
 use glam::{Affine3A, Quat, Vec3};
 use rbx_dom_weak::InstanceBuilder;
-use rbx_dom_weak::types::{Color3, ColorSequence, ColorSequenceKeypoint, Content, ContentId, Enum, NumberSequence, NumberSequenceKeypoint, Ref};
+use rbx_dom_weak::types::{Color3, ColorSequence, ColorSequenceKeypoint, Content, ContentId, Enum, Ref};
 
 use super::beams::BeamVertex;
 use super::documented_tests::{SIDE, Studio, daylight, lit};
 use crate::scene::build::{ModelBuilder, PartSpec, cframe};
 use crate::scene::extract::extract;
-use crate::scene::load::Document;
 use crate::scene::playback::{Action, Motion, MotionKey, Playback};
 use crate::scene::trails::TrailPoint;
 use crate::scene::{Beam, Geometry, Scene, Trail};
+
+#[doc(hidden)]
+#[cfg(test)]
+pub use r_object_test_kit::render::vfx_docs_tests::in_test_kit;
+pub(crate) use in_test_kit::{constant, numbers, play};
 
 /// Where the pictures are taken from, looking along +Z.
 const EYE: Vec3 = Vec3::new(0.0, 0.0, -10.0);
@@ -24,30 +28,12 @@ pub(super) fn at(x: f32, y: f32, z: f32) -> Affine3A {
 	Affine3A::from_translation(Vec3::new(x, y, z))
 }
 
-pub(super) fn numbers(keys: &[(f32, f32)]) -> NumberSequence {
-	NumberSequence { keypoints: keys.iter().map(|&(time, value)| NumberSequenceKeypoint::new(time, value, 0.0)).collect() }
-}
-
-pub(super) fn constant(value: f32) -> NumberSequence {
-	numbers(&[(0.0, value), (1.0, value)])
-}
-
 pub(super) fn colors(keys: &[(f32, Vec3)]) -> ColorSequence {
 	ColorSequence { keypoints: keys.iter().map(|&(time, color)| ColorSequenceKeypoint::new(time, Color3::new(color.x, color.y, color.z))).collect() }
 }
 
 pub(super) fn tint(color: Vec3) -> ColorSequence {
 	colors(&[(0.0, color), (1.0, color)])
-}
-
-/// The scene `document` shows at the playback's time.
-pub(super) fn play(document: &mut Document, playback: Playback) -> Scene {
-	let resolved = playback.resolve(document).expect("a playback");
-	let undo = resolved.apply_state(document).expect("its state");
-	let mut scene = extract(document);
-	resolved.apply_history(document, &mut scene);
-	undo.restore(document);
-	scene
 }
 
 /// A model whose invisible part "Holder" has two attachments at `ends` and a Beam or Trail of that name between them.

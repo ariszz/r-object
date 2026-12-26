@@ -14,14 +14,17 @@ use crate::scene::build::{ModelBuilder, PartSpec, cframe};
 
 /// A flat four-cornered face of a mesh file: its corners counterclockwise seen from where `normal` points.
 #[derive(Clone)]
-pub(super) struct Face {
-	pub(super) corners: [Vec3; 4],
+#[doc(hidden)]
+pub struct Face {
+	#[doc(hidden)]
+	pub corners: [Vec3; 4],
 	normal: Vec3,
 	color: [u8; 4],
 }
 
 /// The square from -2 to 2 studs across and up, facing -Z (a part's front).
-pub(super) fn square(color: [u8; 4]) -> Face {
+#[doc(hidden)]
+pub fn square(color: [u8; 4]) -> Face {
 	Face { corners: [Vec3::new(-2.0, -2.0, 0.0), Vec3::new(-2.0, 2.0, 0.0), Vec3::new(2.0, 2.0, 0.0), Vec3::new(2.0, -2.0, 0.0)], normal: Vec3::NEG_Z, color }
 }
 
@@ -39,7 +42,8 @@ fn put_u16(bytes: &mut Vec<u8>, values: &[u16]) {
 
 /// A FileMesh 4.01 with these levels of detail, the finest first, all of them marked high quality. With `tip`, the corners above the
 /// middle belong to a bone Tip there and the rest to a bone Root.
-pub(super) fn mesh_file(levels: &[Vec<Face>], tip: bool) -> Vec<u8> {
+#[doc(hidden)]
+pub fn mesh_file(levels: &[Vec<Face>], tip: bool) -> Vec<u8> {
 	let faces: Vec<&Face> = levels.iter().flatten().collect();
 	let (bones, names): (u16, &[u8]) = if tip { (2, b"Root\0Tip\0") } else { (0, b"") };
 	let mut bytes = b"version 4.01\n".to_vec();
@@ -89,7 +93,8 @@ pub(super) fn mesh_file(levels: &[Vec<Face>], tip: bool) -> Vec<u8> {
 }
 
 /// Solid modeled mesh data (CSGMDL version 5) with these levels of detail, the finest first.
-pub(super) fn union_data(levels: &[Vec<Face>]) -> BinaryString {
+#[doc(hidden)]
+pub fn union_data(levels: &[Vec<Face>]) -> BinaryString {
 	let faces: Vec<&Face> = levels.iter().flatten().collect();
 	let vertices = faces.len() * 4;
 	let mut bytes = b"CSGMDL".to_vec();
@@ -125,7 +130,8 @@ pub(super) fn union_data(levels: &[Vec<Face>]) -> BinaryString {
 }
 
 /// A UnionOperation of this mesh data, `size` studs large, drawn in its faces' own colours.
-pub(super) fn union(levels: &[Vec<Face>], size: Vec3) -> ModelBuilder {
+#[doc(hidden)]
+pub fn union(levels: &[Vec<Face>], size: Vec3) -> ModelBuilder {
 	operation("UnionOperation", levels, size)
 }
 
@@ -166,7 +172,8 @@ fn rengine_data(faces: &[(Face, [[f32; 2]; 4])]) -> BinaryString {
 }
 
 /// A white 4-stud MeshPart of `mesh`.
-pub(super) fn mesh_part(mesh: &ContentId) -> ModelBuilder {
+#[doc(hidden)]
+pub fn mesh_part(mesh: &ContentId) -> ModelBuilder {
 	let mut model = one(|part| (part.class, part.size) = ("MeshPart", Vec3::new(4.0, 4.0, 0.2)));
 	let part = body(&model);
 	model.set(part, "MeshId", mesh.clone());
@@ -175,19 +182,25 @@ pub(super) fn mesh_part(mesh: &ContentId) -> ModelBuilder {
 }
 
 /// `model` with `name` set on its part.
-pub(super) fn with(mut model: ModelBuilder, name: &str, value: impl Into<rbx_dom_weak::types::Variant>) -> ModelBuilder {
+#[doc(hidden)]
+pub fn with(mut model: ModelBuilder, name: &str, value: impl Into<rbx_dom_weak::types::Variant>) -> ModelBuilder {
 	let part = body(&model);
 	model.set(part, name, value);
 	model
 }
 
-pub(super) const WHITE: [u8; 4] = [255; 4];
-pub(super) const RED: [u8; 4] = [255, 0, 0, 255];
-pub(super) const GREEN: [u8; 4] = [0, 255, 0, 255];
-pub(super) const BLUE: [u8; 4] = [0, 0, 255, 255];
+#[doc(hidden)]
+pub const WHITE: [u8; 4] = [255; 4];
+#[doc(hidden)]
+pub const RED: [u8; 4] = [255, 0, 0, 255];
+#[doc(hidden)]
+pub const GREEN: [u8; 4] = [0, 255, 0, 255];
+#[doc(hidden)]
+pub const BLUE: [u8; 4] = [0, 0, 255, 255];
 
 /// Which channel is the brightest: 0 red, 1 green, 2 blue.
-pub(super) fn hue(color: [i32; 3]) -> usize {
+#[doc(hidden)]
+pub fn hue(color: [i32; 3]) -> usize {
 	let strongest = (0..3).max_by_key(|&channel| color[channel]).unwrap();
 	assert!((0..3).all(|channel| channel == strongest || color[strongest] > color[channel] + 60), "no clear hue: {color:?}");
 	strongest

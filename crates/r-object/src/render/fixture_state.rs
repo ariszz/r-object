@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Absolute measurements that depend on a built-in file only apply with that file installed.
 /// The fixture still draws and checks the rules shared with the stand-in.
-pub(super) fn compare_installed(assets: &r_object_assets::Assets, path: &str, what: &str) -> bool {
+#[doc(hidden)]
+pub fn compare_installed(assets: &r_object_assets::Assets, path: &str, what: &str) -> bool {
 	if assets.studio_file(path).is_some() {
 		return true;
 	}
@@ -17,7 +18,8 @@ pub(super) fn compare_installed(assets: &r_object_assets::Assets, path: &str, wh
 }
 
 /// Escape a literal percent before adding escapes. A raw '#' starts a renderer key suffix.
-pub(super) fn file_uri(path: &Path) -> String {
+#[doc(hidden)]
+pub fn file_uri(path: &Path) -> String {
 	let path = path.to_str().expect("a UTF-8 fixture path");
 	#[cfg(windows)]
 	let path = path.replace('\\', "/");
@@ -31,7 +33,8 @@ pub(super) fn file_uri(path: &Path) -> String {
 
 /// Where the asset cache under `state` keeps a URI's `extension` file (`assets/<2 hex>/<FNV-1a 128 hex>`), its folder made. The hash is
 /// written out here so that a change of the layout people's caches are stored in fails a test.
-pub(crate) fn cached_file(state: &Path, uri: &str, extension: &str) -> PathBuf {
+#[doc(hidden)]
+pub fn cached_file(state: &Path, uri: &str, extension: &str) -> PathBuf {
 	let hash = uri.bytes().fold(0x6c62272e07bb014262b821756295c58du128, |hash, byte| (hash ^ byte as u128).wrapping_mul(0x0000000001000000000000000000013b));
 	let hex = format!("{hash:032x}");
 	let folder = state.join("assets").join(&hex[..2]);
@@ -40,21 +43,25 @@ pub(crate) fn cached_file(state: &Path, uri: &str, extension: &str) -> PathBuf {
 }
 
 /// A new state and its offline renderer. Bind them in this order: the renderer then goes before its folder does.
-pub(crate) fn offline_renderer(name: &str) -> (FixtureState, super::Renderer) {
+#[doc(hidden)]
+pub fn offline_renderer(name: &str) -> (FixtureState, super::Renderer) {
 	let state = FixtureState::new(name);
 	let renderer = state.renderer();
 	(state, renderer)
 }
 
 /// An image's mean level over its red, green and blue.
-pub(super) fn mean_level(image: &super::ViewImage) -> f32 {
+#[doc(hidden)]
+pub fn mean_level(image: &super::ViewImage) -> f32 {
 	image.rgba.chunks(4).map(|pixel| pixel[..3].iter().map(|&channel| channel as f32).sum::<f32>() / 3.0).sum::<f32>() / (image.rgba.len() / 4) as f32
 }
 
-pub(crate) struct FixtureState(PathBuf);
+#[doc(hidden)]
+pub struct FixtureState(#[doc(hidden)] pub PathBuf);
 
 impl FixtureState {
-	pub(super) fn new(name: &str) -> Self {
+	#[doc(hidden)]
+	pub fn new(name: &str) -> Self {
 		static NEXT: AtomicUsize = AtomicUsize::new(0);
 		Self::create_in(&std::env::temp_dir(), &NEXT).unwrap_or_else(|error| panic!("creating renderer state for {name}: {error}"))
 	}
@@ -79,19 +86,22 @@ impl FixtureState {
 		Err(io::Error::new(io::ErrorKind::AlreadyExists, "no free renderer state directory"))
 	}
 
-	pub(crate) fn path(&self) -> &Path {
+	#[doc(hidden)]
+	pub fn path(&self) -> &Path {
 		&self.0
 	}
 
 	/// An offline renderer that keeps its files here.
-	pub(super) fn renderer(&self) -> super::Renderer {
+	#[doc(hidden)]
+	pub fn renderer(&self) -> super::Renderer {
 		let assets = r_object_assets::Assets::new(r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(self.path()) });
 		super::Renderer::new(super::test_gpu(), assets).expect("a renderer")
 	}
 }
 
 /// A texture's texels, rows unpadded (COPY_SRC).
-pub(super) fn read_rgba(gpu: &super::gpu::Gpu, texture: &wgpu::Texture) -> Vec<u8> {
+#[doc(hidden)]
+pub fn read_rgba(gpu: &super::gpu::Gpu, texture: &wgpu::Texture) -> Vec<u8> {
 	let (width, height) = (texture.width(), texture.height());
 	let row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
 	let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("test read"), size: u64::from(row * height), usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });

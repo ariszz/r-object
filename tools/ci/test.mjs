@@ -136,7 +136,7 @@ test("with R_OBJECT_TEST_LOG_DIR set, each command writes its results to a log o
 	try {
 		const { calls, spawn } = fakeSpawn("a: test\nb: test\n");
 		assert.equal(run(["0", "1", binary, "--test-threads=1"], { spawn, log: () => {}, weights: new Map(), env: { R_OBJECT_TEST_LOG_DIR: dir } }), 0);
-		assert.deepEqual(calls[1], ["--exact", "--test-threads=1", "--logfile", `${dir}/0-0.log`, "a", "b"]);
+		assert.deepEqual(calls[1], ["--exact", "--test-threads=1", "--logfile", `${dir}/r-object-0-0.log`, "a", "b"]);
 		const { calls: plain, spawn: plainSpawn } = fakeSpawn("a: test\n");
 		run(["0", "1", binary], { spawn: plainSpawn, log: () => {}, weights: new Map(), env: {} });
 		assert.ok(!plain[1].includes("--logfile"));
@@ -163,9 +163,9 @@ test("the entry starts the test binary and exits with the runner's code, never 0
 	assert.match(bad.stderr, /shard index/);
 });
 
-test("the workflow runs six library jobs through the entry, each building only the library's test binary", () => {
+test("the workflow runs six library jobs through the entry, each building only the library's test binaries", () => {
 	assert.match(WORKFLOW, /part: \[1, 2, 3, 4, 5, 6\]/);
-	assert.match(WORKFLOW, /cargo test --release --locked --no-fail-fast -p r-object --lib --config "target\.x86_64-pc-windows-msvc\.runner=\['node','\$entry','\$\{\{ strategy\.job-index \}\}','\$\{\{ strategy\.job-total \}\}'\]" -- --test-threads=1/);
+	assert.match(WORKFLOW, /cargo test --release --locked --no-fail-fast --lib --config "target\.x86_64-pc-windows-msvc\.runner=\['node','\$entry','\$\{\{ strategy\.job-index \}\}','\$\{\{ strategy\.job-total \}\}'\]" -- --test-threads=1/);
 	assert.match(WORKFLOW, /\$entry = \(Resolve-Path tools\/ci\/test-entry\.mjs\)\.Path\.Replace\('\\', '\/'\)/);
 	// everything else of r-object's runs in the targets job: the binary's and the integration tests, the doc tests, the examples
 	assert.match(WORKFLOW, /cargo test --release --locked --no-fail-fast -p r-object --bins --test '\*' -- --test-threads=1/);

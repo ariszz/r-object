@@ -11,6 +11,7 @@ use crate::render::environment::sun_direction;
 use crate::scene::Environment;
 use crate::scene::build::{ModelBuilder, PartSpec, facing};
 
+
 fn udim2(x_scale: f32, x_offset: i32, y_scale: f32, y_offset: i32) -> UDim2 {
 	UDim2::new(UDim::new(x_scale, x_offset), UDim::new(y_scale, y_offset))
 }

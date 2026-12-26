@@ -20,39 +20,39 @@ x264 = []
 
 [dependencies]
 anyhow = { workspace = true }
-ash = { version = "0.38", default-features = false }
-blake3 = { version = "1.8" }
+ash = { workspace = true }
+blake3 = { workspace = true }
 bytemuck = { workspace = true }
-clap = { version = "4.5.50", features = ["derive"] }
-crc32fast = { version = "1.5" }
-dhat = { version = "0.3", optional = true }
+clap = { workspace = true }
+crc32fast = { workspace = true }
+dhat = { workspace = true, optional = true }
 draco-core = { version = "2.2.1", default-features = false, features = ["decoder", "edgebreaker_valence_decode", "legacy_bitstream_decode", "point_cloud_decode"] }
 flate2 = { version = "1.1" }
-foldhash = { version = "0.2" }
+foldhash = { workspace = true }
 glam = { workspace = true }
 image = { version = "0.25.8", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tga", "webp"] }
-libloading = { version = "0.8" }
+libloading = { workspace = true }
 lz4_flex = { version = "0.13.1", default-features = false, features = ["checked-decode", "safe-decode", "safe-encode", "std"] }
 parking_lot = { workspace = true }
-png = { version = "0.18.1" }
-pollster = { version = "0.4.0" }
+png = { workspace = true }
+pollster = { workspace = true }
 rayon = { workspace = true }
-rbx_binary = { version = "3.0.1" }
-rbx_dom_weak = { version = "4.2.0" }
-rbx_reflection = { version = "7.0.0" }
-rbx_reflection_database = { version = "3.0.1" }
-rbx_xml = { version = "3.0.1" }
+rbx_binary = { workspace = true }
+rbx_dom_weak = { workspace = true }
+rbx_reflection = { workspace = true }
+rbx_reflection_database = { workspace = true }
+rbx_xml = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 ureq = { version = "3.4", default-features = false, features = ["gzip", "rustls"] }
-wgpu = { version = "27.0.1", default-features = false, features = ["counters", "dx12", "parking_lot", "std", "vulkan", "wgsl"] }
-zstd = { version = "0.13.3", default-features = false }
+wgpu = { workspace = true }
+zstd = { workspace = true }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
-wgpu = { version = "27.0.1", default-features = false, features = ["metal"] }
+wgpu = { workspace = true, features = ["metal"] }
 
 [target.'cfg(windows)'.dependencies]
-libmimalloc-sys = { version = "0.1.49", default-features = false, features = ["extended"] }
-mimalloc = { version = "0.1.52", default-features = false }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_Storage_Xps", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_Memory", "Win32_System_Performance", "Win32_System_Pipes", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
+libmimalloc-sys = { workspace = true }
+mimalloc = { workspace = true }
+windows-sys = { workspace = true, features = ["Win32_System_Ioctl", "Win32_System_Registry"] }

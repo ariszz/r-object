@@ -12,6 +12,10 @@ use super::load::Document;
 use super::particles::{NumberKeys, ParticleEmitter};
 use super::props;
 
+#[doc(hidden)]
+pub use r_object_scene::scene::legacy::in_scene;
+pub(crate) use in_scene::{SMOKE_LIFE, smoke_start};
+
 /// One particle system of a legacy effect at the effect's reference settings (Fire Size 5 and Heat
 /// 9, Smoke Size 1 and RiseVelocity 1, ...); `read` scales it by the instance's properties.
 #[derive(Clone, Debug, PartialEq)]
@@ -323,15 +327,6 @@ fn smoke_system(size: f32, opacity: f32) -> System {
 		linear: false,
 		..System::new("puffs", "rbxasset://textures/particles/smoke_main.dds")
 	}
-}
-
-/// How long a puff of a Smoke lives, in seconds.
-pub(crate) const SMOKE_LIFE: f32 = 5.0;
-
-/// Half the side a puff of a Smoke of this Size starts at. Below 0.32 it is negative: such a puff shows nothing until it has grown past 0.
-/// Every Size grows alike.
-pub(crate) fn smoke_start(size: f32) -> f32 {
-	size - 0.32
 }
 
 /// The ForceField's systems (legacy-forcefield-mean, Studio's mean over 24 frames of a shield around

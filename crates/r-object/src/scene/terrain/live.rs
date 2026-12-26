@@ -35,7 +35,8 @@ struct Made {
 }
 
 #[derive(Default)]
-pub(crate) struct LiveTerrain {
+#[doc(hidden)]
+pub struct LiveTerrain {
 	/// A serialized take carries full snapshots on its root Terrain. Typed takes send deltas separately.
 	snapshot: Option<Ref>,
 	snapshot_warning: Option<String>,
@@ -48,19 +49,22 @@ pub(crate) struct LiveTerrain {
 	made: Option<Made>,
 	parts: Vec<Arc<Part>>,
 	/// The chunks meshed so far
-	pub(crate) meshed: usize,
+	#[doc(hidden)]
+	pub meshed: usize,
 }
 
 impl LiveTerrain {
 	/// Takes a take's chunks ([`Voxels::encode`]'s form) in place of its own, an all-Air one for a chunk that emptied, and its slot
 	/// entries in place of all of its own.
-	pub(crate) fn merge(&mut self, bytes: &[u8]) -> Result<(), String> {
+	#[doc(hidden)]
+	pub fn merge(&mut self, bytes: &[u8]) -> Result<(), String> {
 		self.apply(Voxels::decode(bytes)?);
 		Ok(())
 	}
 
 	/// Remember the root of a serialized recording at graft time, before its playback actions are applied.
-	pub(crate) fn graft(&mut self, document: &Document, tops: &[Ref]) {
+	#[doc(hidden)]
+	pub fn graft(&mut self, document: &Document, tops: &[Ref]) {
 		let dom = &document.dom;
 		self.snapshot = self.snapshot.or_else(|| {
 			tops.iter().copied().find(|&top| dom.get_by_ref(top).is_some_and(|instance| instance.class == "Terrain" && instance.parent() == dom.root_ref()))
@@ -69,7 +73,8 @@ impl LiveTerrain {
 
 	/// Read the applied value, including when a frame is resolved again. Omitted chunks in a full snapshot
 	/// have emptied, whereas a typed take omits the chunks that stayed the same.
-	pub(crate) fn sync_snapshot(&mut self, document: &Document, changes: &Changes, rebuilt: bool) -> Option<&str> {
+	#[doc(hidden)]
+	pub fn sync_snapshot(&mut self, document: &Document, changes: &Changes, rebuilt: bool) -> Option<&str> {
 		let root = self.snapshot?;
 		if !rebuilt && !changes.came.contains(&root) && !changes.props.iter().any(|&(target, name)| target == root && name.as_str() == super::VOXELS) {
 			return self.snapshot_warning.as_deref();
@@ -133,7 +138,8 @@ impl LiveTerrain {
 	}
 
 	/// Whether its water's waves or its grass's sway look otherwise at `time` than they were last drawn.
-	pub(crate) fn moves(&self, time: f32) -> bool {
+	#[doc(hidden)]
+	pub fn moves(&self, time: f32) -> bool {
 		let Some(made) = &self.made else { return false };
 		let (wave, sway) = phases(&made.look, time);
 		self.chunks.values().any(|chunk| (wave != made.phases.0 && chunk.water.is_some()) || (sway != made.phases.1 && chunk.grass.is_some()))
@@ -141,7 +147,8 @@ impl LiveTerrain {
 
 	/// The parts that draw the terrain at `time` in the look `document`'s recorded Terrain gives it (a Terrain at its root, as a
 	/// recorder writes it): a part that looks as it did is the one of the call before.
-	pub(crate) fn parts(&mut self, document: &Document, materials: &Materials, time: f32) -> &[Arc<Part>] {
+	#[doc(hidden)]
+	pub fn parts(&mut self, document: &Document, materials: &Materials, time: f32) -> &[Arc<Part>] {
 		if self.chunks.is_empty() && self.stale.is_empty() {
 			return &self.parts;
 		}

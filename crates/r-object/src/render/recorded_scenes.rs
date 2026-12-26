@@ -35,7 +35,8 @@ use crate::scene::load::read_bytes;
 use crate::scene::playback::Playback;
 
 /// What the recordings count as a match: each channel within 2 of 255.
-pub(super) const MATCH: f32 = 2.0;
+#[doc(hidden)]
+pub const MATCH: f32 = 2.0;
 /// How far the mean difference between neighbouring pixels of a pattern of thin lines may be from Studio's: a texture read at the nearer
 /// of its two levels instead of a blend is 0.6 to 1.4 off.
 const LINES: f32 = 0.3;
@@ -47,13 +48,15 @@ const LONG: usize = 144;
 const APART: f32 = 0.75;
 
 /// The view Studio drew (a recording's manifest: view).
-pub(super) const VIEW: (u32, u32) = (2880, 1620);
+#[doc(hidden)]
+pub const VIEW: (u32, u32) = (2880, 1620);
 
 /// One side of Roblox's default sky, as an install holds it.
 const DEFAULT_SKY: &str = "textures/sky/sky512_up.tex";
 
 /// A recorded scene, its picture kept for the tests that read it ([`super::recorded_pictures`]).
-pub(super) struct Shot {
+#[doc(hidden)]
+pub struct Shot {
 	/// fixtures/recorded/<scene>.rbxl or board/<file> under tools/board/places.
 	scene: &'static str,
 	camera: View,
@@ -86,13 +89,17 @@ enum View {
 }
 
 /// What a comparison found.
-pub(super) struct Verdict {
+#[doc(hidden)]
+pub struct Verdict {
 	/// The largest difference from Studio, in levels of 255.
-	pub(super) worst: f32,
+	#[doc(hidden)]
+	pub worst: f32,
 	/// What differs by more than is allowed, in words.
-	pub(super) misses: Vec<String>,
+	#[doc(hidden)]
+	pub misses: Vec<String>,
 	/// How many things were compared.
-	pub(super) of: usize,
+	#[doc(hidden)]
+	pub of: usize,
 }
 
 /// A renderer for the scenes of one kind, which share their maps, and whether it has Roblox's default sky to read.
@@ -168,7 +175,8 @@ fn read(name: &str, from: &View, playback: Option<fn() -> Playback>) -> (crate::
 }
 
 /// The name tags ([`guis::name_tags`]) a view of a recorded scene draws. No picture is drawn, so it needs no install.
-pub(super) fn name_tags(name: &str, eye: [f32; 3], target: [f32; 3], fov: f32) -> Vec<(String, crate::scene::guis::TagPart, f32)> {
+#[doc(hidden)]
+pub fn name_tags(name: &str, eye: [f32; 3], target: [f32; 3], fov: f32) -> Vec<(String, crate::scene::guis::TagPart, f32)> {
 	let (scene, request) = read(name, &View::LookAt { eye, target, fov }, None);
 	guis::name_tags(&scene, &request.camera.place(None, request.width, request.height), &request)
 }
@@ -221,52 +229,61 @@ fn left_out(missing: &[String], here: impl Fn(&str) -> bool) -> Result<String, S
 
 impl Shot {
 	/// A scene lit by a sky of its own, or none: it reads no install, so every machine draws it alike, and it is always compared.
-	pub(super) const fn new(scene: &'static str, eye: [f32; 3], target: [f32; 3], fov: f32) -> Self {
+	#[doc(hidden)]
+	pub const fn new(scene: &'static str, eye: [f32; 3], target: [f32; 3], fov: f32) -> Self {
 		Self { scene, camera: View::LookAt { eye, target, fov }, installed: false, size: VIEW, quality: None, gui_scale: None, playback: None, draw: 0, picture: Place::new(), starts: [const { Place::new() }; STARTS - 1] }
 	}
 
 	/// A scene lit by Roblox's default sky: compared where an install has it.
-	pub(super) const fn installed(scene: &'static str, eye: [f32; 3], target: [f32; 3], fov: f32) -> Self {
+	#[doc(hidden)]
+	pub const fn installed(scene: &'static str, eye: [f32; 3], target: [f32; 3], fov: f32) -> Self {
 		Self { scene, camera: View::LookAt { eye, target, fov }, installed: true, size: VIEW, quality: None, gui_scale: None, playback: None, draw: 0, picture: Place::new(), starts: [const { Place::new() }; STARTS - 1] }
 	}
 
 	/// Device pixels per logical pixel from the recording, independent of the scene's sky.
-	pub(super) const fn with_gui_scale(mut self, gui_scale: f32) -> Self {
+	#[doc(hidden)]
+	pub const fn with_gui_scale(mut self, gui_scale: f32) -> Self {
 		self.gui_scale = Some(gui_scale);
 		self
 	}
 
 	/// A scene lit by Roblox's default sky and seen through the Camera its script left.
-	pub(super) const fn installed_through_its_camera(scene: &'static str) -> Self {
+	#[doc(hidden)]
+	pub const fn installed_through_its_camera(scene: &'static str) -> Self {
 		Self { scene, camera: View::ItsOwn, installed: true, size: VIEW, quality: None, gui_scale: None, playback: None, draw: 0, picture: Place::new(), starts: [const { Place::new() }; STARTS - 1] }
 	}
 
 	/// A scene lit by Roblox's default sky, recorded at another view size (`size`, pixels) and graphics quality level: what a
 	/// view draws (the parts' size cull) follows both, so it is drawn at the recording's.
-	pub(super) const fn installed_at(scene: &'static str, eye: [f32; 3], target: [f32; 3], fov: f32, size: (u32, u32), quality: u32) -> Self {
+	#[doc(hidden)]
+	pub const fn installed_at(scene: &'static str, eye: [f32; 3], target: [f32; 3], fov: f32, size: (u32, u32), quality: u32) -> Self {
 		Self { scene, camera: View::LookAt { eye, target, fov }, installed: true, size, quality: Some(quality), gui_scale: None, playback: None, draw: 0, picture: Place::new(), starts: [const { Place::new() }; STARTS - 1] }
 	}
 
 	/// Recorded at another view size (`size`, pixels) and graphics quality level.
-	pub(super) const fn seen_at(mut self, size: (u32, u32), quality: u32) -> Self {
+	#[doc(hidden)]
+	pub const fn seen_at(mut self, size: (u32, u32), quality: u32) -> Self {
 		self.size = size;
 		self.quality = Some(quality);
 		self
 	}
 
 	/// Replay calls the place cannot store, such as a burst followed by Clear.
-	pub(super) const fn with_playback(mut self, playback: fn() -> Playback) -> Self {
+	#[doc(hidden)]
+	pub const fn with_playback(mut self, playback: fn() -> Playback) -> Self {
 		self.playback = Some(playback);
 		self
 	}
 
 	/// The same scene with other random draws: one more of the pictures a random effect can give (recorded_cells.rs).
-	pub(super) const fn with_draw(mut self, draw: u64) -> Self {
+	#[doc(hidden)]
+	pub const fn with_draw(mut self, draw: u64) -> Self {
 		self.draw = draw;
 		self
 	}
 
-	pub(super) fn picture(&'static self) -> Picture {
+	#[doc(hidden)]
+	pub fn picture(&'static self) -> Picture {
 		self.picture_at(0)
 	}
 
@@ -286,7 +303,8 @@ impl Shot {
 	}
 
 	/// The level at a point of a scene that needs no install: the mean of 4x4 pixels, as [`Shot::shows`] reads it.
-	pub(super) fn level(&'static self, at: [usize; 2]) -> [f32; 3] {
+	#[doc(hidden)]
+	pub fn level(&'static self, at: [usize; 2]) -> [f32; 3] {
 		assert!(!self.installed, "{} needs an install", self.scene);
 		self.picture().level(at)
 	}
@@ -316,7 +334,8 @@ impl Shot {
 	}
 
 	/// A negative control must fail the same comparison at one or more of the recorded points.
-	pub(super) fn check_control(&'static self, points: &[([usize; 2], [f32; 3])]) {
+	#[doc(hidden)]
+	pub fn check_control(&'static self, points: &[([usize; 2], [f32; 3])]) {
 		if self.installed && !bench(true).sky {
 			return;
 		}
@@ -328,14 +347,16 @@ impl Shot {
 	/// Holds the scene's picture to what `judge` finds in it. Nothing is compared, and nothing can pass, where the scene needs an
 	/// install this machine lacks or its maps could not be fetched.
 	#[track_caller]
-	pub(super) fn judged(&'static self, judge: impl FnOnce(&Picture) -> Verdict) {
+	#[doc(hidden)]
+	pub fn judged(&'static self, judge: impl FnOnce(&Picture) -> Verdict) {
 		self.judged_at(1, |pictures| judge(&pictures[0]));
 	}
 
 	/// [`Shot::judged`] over [`STARTS`] pictures, each with the textures at another start: what Studio's average of as many takes is held
 	/// against. One start alone lies as far from that average as one of its takes may.
 	#[track_caller]
-	pub(super) fn judged_over_starts(&'static self, judge: impl FnOnce(&[Picture]) -> Verdict) {
+	#[doc(hidden)]
+	pub fn judged_over_starts(&'static self, judge: impl FnOnce(&[Picture]) -> Verdict) {
 		self.judged_at(STARTS, judge);
 	}
 
@@ -377,7 +398,8 @@ impl Shot {
 
 	/// Every point shows the level Studio recorded there: the mean of the same 4x4 pixels, unrounded.
 	#[track_caller]
-	pub(super) fn shows(&'static self, points: &[([usize; 2], [f32; 3])]) {
+	#[doc(hidden)]
+	pub fn shows(&'static self, points: &[([usize; 2], [f32; 3])]) {
 		assert!(points.len() >= 4);
 		// (a mean of 16 pixels is a whole number of sixteenths)
 		assert!(points.iter().flat_map(|&(_, studio)| studio).all(|level| (level * 16.0).fract() == 0.0), "rounded off the recording, so it can pass where its own levels would not");
@@ -386,7 +408,8 @@ impl Shot {
 
 	/// [`Shot::shows`] with a level read over 3 x 3 pixels, Studio's the mean of two recordings.
 	#[track_caller]
-	pub(super) fn shows_in_threes(&'static self, points: &[([usize; 2], [f32; 3])]) {
+	#[doc(hidden)]
+	pub fn shows_in_threes(&'static self, points: &[([usize; 2], [f32; 3])]) {
 		assert!(points.len() >= 4);
 		self.judged(|picture| compared(points.iter().map(|&(at, studio)| (format!("{at:?}"), picture.mean(at, 3), studio))));
 	}
@@ -394,7 +417,8 @@ impl Shot {
 	/// A pattern of thin lines has Studio's strength in the squares that reach `half` pixels from their middles: the mean level, held
 	/// as any other, and the mean difference between neighbouring pixels, held to [`LINES`].
 	#[track_caller]
-	pub(super) fn shows_lines(&'static self, squares: &[([usize; 2], usize, [f32; 2])]) {
+	#[doc(hidden)]
+	pub fn shows_lines(&'static self, squares: &[([usize; 2], usize, [f32; 2])]) {
 		assert!(squares.len() >= 4);
 		self.judged(|picture| {
 			let mut verdict = Verdict { worst: 0.0, misses: Vec::new(), of: 0 };
@@ -421,7 +445,8 @@ impl Shot {
 	/// one is off by more than a match allows and by at most `worst` in any channel. So it fails where the point gets worse, and where it matches
 	/// again, as the test that is ignored for it can then run.
 	#[track_caller]
-	pub(super) fn shows_but_one(&'static self, points: &[([usize; 2], [f32; 3])], open: ([usize; 2], [f32; 3]), worst: f32) {
+	#[doc(hidden)]
+	pub fn shows_but_one(&'static self, points: &[([usize; 2], [f32; 3])], open: ([usize; 2], [f32; 3]), worst: f32) {
 		assert!(points.len() >= 4 && worst > MATCH);
 		assert!(points.iter().chain([&open]).flat_map(|&(_, studio)| studio).all(|level| (level * 16.0).fract() == 0.0), "rounded off the recording");
 		self.judged(|picture| {
@@ -447,13 +472,15 @@ impl Shot {
 	/// [`Shot::shows`] for a Terrain's water, which moves by itself: a point's level is its mean over [`MOMENTS`] pictures [`APART`] seconds
 	/// apart, in the recordings and here.
 	#[track_caller]
-	pub(super) fn shows_on_average(&self, points: &[([usize; 2], [f32; 3])]) {
+	#[doc(hidden)]
+	pub fn shows_on_average(&self, points: &[([usize; 2], [f32; 3])]) {
 		self.averaged(MOMENTS, points);
 	}
 
 	/// [`Shot::shows_on_average`] for a Terrain's grass, whose sway takes [`LONG`] pictures: two recordings of 24 were up to 2.8 of 255 apart.
 	#[track_caller]
-	pub(super) fn shows_on_long_average(&self, points: &[([usize; 2], [f32; 3])]) {
+	#[doc(hidden)]
+	pub fn shows_on_long_average(&self, points: &[([usize; 2], [f32; 3])]) {
 		self.averaged(LONG, points);
 	}
 
@@ -490,7 +517,8 @@ impl Shot {
 	/// For Clouds, which stand elsewhere every minute and cover as much of the sky all the same: the mean of each band of rows over the pictures
 	/// from all of `places` (studs east and south of the camera's own), in the recordings and here.
 	#[track_caller]
-	pub(super) fn shows_from_places(&self, places: &[[f32; 2]], bands: &[(std::ops::Range<usize>, [f32; 3])]) {
+	#[doc(hidden)]
+	pub fn shows_from_places(&self, places: &[[f32; 2]], bands: &[(std::ops::Range<usize>, [f32; 3])]) {
 		let View::LookAt { eye, target, fov } = self.camera else { panic!("{} is seen through its own Camera", self.scene) };
 		self.held(|| {
 			let (scene, request) = self.read();

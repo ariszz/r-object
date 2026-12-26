@@ -13,42 +13,16 @@ use super::character::{Character, Characters};
 use super::load::Document;
 use super::{Decal, Environment, Geometry, Highlight, Light, LightKind, MaterialVariant, Materials, Part, Scene, SurfaceAppearance, Tiling, props};
 
-pub(crate) mod kept;
+#[doc(hidden)]
+pub use r_object_scene::scene::extract::in_scene;
+pub(crate) use in_scene::{material_variant_name, uses_2022, walk_stops};
+use in_scene::part_size;
+
+#[doc(hidden)]
+pub mod kept;
 
 /// `Enum.MeshType` values
-pub mod mesh_type {
-	pub const HEAD: u32 = 0;
-	pub const TORSO: u32 = 1;
-	pub const WEDGE: u32 = 2;
-	pub const SPHERE: u32 = 3;
-	pub const CYLINDER: u32 = 4;
-	pub const FILE_MESH: u32 = 5;
-	pub const BRICK: u32 = 6;
-	pub const PRISM: u32 = 7;
-	pub const PYRAMID: u32 = 8;
-	pub const PARALLEL_RAMP: u32 = 9;
-	pub const RIGHT_ANGLE_RAMP: u32 = 10;
-	pub const CORNER_WEDGE: u32 = 11;
-	/// Not an `Enum.MeshType`: a CylinderMesh, the cylinder of the mesh's box standing along its Y, round at the
-	/// smaller of its X and Z, where MeshType Cylinder lies along X (board meshes/cylindermesh: a Roblox client
-	/// draws a 2-stud part at Scale (1, 1.5, 1) as a cylinder 3 tall and 2 across)
-	pub const CYLINDER_MESH: u32 = 0x100;
-	/// Not an `Enum.MeshType`: a BlockMesh, drawn as a SpecialMesh of MeshType Brick is, but without the part's surface types
-	/// (studs), which a Brick SpecialMesh shows (automation/3d-surface/audit-special-mesh/2026-12-18-182125-c03890: on Plastic
-	/// parts with studs on top, the Brick's top has them, the BlockMesh's none)
-	pub const BLOCK_MESH: u32 = 0x101;
-	/// Not an `Enum.MeshType` either: a SpecialMesh whose file stores a value the enum has no item for, drawn as its
-	/// mesh's box
-	pub const UNKNOWN: u32 = u32::MAX;
-
-	/// Whether a SpecialMesh's type draws nothing at all: Prism, Pyramid, ParallelRamp and RightAngleRamp, which the docs list as
-	/// deprecated (reference/engine/enums/MeshType), show no mesh and cast no shadow in Studio, where CornerWedge, deprecated too,
-	/// still draws its corner wedge (automation/3d-surface/audit-special-mesh/2026-12-18-182125-c03890: grey Plastic parts of
-	/// 4 studs; the floor and the shadows of the row behind show where each would stand).
-	pub fn draws_nothing(geometry: &crate::scene::Geometry) -> bool {
-		matches!(geometry, crate::scene::Geometry::Special { mesh_type: PRISM | PYRAMID | PARALLEL_RAMP | RIGHT_ANGLE_RAMP, .. })
-	}
-}
+pub use r_object_scene::scene::extract::mesh_type;
 
 /// Studio draws at most this many Highlights at once, the first in the file's order
 /// (vfx-highlight-many: 300 highlighted cubes, the first 255 drawn; vfx-highlight-cap: all 40 of 40,
@@ -59,7 +33,8 @@ const MAX_HIGHLIGHTS: usize = 255;
 const SMOOTH_PLASTIC: u32 = 272;
 const PLASTIC: u32 = 256;
 const NEON: u32 = 288;
-pub(crate) const GLASS: u32 = 1568;
+#[doc(hidden)]
+pub const GLASS: u32 = 1568;
 const FORCEFIELD: u32 = 1584;
 
 /// What marks a layered clothing item's warning in the walk, until [`noted`] sums them up.
@@ -302,8 +277,8 @@ impl RootReuse {
 	}
 
 	/// The base document's joints ([`super::bones::Joints`]).
-	#[cfg(test)]
-	pub(crate) fn joints(&self) -> &super::bones::Joints {
+	#[doc(hidden)]
+	pub fn joints(&self) -> &super::bones::Joints {
 		&self.joints
 	}
 
@@ -944,14 +919,6 @@ impl Lineages {
 	}
 }
 
-/// Whether the world's walk goes no further into `referent`: a GUI holds no world geometry. Parts and emitters under a
-/// ScreenGui, a Frame or a ViewportFrame that stands in Workspace draw nothing in the world (Studio 0.751 play test,
-/// Scene Analysis passes); only a ViewportFrame draws its content, into its own frame. A game parks its map under one
-/// to take it out of the world. A model file that is only a GUI object still shows what is in it.
-pub(crate) fn walk_stops(document: &Document, referent: Ref, class: &str) -> bool {
-	props::class_is_a(class, "LayerCollector") || (props::class_is_a(class, "GuiObject") && (document.is_place || document.roots != [referent]))
-}
-
 /// Whether a stretch at `referent` is walked now that the moment moved instances: it stands in the world, under
 /// a root walked from where it is ([`Document::holds_root`]) and no GUI, and no whole stretch above it (`trees`,
 /// their roots) walks through it.
@@ -1019,7 +986,8 @@ fn adorned_parts(document: &Document, referent: Ref) -> Vec<Ref> {
 /// (fixtures/character-transparency.luau "hl" in a 0.747 client: Parts, MeshParts, Heads, Handles, R6 and R15, the
 /// HumanoidRootPart itself, under a Model's Highlight, their own and an AlwaysOnTop one, filled and outlined from 0.015
 /// to 0.999, under a texture of alpha 0 too).
-pub(crate) fn takes_highlight(part: &Part) -> bool {
+#[doc(hidden)]
+pub fn takes_highlight(part: &Part) -> bool {
 	!part.shadow_only
 		&& if part.in_character { part.transparency < 1.0 } else { part.material != FORCEFIELD && (part.transparency <= super::OPAQUE_TRANSPARENCY || part.material == GLASS) }
 }
@@ -1134,11 +1102,6 @@ fn dress(part: &mut Part, name: &str, character: &Character) {
 	}
 }
 
-/// A part's Size (Part's default without one).
-fn part_size(instance: &Instance) -> Vec3 {
-	props::vec3(instance, "Size", Vec3::new(4.0, 1.0, 2.0))
-}
-
 /// The seed ([`Part::seed`]) of a part's CFrame and Size as they are now; `None` without a CFrame.
 /// The image a Decal or Texture shows: its colour map, or the one its older Texture property names.
 pub(crate) fn decal_image(decal: &Instance) -> Option<String> {
@@ -1184,11 +1147,6 @@ fn shows(image: Option<&String>, surface: &super::DecalSurface) -> bool {
 	image.is_some() || surface.has_maps() || surface.texture_pack.is_some()
 }
 
-pub(super) fn current_seed(instance: &Instance) -> Option<u64> {
-	let cframe = props::cframe(instance, "CFrame")?;
-	Some(super::part_seed(Vec3::from(cframe.translation), part_size(instance)))
-}
-
 /// What a negated part's own colours are multiplied by. The negation sets its Color to white and keeps the part's colour in its mesh's
 /// faces, as a union keeps its parts'. Unmodified Studio, Edit mode, 3d-surface/audit-negate-colours/2026-12-19-212840-dd028e: the
 /// tint is the opaque white slab's and [`NEGATE_TRANSPARENCY`] the black one's. Not fitted: its white, green and half-transparent
@@ -1224,14 +1182,10 @@ fn solid_mesh_data(instance: &Instance, name: &str) -> Option<Arc<Vec<u8>>> {
 	Some(bytes)
 }
 
-/// A saved part carries the name as MaterialVariantSerialized. The public property's default is "".
-pub(super) fn material_variant_name(instance: &Instance) -> String {
-	["MaterialVariantSerialized", "MaterialVariant"].iter().find_map(|name| props::string(instance, name).filter(|value| !value.is_empty())).unwrap_or_default()
-}
-
 /// What the scene leaves out of the world, as nothing of it shows, and Roblox keeps or even draws ([`undrawn`]).
 #[derive(Default)]
-pub(crate) struct Undrawn {
+#[doc(hidden)]
+pub struct Undrawn {
 	/// The parts left out, but for those of a Humanoid's model.
 	pub parts: Vec<UndrawnPart>,
 	/// The parts that a Highlight covers, in the scene or left out.
@@ -1254,7 +1208,8 @@ impl Undrawn {
 }
 
 /// A part that the scene leaves out ([`Undrawn`]).
-pub(crate) struct UndrawnPart {
+#[doc(hidden)]
+pub struct UndrawnPart {
 	pub cframe: Affine3A,
 	pub size: Vec3,
 	/// The part as the scene would hold it, when Roblox draws something for it: itself, where a Highlight covers it, or a Decal
@@ -1266,7 +1221,8 @@ pub(crate) struct UndrawnPart {
 /// The parts of the world that are not `drawn` and in no Humanoid's model, and which of the world's a Highlight covers. Roblox
 /// still keeps the first among what is near them, draws a Decal without an image over their shape, and those under a Highlight
 /// themselves (crate::cost).
-pub(crate) fn undrawn(document: &Document, drawn: &std::collections::HashSet<Ref>) -> Undrawn {
+#[doc(hidden)]
+pub fn undrawn(document: &Document, drawn: &std::collections::HashSet<Ref>) -> Undrawn {
 	let (mut skeletons, mut characters, mut scratch) = (Skeletons::default(), Characters::default(), Scene::default());
 	let (mut left_out, mut highlights) = (Vec::new(), Vec::new());
 	let mut stack = document.held_roots();
@@ -1313,7 +1269,8 @@ fn adornee(document: &Document, highlight: Ref) -> Option<Ref> {
 
 /// The Decals and Textures of a part that have no image nor any other map: the face of each, and whether it is a Texture.
 /// The scene leaves them out, as nothing of them shows.
-pub(crate) fn blank_decals(document: &Document, part: &Instance) -> Vec<(u32, bool)> {
+#[doc(hidden)]
+pub fn blank_decals(document: &Document, part: &Instance) -> Vec<(u32, bool)> {
 	let decals = part.children().iter().filter_map(|&child| document.dom.get_by_ref(child)).filter(|child| matches!(child.class.as_str(), "Decal" | "Texture"));
 	let blank = decals.filter(|decal| props::transparency(decal) < 1.0 && !decal_draws(decal));
 	blank.map(|decal| (props::enum_value(decal, "Face", 5), decal.class == "Texture")).collect()
@@ -1649,14 +1606,6 @@ pub fn environment(document: &Document) -> Option<Environment> {
 /// scene, which has no place of its own, the 2022 set every new place uses.
 fn without_material_service(document: &Document) -> Materials {
 	Materials { use_2022: !document.is_place, ..Materials::default() }
-}
-
-/// `MaterialService.Use2022Materials` as its document holds it: under the name a file does (`Use2022MaterialsXml`) or the
-/// property's own, which a live scene's instances have ([`super::load::normalize_typed_instance`]). Off, its default, where
-/// the service has neither.
-pub(super) fn uses_2022(service: &Instance) -> bool {
-	let held = ["Use2022MaterialsXml", "Use2022Materials"].iter().find_map(|name| service.properties.get(&rbx_dom_weak::ustr(name)));
-	matches!(held, Some(rbx_dom_weak::types::Variant::Bool(true)))
 }
 
 /// `MaterialService`: the generation, its MaterialVariants and the base material overrides.

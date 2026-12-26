@@ -227,7 +227,8 @@ pub fn clip_need(pixels: u64, input_bytes: u64) -> Need {
 
 /// [`clip_need`] with decoded sound sources added: PCM f32 stays in system RAM (both resident and
 /// committed).
-pub(crate) fn clip_need_with_audio(pixels: u64, input_bytes: u64, audio_bytes: u64) -> Need {
+#[doc(hidden)]
+pub fn clip_need_with_audio(pixels: u64, input_bytes: u64, audio_bytes: u64) -> Need {
 	clip_need(pixels, input_bytes).add(Need { resident: audio_bytes, commit: audio_bytes })
 }
 

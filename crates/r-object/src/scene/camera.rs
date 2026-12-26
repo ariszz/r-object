@@ -70,7 +70,8 @@ pub struct CameraInstance {
 
 impl CameraInstance {
 	/// A Camera of the file; `None` for one without a CFrame.
-	pub(crate) fn read(camera: &Instance) -> Option<CameraInstance> {
+	#[doc(hidden)]
+	pub fn read(camera: &Instance) -> Option<CameraInstance> {
 		let cframe = props::cframe(camera, "CFrame")?;
 		let vertical = super::nonfinite::instance_field_of_view(props::f32(camera, "FieldOfView", 70.0));
 		let mode = match props::enum_value(camera, "FieldOfViewMode", 0) {
@@ -135,7 +136,8 @@ impl CameraInstance {
 	}
 
 	/// Whether a vertical field of view is all it is.
-	pub(crate) fn is_plain(&self) -> bool {
+	#[doc(hidden)]
+	pub fn is_plain(&self) -> bool {
 		self.field_of_view_mode == FieldOfViewMode::Vertical && self.projection_type == ProjectionType::Perspective
 	}
 }
@@ -155,6 +157,7 @@ fn angle_over(angle: f32, times: f32) -> f32 {
 }
 
 /// The place's own camera: its Workspace's CurrentCamera.
-pub(crate) fn current(document: &Document) -> Option<CameraInstance> {
+#[doc(hidden)]
+pub fn current(document: &Document) -> Option<CameraInstance> {
 	document.current_camera().and_then(|camera| document.dom.get_by_ref(camera)).and_then(CameraInstance::read)
 }

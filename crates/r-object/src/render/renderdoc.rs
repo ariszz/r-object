@@ -94,7 +94,8 @@ fn open(_: &std::path::Path) -> Option<Api> {
 }
 
 /// Starts a capture when this view is one asked for; the returned guard ends it.
-pub(crate) fn view() -> Option<Capture> {
+#[doc(hidden)]
+pub fn view() -> Option<Capture> {
 	let api = API.get()?.as_ref()?;
 	let index = VIEWS.fetch_add(1, Ordering::Relaxed) + 1;
 	if index < api.views.0 || index > api.views.1 {
@@ -108,7 +109,8 @@ pub(crate) fn view() -> Option<Capture> {
 	Some(Capture { api })
 }
 
-pub(crate) struct Capture {
+#[doc(hidden)]
+pub struct Capture {
 	api: &'static Api,
 }
 

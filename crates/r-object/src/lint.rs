@@ -69,11 +69,11 @@ pub struct WeightlessEmitter {
 /// that path (the legacy effects' systems aside).
 #[derive(Default)]
 pub struct Motion {
-	seen: HashMap<(String, usize), Seen>,
+	pub(crate) seen: HashMap<(String, usize), Seen>,
 }
 
 #[derive(Default)]
-struct Seen {
+pub(crate) struct Seen {
 	flying: bool,
 	weightless: bool,
 	speed: f32,

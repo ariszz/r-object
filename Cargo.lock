@@ -1224,8 +1224,23 @@ dependencies = [
  "pollster",
  "r-object-archive",
  "r-object-assets",
+ "r-object-base",
+ "r-object-calibrate",
+ "r-object-calibrate-scenes",
+ "r-object-compare",
+ "r-object-cost",
+ "r-object-draw",
+ "r-object-effects",
+ "r-object-extract",
+ "r-object-gui",
  "r-object-image",
+ "r-object-light",
  "r-object-mesh",
+ "r-object-playback",
+ "r-object-render",
+ "r-object-scene",
+ "r-object-service",
+ "r-object-video",
  "rayon",
  "rbx_binary",
  "rbx_dom_weak",
@@ -1273,6 +1288,115 @@ dependencies = [
 ]
 
 [[package]]
+name = "r-object-base"
+version = "0.34.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "crc32fast",
+ "glam",
+ "libloading",
+ "libmimalloc-sys",
+ "mimalloc",
+ "parking_lot",
+ "png",
+ "r-object-assets",
+ "rayon",
+ "serde",
+ "serde_json",
+ "wgpu",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "r-object-calibrate"
+version = "0.34.0"
+dependencies = [
+ "anyhow",
+ "glam",
+ "png",
+ "r-object-assets",
+ "r-object-base",
+ "r-object-calibrate-scenes",
+ "r-object-mesh",
+ "r-object-playback",
+ "r-object-scene",
+ "rbx_dom_weak",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "r-object-calibrate-scenes"
+version = "0.34.0"
+dependencies = [
+ "anyhow",
+ "glam",
+ "png",
+ "r-object-assets",
+ "r-object-base",
+ "r-object-playback",
+ "r-object-scene",
+ "rbx_dom_weak",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "r-object-compare"
+version = "0.34.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "glam",
+ "png",
+ "r-object-archive",
+ "r-object-assets",
+ "r-object-base",
+ "r-object-calibrate",
+ "r-object-calibrate-scenes",
+ "r-object-draw",
+ "r-object-effects",
+ "r-object-extract",
+ "r-object-light",
+ "r-object-playback",
+ "r-object-render",
+ "r-object-scene",
+ "rayon",
+ "rbx_binary",
+ "rbx_dom_weak",
+ "rbx_xml",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "r-object-cost"
+version = "0.34.0"
+dependencies = [
+ "anyhow",
+ "glam",
+ "png",
+ "r-object-assets",
+ "r-object-base",
+ "r-object-compare",
+ "r-object-draw",
+ "r-object-effects",
+ "r-object-extract",
+ "r-object-image",
+ "r-object-light",
+ "r-object-playback",
+ "r-object-render",
+ "r-object-scene",
+ "rayon",
+ "rbx_dom_weak",
+ "rbx_reflection",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "r-object-deps"
 version = "0.34.0"
 dependencies = [
@@ -1311,6 +1435,97 @@ dependencies = [
 ]
 
 [[package]]
+name = "r-object-draw"
+version = "0.34.0"
+dependencies = [
+ "anyhow",
+ "ash",
+ "blake3",
+ "bytemuck",
+ "foldhash 0.2.0",
+ "glam",
+ "parking_lot",
+ "png",
+ "pollster",
+ "r-object-assets",
+ "r-object-base",
+ "r-object-image",
+ "r-object-mesh",
+ "r-object-scene",
+ "rayon",
+ "serde",
+ "serde_json",
+ "wgpu",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "r-object-effects"
+version = "0.34.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "bytemuck",
+ "foldhash 0.2.0",
+ "glam",
+ "parking_lot",
+ "png",
+ "r-object-assets",
+ "r-object-base",
+ "r-object-draw",
+ "r-object-gui",
+ "r-object-image",
+ "r-object-light",
+ "r-object-mesh",
+ "r-object-scene",
+ "rayon",
+ "rbx_dom_weak",
+ "serde_json",
+ "wgpu",
+ "zstd",
+]
+
+[[package]]
+name = "r-object-extract"
+version = "0.34.0"
+dependencies = [
+ "anyhow",
+ "foldhash 0.2.0",
+ "glam",
+ "png",
+ "r-object-base",
+ "r-object-mesh",
+ "r-object-playback",
+ "r-object-scene",
+ "rayon",
+ "rbx_binary",
+ "rbx_dom_weak",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "r-object-gui"
+version = "0.34.0"
+dependencies = [
+ "anyhow",
+ "parking_lot",
+ "png",
+ "r-object-assets",
+ "r-object-base",
+ "r-object-draw",
+ "r-object-image",
+ "r-object-scene",
+ "rayon",
+ "rbx_binary",
+ "rbx_dom_weak",
+ "serde",
+ "serde_json",
+ "wgpu",
+ "zstd",
+]
+
+[[package]]
 name = "r-object-image"
 version = "0.34.0"
 dependencies = [
@@ -1323,6 +1538,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "r-object-light"
+version = "0.34.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "bytemuck",
+ "foldhash 0.2.0",
+ "glam",
+ "parking_lot",
+ "r-object-assets",
+ "r-object-base",
+ "r-object-draw",
+ "r-object-image",
+ "r-object-scene",
+ "rayon",
+ "serde",
+ "wgpu",
+]
+
+[[package]]
 name = "r-object-mesh"
 version = "0.34.0"
 dependencies = [
@@ -1330,6 +1565,278 @@ dependencies = [
  "lz4_flex",
  "thiserror 2.0.21",
  "zstd",
+]
+
+[[package]]
+name = "r-object-playback"
+version = "0.34.0"
+dependencies = [
+ "anyhow",
+ "foldhash 0.2.0",
+ "glam",
+ "parking_lot",
+ "r-object-assets",
+ "r-object-base",
+ "r-object-scene",
+ "rayon",
+ "rbx_binary",
+ "rbx_dom_weak",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "r-object-render"
+version = "0.34.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "foldhash 0.2.0",
+ "glam",
+ "parking_lot",
+ "png",
+ "r-object-assets",
+ "r-object-base",
+ "r-object-draw",
+ "r-object-effects",
+ "r-object-gui",
+ "r-object-image",
+ "r-object-light",
+ "r-object-mesh",
+ "r-object-scene",
+ "rayon",
+ "rbx_dom_weak",
+ "serde",
+ "serde_json",
+ "wgpu",
+]
+
+[[package]]
+name = "r-object-scene"
+version = "0.34.0"
+dependencies = [
+ "anyhow",
+ "foldhash 0.2.0",
+ "glam",
+ "parking_lot",
+ "png",
+ "r-object-archive",
+ "r-object-assets",
+ "r-object-base",
+ "r-object-mesh",
+ "rayon",
+ "rbx_binary",
+ "rbx_dom_weak",
+ "rbx_reflection",
+ "rbx_reflection_database",
+ "rbx_xml",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "r-object-service"
+version = "0.34.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "glam",
+ "mimalloc",
+ "parking_lot",
+ "png",
+ "r-object-assets",
+ "r-object-base",
+ "r-object-draw",
+ "r-object-gui",
+ "r-object-render",
+ "r-object-scene",
+ "r-object-video",
+ "rbx_binary",
+ "serde",
+ "serde_json",
+ "wgpu",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "r-object-test-kit"
+version = "0.34.0"
+dependencies = [
+ "anyhow",
+ "glam",
+ "png",
+ "r-object-assets",
+ "r-object-base",
+ "r-object-draw",
+ "r-object-effects",
+ "r-object-extract",
+ "r-object-gui",
+ "r-object-light",
+ "r-object-mesh",
+ "r-object-playback",
+ "r-object-render",
+ "r-object-scene",
+ "rbx_binary",
+ "rbx_dom_weak",
+ "serde_json",
+ "wgpu",
+ "zstd",
+]
+
+[[package]]
+name = "r-object-tests-docs"
+version = "0.34.0"
+dependencies = [
+ "glam",
+ "png",
+ "r-object-assets",
+ "r-object-base",
+ "r-object-draw",
+ "r-object-effects",
+ "r-object-extract",
+ "r-object-gui",
+ "r-object-light",
+ "r-object-playback",
+ "r-object-render",
+ "r-object-scene",
+ "r-object-test-kit",
+ "rbx_binary",
+ "rbx_dom_weak",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "r-object-tests-parts"
+version = "0.34.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "foldhash 0.2.0",
+ "glam",
+ "parking_lot",
+ "png",
+ "r-object-assets",
+ "r-object-base",
+ "r-object-cost",
+ "r-object-draw",
+ "r-object-effects",
+ "r-object-extract",
+ "r-object-gui",
+ "r-object-image",
+ "r-object-light",
+ "r-object-mesh",
+ "r-object-playback",
+ "r-object-render",
+ "r-object-scene",
+ "r-object-test-kit",
+ "r-object-video",
+ "rbx_binary",
+ "rbx_dom_weak",
+ "serde",
+ "serde_json",
+ "wgpu",
+]
+
+[[package]]
+name = "r-object-tests-recorded"
+version = "0.34.0"
+dependencies = [
+ "glam",
+ "png",
+ "r-object-base",
+ "r-object-extract",
+ "r-object-light",
+ "r-object-render",
+ "r-object-scene",
+ "r-object-test-kit",
+ "rbx_dom_weak",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "r-object-tests-render"
+version = "0.34.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "glam",
+ "parking_lot",
+ "png",
+ "r-object-assets",
+ "r-object-base",
+ "r-object-draw",
+ "r-object-effects",
+ "r-object-extract",
+ "r-object-image",
+ "r-object-light",
+ "r-object-playback",
+ "r-object-render",
+ "r-object-scene",
+ "r-object-test-kit",
+ "rayon",
+ "rbx_dom_weak",
+ "serde_json",
+ "wgpu",
+]
+
+[[package]]
+name = "r-object-tests-scene"
+version = "0.34.0"
+dependencies = [
+ "glam",
+ "png",
+ "r-object-archive",
+ "r-object-assets",
+ "r-object-base",
+ "r-object-compare",
+ "r-object-draw",
+ "r-object-effects",
+ "r-object-extract",
+ "r-object-light",
+ "r-object-playback",
+ "r-object-render",
+ "r-object-scene",
+ "r-object-video",
+ "rayon",
+ "rbx_binary",
+ "rbx_dom_weak",
+ "rbx_reflection",
+ "rbx_reflection_database",
+ "rbx_xml",
+ "serde_json",
+]
+
+[[package]]
+name = "r-object-video"
+version = "0.34.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "bytemuck",
+ "foldhash 0.2.0",
+ "glam",
+ "parking_lot",
+ "png",
+ "r-object-assets",
+ "r-object-base",
+ "r-object-cost",
+ "r-object-draw",
+ "r-object-effects",
+ "r-object-extract",
+ "r-object-gui",
+ "r-object-light",
+ "r-object-playback",
+ "r-object-render",
+ "r-object-scene",
+ "rayon",
+ "rbx_binary",
+ "rbx_dom_weak",
+ "serde",
+ "serde_json",
+ "wgpu",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

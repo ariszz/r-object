@@ -101,7 +101,9 @@ fn left_out(sources: &[(String, String)]) -> BTreeSet<String> {
 	let modules: BTreeSet<&str> = sources.iter().filter_map(|(file, _)| file.strip_prefix("src/")?.strip_suffix(".rs")?.rsplit('/').next()).collect();
 	let crates: BTreeSet<String> = env!("R_OBJECT_TEXTURE_CRATES").split(';').chain(["r-object-image"]).map(|name| name.replace('-', "_")).collect();
 	let dependencies = dependencies();
-	let sources: Vec<Vec<String>> = sources.iter().map(|(_, source)| tokens(&code(source))).collect();
+	// a part of a hashed file (texels/in_render.rs) begins with the rest of that file, which is hashed too
+	let part = |file: &str| file.rsplit('/').next().is_some_and(|name| name.starts_with("in_"));
+	let sources: Vec<Vec<String>> = sources.iter().map(|(file, source)| tokens(&if part(file) { code(source).replacen("use super::*;", "", 1) } else { code(source) })).collect();
 	let defined: BTreeSet<&str> = sources.iter().flat_map(|tokens| tokens.windows(2).filter(|pair| pair[0] == "fn").map(|pair| pair[1].as_str())).collect();
 	let mut out = BTreeSet::new();
 	let mut found = |what: String| {

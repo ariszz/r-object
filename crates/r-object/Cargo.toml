@@ -17,51 +17,61 @@ name = "r-object"
 path = "src/main.rs"
 
 [dependencies]
-foldhash = "0.2"
-r-object-mesh.workspace = true
-r-object-image.workspace = true
-r-object-assets.workspace = true
-r-object-archive.workspace = true
-
-anyhow.workspace = true
-bytemuck.workspace = true
-glam.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-parking_lot.workspace = true
-rayon.workspace = true
-
-blake3 = "1.8"
-# NVIDIA's encoder and CUDA libraries, found in the driver when a clip asks for NVENC (src/nvenc.rs)
-libloading = "0.8"
-clap = { version = "4.5.50", features = ["derive"] }
-png = "0.18"
-crc32fast = "1.5"
-zstd = { version = "0.13.3", default-features = false }
-pollster = "0.4.0"
-rbx_binary = "3.0.1"
-rbx_dom_weak = "4.2.0"
-rbx_reflection = "7.0.0"
-rbx_reflection_database = "3.0.1"
-rbx_xml = "3.0.1"
-wgpu = { version = "27.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "dx12", "vulkan", "counters"] }
-# Vulkan's memory budget (render::gpu::Gpu::vram): the ash wgpu-hal is built on
-ash = { version = "0.38", default-features = false }
-dhat = { version = "0.3", optional = true }
+r-object-base = { path = "../r-object-base", default-features = false }
+r-object-scene = { path = "../r-object-scene", default-features = false }
+r-object-playback = { path = "../r-object-playback", default-features = false }
+r-object-extract = { path = "../r-object-extract", default-features = false }
+r-object-calibrate-scenes = { path = "../r-object-calibrate-scenes", default-features = false }
+r-object-calibrate = { path = "../r-object-calibrate", default-features = false }
+r-object-draw = { path = "../r-object-draw", default-features = false }
+r-object-light = { path = "../r-object-light", default-features = false }
+r-object-gui = { path = "../r-object-gui", default-features = false }
+r-object-effects = { path = "../r-object-effects", default-features = false }
+r-object-render = { path = "../r-object-render", default-features = false }
+r-object-compare = { path = "../r-object-compare", default-features = false }
+r-object-cost = { path = "../r-object-cost", default-features = false }
+r-object-video = { path = "../r-object-video", default-features = false }
+r-object-service = { path = "../r-object-service", default-features = false }
+foldhash = { workspace = true }
+r-object-mesh = { workspace = true }
+r-object-image = { workspace = true }
+r-object-assets = { workspace = true }
+r-object-archive = { workspace = true }
+anyhow = { workspace = true }
+bytemuck = { workspace = true }
+glam = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+parking_lot = { workspace = true }
+rayon = { workspace = true }
+blake3 = { workspace = true }
+libloading = { workspace = true }
+clap = { workspace = true }
+png = { workspace = true }
+crc32fast = { workspace = true }
+zstd = { workspace = true }
+pollster = { workspace = true }
+rbx_binary = { workspace = true }
+rbx_dom_weak = { workspace = true }
+rbx_reflection = { workspace = true }
+rbx_reflection_database = { workspace = true }
+rbx_xml = { workspace = true }
+wgpu = { workspace = true }
+ash = { workspace = true }
+dhat = { workspace = true, optional = true }
 
 [features]
 default = []
 # MP4s encoded by x264 in the process (src/x264.rs) instead of through ffmpeg: links ror_x264.lib, which
 # vendor/x264/build.py builds, from the folder R_OBJECT_X264_LIB_DIR names (build.rs). x264 is
 # GPL-2.0-or-later, like r-object (THIRD_PARTY_NOTICES.md).
-x264 = []
-dhat-heap = ["dhat"]
+x264 = ["r-object-base/x264", "r-object-scene/x264", "r-object-playback/x264", "r-object-extract/x264", "r-object-calibrate-scenes/x264", "r-object-calibrate/x264", "r-object-draw/x264", "r-object-light/x264", "r-object-gui/x264", "r-object-effects/x264", "r-object-render/x264", "r-object-compare/x264", "r-object-cost/x264", "r-object-video/x264", "r-object-service/x264"]
+dhat-heap = ["dhat", "r-object-base/dhat-heap", "r-object-scene/dhat-heap", "r-object-playback/dhat-heap", "r-object-extract/dhat-heap", "r-object-calibrate-scenes/dhat-heap", "r-object-calibrate/dhat-heap", "r-object-draw/dhat-heap", "r-object-light/dhat-heap", "r-object-gui/dhat-heap", "r-object-effects/dhat-heap", "r-object-render/dhat-heap", "r-object-compare/dhat-heap", "r-object-cost/dhat-heap", "r-object-video/dhat-heap", "r-object-service/dhat-heap"]
 
 [target.'cfg(windows)'.dependencies]
-mimalloc = { version = "0.1.52", default-features = false }
-# mi_collect: the allocator's free pages given back once the service goes quiet (release_free_memory)
-libmimalloc-sys = { version = "0.1.49", default-features = false, features = ["extended"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_Storage_Xps", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_Memory", "Win32_System_Performance", "Win32_System_Pipes", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
+mimalloc = { workspace = true }
+libmimalloc-sys = { workspace = true }
+windows-sys = { workspace = true }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
-wgpu = { version = "27.0.1", default-features = false, features = ["metal"] }
+wgpu = { workspace = true, features = ["metal"] }

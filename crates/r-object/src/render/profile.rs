@@ -8,7 +8,8 @@ use super::gpu::Gpu;
 const QUERY_COUNT: u32 = 1024;
 
 /// CPU time between marks through a view's encoding, with `R_OBJECT_PROFILE`: `profile: view cpu setup 0.012 cull 0.034 ...`.
-pub(super) struct Spans {
+#[doc(hidden)]
+pub struct Spans {
 	last: Option<std::cell::Cell<std::time::Instant>>,
 	spans: RefCell<Vec<(&'static str, f64)>>,
 	note: RefCell<String>,
@@ -50,7 +51,8 @@ impl Spans {
 	}
 }
 
-pub(super) struct Profile {
+#[doc(hidden)]
+pub struct Profile {
 	queries: Option<wgpu::QuerySet>,
 	names: RefCell<Vec<String>>,
 	inside_passes: bool,

@@ -101,7 +101,8 @@ fn tile_rows_about(model: &mut ModelBuilder, probes: &mut Vec<Probe>, row: &str,
 
 
 /// A skybox white in the faces `white` names (Bk, Dn, Ft, Lf, Rt, Up = 0..5) and dark elsewhere.
-pub(super) fn faces_sky(white: &[usize]) -> Sky {
+#[doc(hidden)]
+pub fn faces_sky(white: &[usize]) -> Sky {
 	Sky { skybox: std::array::from_fn(|face| if white.contains(&face) { SKY_WHITE } else { SKY_DARK }.to_string()), celestial_bodies_shown: false, ..Default::default() }
 }
 

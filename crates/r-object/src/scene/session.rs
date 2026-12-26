@@ -17,13 +17,13 @@ use crate::render::{Background, Renderer, gpu::Gpu};
 use crate::{job, output};
 
 mod property;
-#[cfg(test)]
-mod tests;
 
-const MAX_LINE: usize = 64 * 1024;
+#[doc(hidden)]
+pub const MAX_LINE: usize = 64 * 1024;
 const MAX_FILE: u64 = 32 * 1024 * 1024;
 const MAX_INSTANCES: usize = 16_384;
-const MAX_DEPTH: usize = 64;
+#[doc(hidden)]
+pub const MAX_DEPTH: usize = 64;
 const MODEL_EXTENSIONS: &[&str] = &["rbxm", "rbxmx", "rbxl", "rbxlx"];
 
 #[derive(Deserialize)]
@@ -66,8 +66,10 @@ enum Request {
 
 // A compact range per document. A load starts after the last issued id so an old
 // handle cannot silently name a different object, even on reloading the same file.
-struct Objects {
-	document: Document,
+#[doc(hidden)]
+pub struct Objects {
+	#[doc(hidden)]
+	pub document: Document,
 	first: u32,
 	refs: Vec<Ref>,
 	ids: HashMap<Ref, u32>,
@@ -148,15 +150,20 @@ struct Picks {
 	parts: Vec<Option<u32>>,
 }
 
-struct Session {
-	directory: PathBuf,
-	objects: Objects,
-	renderer: Option<Renderer>,
+#[doc(hidden)]
+pub struct Session {
+	#[doc(hidden)]
+	pub directory: PathBuf,
+	#[doc(hidden)]
+	pub objects: Objects,
+	#[doc(hidden)]
+	pub renderer: Option<Renderer>,
 	picks: Option<Picks>,
 }
 
 impl Session {
-	fn new(directory: PathBuf) -> Result<Self> {
+	#[doc(hidden)]
+	pub fn new(directory: PathBuf) -> Result<Self> {
 		let document = Document::new(WeakDom::new(InstanceBuilder::new("DataModel")));
 		Ok(Self { directory, objects: Objects::new(document, 1)?, renderer: None, picks: None })
 	}
@@ -255,7 +262,8 @@ impl Session {
 		Ok(())
 	}
 
-	fn run(&mut self, mut input: impl BufRead, mut output: impl Write) -> Result<()> {
+	#[doc(hidden)]
+	pub fn run(&mut self, mut input: impl BufRead, mut output: impl Write) -> Result<()> {
 		let mut line = Vec::new();
 		loop {
 			line.clear();

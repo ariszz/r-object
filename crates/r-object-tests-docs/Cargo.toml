@@ -1,0 +1,39 @@
+# A part of r-object's library: its files are in ../r-object/src, and ../r-object/src/crate_tests_docs.rs names its modules.
+[package]
+name = "r-object-tests-docs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "../r-object/src/crate_tests_docs.rs"
+doctest = false
+
+[features]
+default = []
+x264 = []
+dhat-heap = []
+
+[dependencies]
+
+r-object-assets = { workspace = true }
+glam = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+png = { workspace = true }
+rbx_binary = { workspace = true }
+rbx_dom_weak = { workspace = true }
+
+[dev-dependencies]
+r-object-base = { path = "../r-object-base" }
+r-object-scene = { path = "../r-object-scene" }
+r-object-playback = { path = "../r-object-playback" }
+r-object-extract = { path = "../r-object-extract" }
+r-object-draw = { path = "../r-object-draw" }
+r-object-light = { path = "../r-object-light" }
+r-object-gui = { path = "../r-object-gui" }
+r-object-effects = { path = "../r-object-effects" }
+r-object-render = { path = "../r-object-render" }
+r-object-test-kit = { path = "../r-object-test-kit" }

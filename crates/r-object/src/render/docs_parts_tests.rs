@@ -18,7 +18,8 @@ pub(super) const SIDE: usize = 96;
 pub(super) const STUD: f32 = 16.0;
 
 /// A picture of the origin from 100 studs away, the world's Y up in it.
-pub(super) struct Shot(pub Vec<u8>);
+#[doc(hidden)]
+pub struct Shot(pub Vec<u8>);
 
 impl Shot {
 	/// The colour `right` and `up` studs from the picture's middle.
@@ -72,12 +73,14 @@ impl Shot {
 	}
 }
 
-pub(super) fn view(from: Vec3, background: f32) -> ViewRequest {
+#[doc(hidden)]
+pub fn view(from: Vec3, background: f32) -> ViewRequest {
 	let fov = 2.0 * (SIDE as f32 / STUD * 0.5 / 100.0).atan().to_degrees();
 	ViewRequest { width: SIDE as u32, height: SIDE as u32, camera: CameraSpec::LookAt { eye: (from * 100.0).to_array(), target: [0.0; 3], fov }, background: Background::Color([background; 3]), bloom: false, ..Default::default() }
 }
 
-pub(super) fn shoot(studio: &Studio, scene: &Scene, request: &ViewRequest) -> Shot {
+#[doc(hidden)]
+pub fn shoot(studio: &Studio, scene: &Scene, request: &ViewRequest) -> Shot {
 	let (images, _) = studio.renderer.render(scene, std::slice::from_ref(request)).unwrap();
 	Shot(images[0].rgba.clone())
 }
@@ -89,17 +92,21 @@ pub(super) fn outline(studio: &Studio, model: ModelBuilder, from: Vec3) -> Shot 
 }
 
 /// `model` in flat light, seen from `from` over black.
-pub(super) fn look(studio: &Studio, model: ModelBuilder, from: Vec3) -> Shot {
+#[doc(hidden)]
+pub fn look(studio: &Studio, model: ModelBuilder, from: Vec3) -> Shot {
 	shoot(studio, &lit(model, daylight), &view(from, 0.0))
 }
 
 /// The side a part's front face (-Z) is seen from; the world's +X is at the left there.
-pub(super) const FRONT: Vec3 = Vec3::NEG_Z;
+#[doc(hidden)]
+pub const FRONT: Vec3 = Vec3::NEG_Z;
 /// The directions of the faces, in the order of NormalId: right, top, back, left, bottom, front
-pub(super) const FACES: [Vec3; 6] = [Vec3::X, Vec3::Y, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Y, Vec3::NEG_Z];
+#[doc(hidden)]
+pub const FACES: [Vec3; 6] = [Vec3::X, Vec3::Y, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Y, Vec3::NEG_Z];
 
 /// A white 4-stud part with what `change` makes of it.
-pub(super) fn one(change: impl FnOnce(&mut PartSpec)) -> ModelBuilder {
+#[doc(hidden)]
+pub fn one(change: impl FnOnce(&mut PartSpec)) -> ModelBuilder {
 	let mut spec = PartSpec { name: "Body".into(), size: Vec3::splat(4.0), color: [255; 3], ..Default::default() };
 	change(&mut spec);
 	let mut model = ModelBuilder::new("Docs");
@@ -108,7 +115,8 @@ pub(super) fn one(change: impl FnOnce(&mut PartSpec)) -> ModelBuilder {
 }
 
 /// The part `one` made.
-pub(super) fn body(model: &ModelBuilder) -> Ref {
+#[doc(hidden)]
+pub fn body(model: &ModelBuilder) -> Ref {
 	model.dom.get_by_ref(model.model).unwrap().children()[0]
 }
 
@@ -122,12 +130,14 @@ fn bare(change: impl FnOnce(InstanceBuilder) -> InstanceBuilder) -> ModelBuilder
 }
 
 /// A skybox of one colour, reflected in full.
-pub(super) fn under_sky(studio: &Studio, scene: &mut Scene, color: [u8; 3]) {
+#[doc(hidden)]
+pub fn under_sky(studio: &Studio, scene: &mut Scene, color: [u8; 3]) {
 	let image = studio.flat(&format!("sky-{}-{}-{}.dds", color[0], color[1], color[2]), [color[0], color[1], color[2], 255]);
 	under_skybox(&mut scene.environment, &image);
 }
 
-pub(super) fn under_skybox(environment: &mut Environment, image: &ContentId) {
+#[doc(hidden)]
+pub fn under_skybox(environment: &mut Environment, image: &ContentId) {
 	environment.sky = Some(crate::scene::environment::Sky { skybox: std::array::from_fn(|_| image.as_str().to_string()), celestial_bodies_shown: false, star_count: 0, ..Default::default() });
 	environment.environment_specular_scale = 1.0;
 }

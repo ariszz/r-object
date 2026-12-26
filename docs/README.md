@@ -31,6 +31,7 @@ Reference guides for running `r-object`, understanding its rendering rules, and 
 | [particles.md](particles.md) | Particle emitters, beams, trails, and legacy effects |
 | [terrain.md](terrain.md) | Terrain: where its voxels come from, the RVoxels format, slots and colours, water and grass |
 | [layout.md](layout.md) | Repository crates, tools, and directory structure |
+| [moved-files.md](moved-files.md) | Which crate each file of the library belongs to since it was cut into crates |
 
 ## Where the rendering rules come from
 

@@ -9,6 +9,7 @@
 /crates/r-object-assets/src/http.rs     @Pyseph
 /crates/r-object-assets/src/lib.rs      @Pyseph
 /crates/r-object/src/render/r_interface.rs      @Pyseph
+/crates/r-object/src/render/r_interface/        @Pyseph
 /crates/r-object/src/service/           @Pyseph
 /crates/r-object/src/studio/mcp.rs      @Pyseph
 /crates/r-object/build.rs               @Pyseph

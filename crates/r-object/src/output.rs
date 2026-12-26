@@ -92,7 +92,8 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 /// way at once (two devices' pipeline caches, two jobs' summaries of one folder) each have their own and
 /// neither renames the other's half-written file into place. Its extension begins with `tmp`
 /// ([`crate::clean`] knows a leftover one by that).
-pub(crate) fn temporary_of(path: &Path) -> PathBuf {
+#[doc(hidden)]
+pub fn temporary_of(path: &Path) -> PathBuf {
 	static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 	path.with_extension(format!("tmp{}-{}", std::process::id(), WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)))
 }

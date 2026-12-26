@@ -13,6 +13,10 @@ use crate::render::camera::CameraSpec;
 use crate::scene::Environment;
 use crate::scene::build::{ModelBuilder, cframe};
 
+#[doc(hidden)]
+pub use r_object_calibrate_scenes::studio::calibrate::geometry::in_calibrate_scenes;
+pub(crate) use in_calibrate_scenes::folder_root;
+
 /// Studio's classic head variant whose bounds are 0.1 above its origin: y -0.525 .. 0.725.
 const HEAD_A: &str = "rbxasset://avatar/heads/headA.mesh";
 /// y -0.75 .. 0.85 (centre +0.05).
@@ -31,15 +35,6 @@ fn mesh_bounds(uri: &str) -> Result<(Vec3, Vec3)> {
 	let mesh = r_object_mesh::decode_mesh(&fetched.bytes)?;
 	let (min, max) = mesh.lod0_bounds().context("empty mesh")?;
 	Ok((Vec3::from(min), Vec3::from(max)))
-}
-
-/// A builder whose root is a Folder (each case then picks its own container).
-pub(super) fn folder_root(name: &str) -> ModelBuilder {
-	let mut model = ModelBuilder::new(name);
-	if let Some(root) = model.dom.get_by_ref_mut(model.model) {
-		root.class = rbx_dom_weak::ustr("Folder");
-	}
-	model
 }
 
 pub(super) fn lit() -> Environment {

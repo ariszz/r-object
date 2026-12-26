@@ -64,7 +64,7 @@ Search open issues before filing a new one.
    cargo test --release --workspace -- --test-threads=1
    cargo clippy --release --workspace --all-targets
    ```
-   (Run `cargo test --release -p r-object -- --test-threads=1` to test just the `r-object` crate.)
+   (Run `cargo test --release -- --test-threads=1` to test just `r-object`: its library is several crates, the workspace's default members.)
 3. **What different test suites need:**
    - **No extra dependencies:** `r-object-image`, synthetic `r-object-mesh` tests, `r-object-assets` unit/mock-server tests, and most `r-object` scene, playback, lint, budget, and cost tests.
    - **GPU or software adapter:** `r-object` render, video, service, and job tests (falls back to WARP on Windows if no hardware GPU is available). Tests that only draw share one device and its compiled pipelines (`render::test_gpu`): a software adapter compiles them on the CPU once per test process, 30-50 s on a CI runner. A test that checks the device's memory, its counters or what happens at its end makes a device of its own.

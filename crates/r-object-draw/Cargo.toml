@@ -1,0 +1,44 @@
+# A part of r-object's library: its files are in ../r-object/src, and ../r-object/src/crate_draw.rs names its modules.
+[package]
+name = "r-object-draw"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "../r-object/src/crate_draw.rs"
+doctest = false
+
+[features]
+default = []
+x264 = ["r-object-base/x264", "r-object-scene/x264"]
+dhat-heap = ["r-object-base/dhat-heap", "r-object-scene/dhat-heap"]
+
+[dependencies]
+r-object-base = { path = "../r-object-base", default-features = false }
+r-object-scene = { path = "../r-object-scene", default-features = false }
+
+foldhash = { workspace = true }
+r-object-mesh = { workspace = true }
+r-object-image = { workspace = true }
+r-object-assets = { workspace = true }
+anyhow = { workspace = true }
+bytemuck = { workspace = true }
+glam = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+parking_lot = { workspace = true }
+rayon = { workspace = true }
+blake3 = { workspace = true }
+png = { workspace = true }
+pollster = { workspace = true }
+wgpu = { workspace = true }
+ash = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+wgpu = { workspace = true, features = ["metal"] }

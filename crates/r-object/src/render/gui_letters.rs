@@ -20,7 +20,8 @@ use serde_json::Value;
 /// One letter of a GUI's text: its bitmap's place in the GUI's image and in the sheet of letters, texels. A `solid` one is a rect in
 /// the image and one texel of the sheet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Letter {
+#[doc(hidden)]
+pub struct Letter {
 	pub at: [i32; 2],
 	pub size: [u32; 2],
 	pub from: [u32; 2],
@@ -29,21 +30,27 @@ pub(super) struct Letter {
 
 /// The letters of a GUI's text, in the order they are drawn, and the size of the image they lie in.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Letters {
+#[doc(hidden)]
+pub struct Letters {
 	pub image: [u32; 2],
 	pub letters: Vec<Letter>,
 }
 
 /// A picture of every different letter apart (straight alpha), and where the letters of a GUI are in it.
 pub struct Sheet {
-	pub(super) width: u32,
-	pub(super) height: u32,
-	pub(super) rgba: Vec<u8>,
-	pub(super) letters: Letters,
+	#[doc(hidden)]
+	pub width: u32,
+	#[doc(hidden)]
+	pub height: u32,
+	#[doc(hidden)]
+	pub rgba: Vec<u8>,
+	#[doc(hidden)]
+	pub letters: Letters,
 }
 
 /// The clear texel round a letter's bitmap that its quad covers.
-pub(super) const PAD: u32 = 1;
+#[doc(hidden)]
+pub const PAD: u32 = 1;
 /// The clear texels round each letter of a sheet: the quad's own, and what a pixel reads whose centre lies past the quad.
 const GUTTER: u32 = PAD + 2;
 /// The sheet's least width: a row of letters of an ordinary size.

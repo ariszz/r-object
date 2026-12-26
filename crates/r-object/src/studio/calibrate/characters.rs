@@ -19,7 +19,8 @@ use crate::scene::props;
 pub const UNIFORM_202: &str = "rbxassetid://7547288112";
 
 /// Studio's rig of a rig type, loaded from its content folder.
-pub(super) fn studio_rig(r15: bool) -> Result<Document> {
+#[doc(hidden)]
+pub fn studio_rig(r15: bool) -> Result<Document> {
 	let uri = if r15 { "rbxasset://avatar/characterR15.rbxm" } else { "rbxasset://avatar/character.rbxm" };
 	let config = crate::output::asset_config(crate::output::state_dir(), false);
 	let fetched = r_object_assets::Assets::new(config).fetch(uri).map_err(|error| anyhow::anyhow!("{uri}: {error}"))?;

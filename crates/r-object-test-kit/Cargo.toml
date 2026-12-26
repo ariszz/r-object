@@ -1,0 +1,42 @@
+# A part of r-object's library: its files are in ../r-object/src, and ../r-object/src/crate_test_kit.rs names its modules.
+[package]
+name = "r-object-test-kit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "../r-object/src/crate_test_kit.rs"
+doctest = false
+
+[features]
+default = []
+x264 = ["r-object-base/x264", "r-object-scene/x264", "r-object-playback/x264", "r-object-extract/x264", "r-object-draw/x264", "r-object-light/x264", "r-object-gui/x264", "r-object-effects/x264", "r-object-render/x264"]
+dhat-heap = ["r-object-base/dhat-heap", "r-object-scene/dhat-heap", "r-object-playback/dhat-heap", "r-object-extract/dhat-heap", "r-object-draw/dhat-heap", "r-object-light/dhat-heap", "r-object-gui/dhat-heap", "r-object-effects/dhat-heap", "r-object-render/dhat-heap"]
+
+[dependencies]
+r-object-base = { path = "../r-object-base", default-features = false }
+r-object-scene = { path = "../r-object-scene", default-features = false }
+r-object-playback = { path = "../r-object-playback", default-features = false }
+r-object-extract = { path = "../r-object-extract", default-features = false }
+r-object-draw = { path = "../r-object-draw", default-features = false }
+r-object-light = { path = "../r-object-light", default-features = false }
+r-object-gui = { path = "../r-object-gui", default-features = false }
+r-object-effects = { path = "../r-object-effects", default-features = false }
+r-object-render = { path = "../r-object-render", default-features = false }
+
+r-object-mesh = { workspace = true }
+r-object-assets = { workspace = true }
+anyhow = { workspace = true }
+glam = { workspace = true }
+serde_json = { workspace = true }
+png = { workspace = true }
+zstd = { workspace = true }
+rbx_binary = { workspace = true }
+rbx_dom_weak = { workspace = true }
+wgpu = { workspace = true }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+wgpu = { workspace = true, features = ["metal"] }

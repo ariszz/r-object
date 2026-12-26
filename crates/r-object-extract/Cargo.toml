@@ -1,0 +1,33 @@
+# A part of r-object's library: its files are in ../r-object/src, and ../r-object/src/crate_extract.rs names its modules.
+[package]
+name = "r-object-extract"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "../r-object/src/crate_extract.rs"
+doctest = false
+
+[features]
+default = []
+x264 = ["r-object-base/x264", "r-object-scene/x264", "r-object-playback/x264"]
+dhat-heap = ["r-object-base/dhat-heap", "r-object-scene/dhat-heap", "r-object-playback/dhat-heap"]
+
+[dependencies]
+r-object-base = { path = "../r-object-base", default-features = false }
+r-object-scene = { path = "../r-object-scene", default-features = false }
+r-object-playback = { path = "../r-object-playback", default-features = false }
+
+foldhash = { workspace = true }
+r-object-mesh = { workspace = true }
+anyhow = { workspace = true }
+glam = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+rayon = { workspace = true }
+png = { workspace = true }
+rbx_binary = { workspace = true }
+rbx_dom_weak = { workspace = true }

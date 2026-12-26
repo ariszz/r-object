@@ -19,7 +19,8 @@ const R6_LIMBS: [(&str, Vec3); 5] = [("torso", Vec3::new(2.0, 2.0, 1.0)), ("left
 const HEAD_SIZE: Vec3 = Vec3::new(1.198, 1.202, 1.198);
 
 /// The stand-in for `rbxasset://<path>`, if r-object has one ([`r_object_assets::set_stand_ins`]).
-pub(crate) fn file(path: &str) -> Option<Vec<u8>> {
+#[doc(hidden)]
+pub fn file(path: &str) -> Option<Vec<u8>> {
 	let path = path.replace('\\', "/").to_ascii_lowercase();
 	if let Some(image) = super::own_sky::file(&path) {
 		return Some(dds(&image));

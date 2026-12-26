@@ -13,7 +13,8 @@ const MOST: usize = 64 << 20;
 
 /// Held while a picture of the recordings' size is drawn, or a test draws clips that keep their shadows: the GPU draws them one
 /// after another whoever asks, and each takes 0.3 GB and more of its own beside the targets renderers share.
-pub(super) fn one_at_a_time() -> MutexGuard<'static, ()> {
+#[doc(hidden)]
+pub fn one_at_a_time() -> MutexGuard<'static, ()> {
 	static DRAWING: Mutex<()> = Mutex::new(());
 	DRAWING.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -41,14 +42,16 @@ impl Packed {
 }
 
 /// A kept picture as one test reads it, its rows unpacked as they are looked at.
-pub(super) struct Picture {
+#[doc(hidden)]
+pub struct Picture {
 	packed: Arc<Packed>,
 	bands: Vec<OnceCell<Vec<u8>>>,
 }
 
 impl Picture {
 	/// A picture that one test alone reads, nothing missing.
-	pub(super) fn of(rgba: &[u8], width: u32) -> Self {
+	#[doc(hidden)]
+	pub fn of(rgba: &[u8], width: u32) -> Self {
 		let bands = rgba.chunks(BAND * width as usize * 4).map(|band| OnceCell::from(band.to_vec())).collect();
 		Self { packed: Arc::new(Packed { width: width as usize, height: rgba.len() / (width as usize * 4), bands: Vec::new(), missing: Vec::new() }), bands }
 	}
@@ -68,7 +71,8 @@ impl Picture {
 	}
 
 	/// The pixel at column `x` of row `y`: red, green, blue, alpha.
-	pub(super) fn at(&self, x: usize, y: usize) -> [u8; 4] {
+	#[doc(hidden)]
+	pub fn at(&self, x: usize, y: usize) -> [u8; 4] {
 		let width = self.packed.width;
 		assert!(x < width && y < self.packed.height, "({x}, {y}) of {width} x {}", self.packed.height);
 		let band = self.bands[y / BAND].get_or_init(|| zstd::bulk::decompress(&self.packed.bands[y / BAND], BAND * width * 4).expect("a band packed here"));
@@ -77,12 +81,14 @@ impl Picture {
 	}
 
 	/// The mean of the 4 x 4 pixels round a point, per channel.
-	pub(super) fn level(&self, at: [usize; 2]) -> [f32; 3] {
+	#[doc(hidden)]
+	pub fn level(&self, at: [usize; 2]) -> [f32; 3] {
 		self.mean(at, 4)
 	}
 
 	/// The mean of the `side` x `side` pixels round a point, per channel.
-	pub(super) fn mean(&self, [x, y]: [usize; 2], side: usize) -> [f32; 3] {
+	#[doc(hidden)]
+	pub fn mean(&self, [x, y]: [usize; 2], side: usize) -> [f32; 3] {
 		let mut sums = [0.0f32; 3];
 		for index in 0..side * side {
 			let pixel = self.at(x - side / 2 + index % side, y - side / 2 + index / side);
@@ -126,18 +132,21 @@ impl Shelf {
 }
 
 /// A picture's place among the kept ones: a static's, so its address is its own for the whole run.
-pub(super) struct Place {
+#[doc(hidden)]
+pub struct Place {
 	/// Held while it is drawn: tests that ask for it together draw it once
 	drawing: Mutex<()>,
 }
 
 impl Place {
-	pub(super) const fn new() -> Self {
+	#[doc(hidden)]
+	pub const fn new() -> Self {
 		Self { drawing: Mutex::new(()) }
 	}
 
 	/// The picture kept here, or drawn now by `draw` (its RGBA pixels, their width and what was missing).
-	pub(super) fn picture(&'static self, draw: impl FnOnce() -> (Vec<u8>, u32, Vec<String>)) -> Picture {
+	#[doc(hidden)]
+	pub fn picture(&'static self, draw: impl FnOnce() -> (Vec<u8>, u32, Vec<String>)) -> Picture {
 		static KEPT: Shelf = Shelf::new(MOST);
 		self.picture_on(&KEPT, draw)
 	}

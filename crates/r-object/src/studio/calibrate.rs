@@ -2,23 +2,49 @@
 //! lighting, with pixel values sampled at known world points (and the same points in r-object's render)
 //! written to `out/calibrate/<experiment>/samples.json` for fitting (tools/analysis).
 
-mod attacks;
-mod bloom;
-mod characters;
-mod environment;
-pub mod exposure;
-mod geometry;
-mod guis;
-mod legacy;
-mod lightgrid;
-mod lights;
-mod particles;
-mod post;
-mod scroll;
-mod shadows;
-mod sweep;
-pub mod timeline;
-mod trails;
+#[doc(hidden)]
+pub mod attacks {
+    pub use r_object_calibrate_scenes::studio::calibrate::attacks::in_calibrate_scenes;
+    #[allow(unused_imports)]
+    pub(crate) use r_object_calibrate_scenes::studio::calibrate::attacks::in_calibrate_scenes::find;
+}
+#[doc(hidden)]
+#[doc(hidden)]
+#[doc(hidden)]
+pub mod bloom;
+#[doc(hidden)]
+pub use r_object_calibrate_scenes::studio::calibrate::characters;
+#[doc(hidden)]
+#[doc(hidden)]
+#[doc(hidden)]
+pub use r_object_calibrate_scenes::studio::calibrate::environment;
+#[doc(hidden)]
+#[doc(hidden)]
+pub mod geometry;
+#[doc(hidden)]
+#[doc(hidden)]
+pub mod guis;
+#[doc(hidden)]
+pub mod legacy;
+#[doc(hidden)]
+pub mod lightgrid;
+#[doc(hidden)]
+pub use r_object_calibrate_scenes::studio::calibrate::lights;
+#[doc(hidden)]
+#[doc(hidden)]
+#[doc(hidden)]
+pub use r_object_calibrate_scenes::studio::calibrate::particles;
+#[doc(hidden)]
+pub mod post;
+#[doc(hidden)]
+pub mod scroll;
+#[doc(hidden)]
+pub mod shadows;
+#[doc(hidden)]
+pub use r_object_calibrate_scenes::studio::calibrate::timeline;
+#[doc(hidden)]
+pub mod trails;
+#[doc(hidden)]
 
 use std::path::Path;
 
@@ -28,57 +54,36 @@ use serde::Serialize;
 
 use particles::{constant, solid};
 
-use super::CaptureStudio;
-use super::compare::{CaptureSession, derived_images};
-use super::evidence::{Evidence, Picture};
 use crate::output;
-use crate::render::camera::{Camera, CameraSpec};
+use crate::render::camera::CameraSpec;
 use crate::render::environment::sun_direction;
-use crate::render::{Renderer, ViewRequest};
 use crate::scene::build::{ModelBuilder, PartSpec, facing};
 use crate::scene::{self, Environment};
 
-#[derive(Clone, Debug, Serialize)]
-pub struct Probe {
-	pub label: String,
-	pub position: [f32; 3],
-	/// Free-form inputs for the fit (albedo, n·l, material, ...).
+#[doc(hidden)]
+pub use r_object_calibrate_scenes::studio::calibrate::in_calibrate_scenes;
+use in_calibrate_scenes::{BeamProperties, HEAD, QUAD_MESH, SKY_DARK, SKY_WHITE, add_beam, dark, default_sky, flat_ambient, from_document, quad_cframe, set_mesh, top_view};
+#[cfg(test)]
+use in_calibrate_scenes::captured_view;
+pub use in_calibrate_scenes::{Experiment, Probe, Run, decompose, neon_rows, sun_only};
+
+#[derive(Serialize)]
+#[doc(hidden)]
+pub struct Sample {
+	#[doc(hidden)]
+	pub probe: String,
+	#[doc(hidden)]
+	pub pixel: [f32; 2],
+	#[doc(hidden)]
+	pub studio: [f32; 3],
+	#[doc(hidden)]
+	pub r_object: [f32; 3],
+	#[doc(hidden)]
 	pub inputs: serde_json::Value,
 }
 
-pub struct Run {
-	pub label: String,
-	pub environment: Environment,
-	pub camera: CameraSpec,
-}
-
-pub struct Experiment {
-	pub name: String,
-	pub model: ModelBuilder,
-	pub probes: Vec<Probe>,
-	pub runs: Vec<Run>,
-}
-
-#[derive(Serialize)]
-struct Sample {
-	probe: String,
-	pixel: [f32; 2],
-	studio: [f32; 3],
-	r_object: [f32; 3],
-	inputs: serde_json::Value,
-}
-
-#[derive(Serialize)]
-struct RunResult {
-	label: String,
-	capture: Evidence,
-	environment: serde_json::Value,
-	camera: [f32; 12],
-	fov: f32,
-	samples: Vec<Sample>,
-}
-
-fn environment_json(environment: &Environment) -> serde_json::Value {
+#[doc(hidden)]
+pub fn environment_json(environment: &Environment) -> serde_json::Value {
 	serde_json::json!({
 		"brightness": environment.brightness,
 		"ambient": environment.ambient.to_array(),
@@ -120,7 +125,8 @@ fn environment_json(environment: &Environment) -> serde_json::Value {
 }
 
 /// Mean RGB over a (2r+1)² window around a pixel.
-fn sample(rgba: &[u8], width: u32, height: u32, x: f32, y: f32, radius: i32) -> [f32; 3] {
+#[doc(hidden)]
+pub fn sample(rgba: &[u8], width: u32, height: u32, x: f32, y: f32, radius: i32) -> [f32; 3] {
 	let (cx, cy) = (x.floor() as i32, y.floor() as i32);
 	let mut sum = [0f32; 3];
 	let mut count = 0f32;
@@ -140,21 +146,13 @@ fn sample(rgba: &[u8], width: u32, height: u32, x: f32, y: f32, radius: i32) -> 
 	sum.map(|value| value / count.max(1.0))
 }
 
-pub(super) fn project(camera: &Camera, width: u32, height: u32, point: Vec3) -> Option<[f32; 2]> {
-	let clip = camera.view_projection(width as f32 / height as f32) * point.extend(1.0);
-	if clip.w <= 0.0 {
-		return None;
-	}
-	let ndc = clip.truncate() / clip.w;
-	Some([(ndc.x * 0.5 + 0.5) * width as f32, (0.5 - ndc.y * 0.5) * height as f32])
-}
-
 /// Luau an experiment runs in the capture Studio once its model is loaded (e.g. moving its
 /// MaterialVariants into MaterialService): a StringValue of this name in the model, so the capture
 /// cache keys on it.
 const SETUP_SCRIPT: &str = "RObjectSetup";
 
-fn setup_script(model: &ModelBuilder) -> Option<String> {
+#[doc(hidden)]
+pub fn setup_script(model: &ModelBuilder) -> Option<String> {
 	let root = model.dom.get_by_ref(model.model)?;
 	root.children().iter().filter_map(|child| model.dom.get_by_ref(*child)).find(|child| child.class == "StringValue" && child.name == SETUP_SCRIPT).and_then(|child| {
 		match child.properties.get(&rbx_dom_weak::ustr("Value")) {
@@ -164,243 +162,17 @@ fn setup_script(model: &ModelBuilder) -> Option<String> {
 	})
 }
 
-/// For live runs, r-object's mean image over its setup's `seeds` snapshots (each emitter's seed varied).
-#[cfg(windows)]
-fn mean_renders(setup: &particles::Setup, renderer: &Renderer, scene: &scene::Scene, request: &ViewRequest, dir: &Path) -> Result<()> {
-	if setup.seeds == 0 {
-		return Ok(());
-	}
-	let mut sum: Vec<f32> = Vec::new();
-	let (mut width, mut height) = (0, 0);
-	for index in 0..setup.seeds {
-		let mut scene = scene.clone();
-		for emitter in &mut scene.particles {
-			emitter.seed ^= (index as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-		}
-		let (images, _) = renderer.render(&scene, std::slice::from_ref(request))?;
-		let image = images.into_iter().next().context("no image")?;
-		(width, height) = (image.width, image.height);
-		if sum.is_empty() {
-			sum = vec![0.0; image.rgba.len()];
-		}
-		for (total, &value) in sum.iter_mut().zip(&image.rgba) {
-			*total += value as f32;
-		}
-	}
-	let mean: Vec<u8> = sum.iter().map(|total| (total / setup.seeds as f32).round() as u8).collect();
-	output::write_png(&dir.join("r-object-mean.png"), width, height, &mean, true)
-}
-
-#[cfg(windows)]
-pub fn run(renderer: &Renderer, experiment: Experiment, out: &Path) -> Result<()> {
-	// long exposures play and average a whole timeline (exposure.rs)
-	if let Some(exposure) = exposure::get(&experiment.name) {
-		return exposure::run(renderer, experiment, &exposure, out);
-	}
-	// effect sweeps play their batches themselves (sweep.rs)
-	if let Some(spec) = sweep::get(&experiment.name) {
-		return sweep::run(renderer, &spec, out);
-	}
-	let bytes = experiment.model.to_rbxm()?;
-	let setup = setup_script(&experiment.model);
-	let document = experiment.model.into_document();
-	let mut base_scene = scene::extract::extract(&document);
-	let bounds = base_scene.framing_bounds();
-	// R_OBJECT_RERENDER=1: r-object's side alone, against each run's studio.png from its last capture
-	let rerender = std::env::var_os("R_OBJECT_RERENDER").is_some();
-	let write_comparison = if rerender { super::compare::write_render } else { super::compare::write_comparison };
-	let mut studio = match super::compare::offline_studio() {
-		None if !rerender => Some(CaptureStudio::measured(None)?),
-		_ => None,
-	};
-	// captured at edit quality 21, read back, as `r-object compare` captures; put back when the capture Studio drops
-	if let Some(studio) = studio.as_mut() {
-		studio.set_capture_quality(None)?;
-	}
-	let mut session = match studio.as_mut() {
-		Some(studio) => CaptureSession::start(studio, &bytes)?,
-		None => CaptureSession::offline(&bytes, &super::compare::offline_studio().unwrap_or_default()),
-	};
-	session.key_quality(None);
-	if !rerender {
-		output::write_atomic(&out.join("model.rbxm"), &bytes)?;
-	}
-	base_scene.materials.use_2022 = session.materials_2022;
-	// offline the setup is part of the model the capture cache keys on
-	if let Some(code) = &setup
-		&& let Some(studio) = session.studio.as_mut()
-	{
-		let result = studio.luau(code).context("running the experiment's setup Luau")?;
-		eprintln!("r-object: calibrate {}: setup {}", experiment.name, result.trim());
-	}
-	let (width, height) = (session.width, session.height);
-	let mut results = Vec::new();
-	// `R_OBJECT_CALIBRATE_FILTER=a,b`: only the runs whose label contains one of these
-	let filter: Vec<String> = std::env::var("R_OBJECT_CALIBRATE_FILTER").map(|text| text.split(',').map(str::to_string).filter(|part| !part.is_empty()).collect()).unwrap_or_default();
-	for run in &experiment.runs {
-		if !filter.is_empty() && !filter.iter().any(|part| run.label.contains(part.as_str())) {
-			continue;
-		}
-		session.set_environment(&run.environment)?;
-		let camera = run.camera.place(bounds, width, height);
-		let directory = out.join(&run.label);
-		// timeline runs play in Studio frame by frame; r-object draws the frame Studio showed
-		if let Some(timeline) = timeline::get(&experiment.name, &run.label) {
-			let document = scene::load::read_bytes(&bytes)?;
-			let key = bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ *byte as u64).wrapping_mul(0x100_0000_01b3));
-			let Picture { rgba: captured, companion, origin, .. } = timeline::capture(&mut session, &camera, &timeline, &document, key, run.environment.exposure_compensation, rerender.then_some(&directory))?;
-			let times = companion.context("missing timeline frame record")?;
-			let record: timeline::Captured = serde_json::from_slice(&times)?;
-			// R_OBJECT_BASELINE=playback: the model as authored, what r-object drew before playbacks
-			let mut scene = if baseline_has("playback") { scene::extract::extract(&scene::load::read_bytes(&bytes)?) } else { timeline::scene(&bytes, &timeline, &record)? };
-			// R_OBJECT_BASELINE=scroll: beams at rest, as before they scrolled
-			if baseline_has("scroll") {
-				for beam in &mut scene.beams {
-					beam.texture_offset = 0.0;
-				}
-			}
-			scene.environment = run.environment.clone();
-			baseline(&mut scene.environment);
-			scene.materials.use_2022 = session.materials_2022;
-			let request = captured_view(&camera, width, height, session.gui_scale);
-			let (images, stats) = renderer.render(&scene, std::slice::from_ref(&request))?;
-			for missing in &stats.missing {
-				eprintln!("r-object: calibrate {}/{}: missing {missing}", experiment.name, run.label);
-			}
-			let mut image = images.into_iter().next().context("no image")?;
-			timeline::blank(&mut image.rgba, width, timeline::marker_rect(&camera, width, height));
-			if !rerender {
-				output::write_atomic(&directory.join("playback.json"), serde_json::to_string_pretty(&timeline.playback)?.as_bytes())?;
-				output::write_atomic(&directory.join("studio.json"), &times)?;
-			}
-			write_comparison(&directory, width, height, &captured, &image.rgba, derived_images())?;
-			origin.save(&directory)?;
-			// the same without particles, trails and beams: what the effects add (vfx_metrics.py)
-			let mut bare = scene.clone();
-			bare.particles.clear();
-			bare.trails.clear();
-			bare.beams.clear();
-			let (images, _) = renderer.render(&bare, std::slice::from_ref(&request))?;
-			if let Some(mut background) = images.into_iter().next() {
-				timeline::blank(&mut background.rgba, width, timeline::marker_rect(&camera, width, height));
-				output::write_png(&directory.join("background.png"), width, height, &background.rgba, true)?;
-			}
-			eprintln!("r-object: calibrate {}/{}: frame at {:.4} s ({} frames)", experiment.name, run.label, record.time, record.frames.len());
-			results.push(RunResult {
-				label: run.label.clone(),
-				capture: origin.report(renderer, &request)?,
-				environment: environment_json(&run.environment),
-				camera: camera.cframe_components(),
-				fov: camera.fov,
-				samples: Vec::new(),
-			});
-			continue;
-		}
-		// particle runs emit and freeze their particles first (r-object gets the same as bursts), with the
-		// camera already on them: Studio does not age particles it does not see
-		let setup = particles::setup(&experiment.name, &run.label);
-		if let Some(setup) = &setup {
-			session.key_setup(&setup.luau);
-		}
-		let Picture { rgba: captured, attempts, origin, .. } = if rerender {
-			session.rerender(&directory, &camera, false)?
-		} else {
-			session.capture(&camera, setup.as_ref().map(|setup| setup.luau.as_str()), burst(&experiment.name).is_some())?
-		};
-		let mut scene = base_scene.clone();
-		scene.materials.use_2022 = session.materials_2022;
-		scene.environment = run.environment.clone();
-		baseline(&mut scene.environment);
-		if let Some(setup) = &setup {
-			setup.apply(&mut scene);
-		}
-		// the camera Studio captured from, exactly (r-object's own framing widens the bounds by what
-		// meshes draw)
-		let request = captured_view(&camera, width, height, session.gui_scale);
-		let (images, stats) = renderer.render(&scene, std::slice::from_ref(&request))?;
-		for missing in &stats.missing {
-			eprintln!("r-object: calibrate {}/{}: missing {missing}", experiment.name, run.label);
-		}
-		for warning in &stats.warnings {
-			eprintln!("r-object: calibrate {}/{}: {warning}", experiment.name, run.label);
-		}
-		let image = images.into_iter().next().context("no image")?;
-		write_comparison(&directory, width, height, &captured, &image.rgba, derived_images())?;
-		origin.save(&directory)?;
-		// `R_OBJECT_CALIBRATE_SOURCE=1`: what r-object's bloom reads, the exposed radiance x without the tone
-		// curve, as √(x / 16) and √(x / 2) (`linear16.png`, `linear2.png`; tools/analysis/bloom_fit.py)
-		if std::env::var_os("R_OBJECT_CALIBRATE_SOURCE").is_some() {
-			for scale in [16u32, 2] {
-				let request = ViewRequest { linear_scale: Some(1.0 / scale as f32), ..request.clone() };
-				let (images, _) = renderer.render(&scene, std::slice::from_ref(&request))?;
-				let image = images.into_iter().next().context("no image")?;
-				output::write_png(&out.join(&run.label).join(format!("linear{scale}.png")), width, height, &image.rgba, true)?;
-			}
-		}
-		// random particles: r-object's mean over several snapshots, against Studio's burst of frames
-		if let Some(setup) = &setup {
-			mean_renders(setup, renderer, &scene, &request, &out.join(&run.label))?;
-		}
-		// offline the frames of the last run with a Studio stay
-		if let Some((count, interval)) = burst(&experiment.name)
-			&& session.studio.is_some()
-		{
-			let frames = session.capture_frames(&camera, count, interval)?;
-			let mut pixels = blake3::Hasher::new();
-			for (index, (_, frame)) in frames.iter().enumerate() {
-				pixels.update(frame);
-				output::write_png(&directory.join(format!("frame{index}.png")), width, height, frame, true)?;
-			}
-			let times: Vec<f64> = frames.iter().map(|(time, _)| *time).collect();
-			let times = serde_json::to_vec(&times)?;
-			let burst = session.new_origin(&camera, pixels.finalize().as_bytes(), Some(&times))?;
-			output::write_atomic(&directory.join("frames.json"), &times)?;
-			output::write_json_atomic(&directory.join("frames.capture.json"), &burst.report(renderer, &request)?, true)?;
-		}
-		let mut samples = Vec::new();
-		for probe in &experiment.probes {
-			let Some(pixel) = project(&camera, width, height, Vec3::from(probe.position)) else {
-				continue;
-			};
-			samples.push(Sample {
-				probe: probe.label.clone(),
-				pixel,
-				studio: sample(&captured, width, height, pixel[0], pixel[1], 3),
-				r_object: sample(&image.rgba, width, height, pixel[0], pixel[1], 3),
-				inputs: probe.inputs.clone(),
-			});
-		}
-		eprintln!("r-object: calibrate {}/{}: {} captures, {} samples", experiment.name, run.label, attempts, samples.len());
-		results.push(RunResult {
-			label: run.label.clone(),
-			capture: origin.report(renderer, &request)?,
-			environment: environment_json(&run.environment),
-			camera: camera.cframe_components(),
-			fov: camera.fov,
-			samples,
-		});
-	}
-	output::write_atomic(&out.join("samples.json"), serde_json::to_string_pretty(&results)?.as_bytes())?;
-	Ok(())
-}
-
-/// The view r-object draws against a capture from `camera`: at the capture's size, over the sky, and with GUIs at
-/// the capture Studio's DPI scale (`studio_gui_scale`, the session's), as `r-object compare` draws them
-/// (`compare::compared_view`). r-object's default (`height / 744`, 1.5 at 1116) drew a 200 x 50 BillboardGui 300
-/// pixels wide against a 96 dpi Studio's 200. Legacy captures without a DPI keep the default.
-fn captured_view(camera: &Camera, width: u32, height: u32, studio_gui_scale: Option<f32>) -> ViewRequest {
-	super::compare::compared_view(&ViewRequest { camera: camera.spec(), ..Default::default() }, width, height, None, studio_gui_scale)
-}
-
 /// Whether `R_OBJECT_BASELINE` names `part` (`playback`: timeline runs draw the model as authored, each
 /// emitter's steady state, no trails or motion, as r-object did before playbacks; `scroll`: beams at rest).
-fn baseline_has(part: &str) -> bool {
+#[doc(hidden)]
+pub fn baseline_has(part: &str) -> bool {
 	std::env::var("R_OBJECT_BASELINE").is_ok_and(|list| list.split(',').any(|item| item.trim() == part))
 }
 
 /// `R_OBJECT_BASELINE=atmosphere,effects`: r-object's side of a run leaves those parts of the environment out
 /// (what r-object drew before it rendered them), for before / after numbers with `R_OBJECT_RERENDER=1`.
-fn baseline(environment: &mut Environment) {
+#[doc(hidden)]
+pub fn baseline(environment: &mut Environment) {
 	let Ok(list) = std::env::var("R_OBJECT_BASELINE") else {
 		return;
 	};
@@ -416,18 +188,14 @@ fn baseline(environment: &mut Environment) {
 
 /// Experiments whose subject may animate: every run also captures `count` frames `interval` ms
 /// apart (`<run>/frame<k>.png`), the time course the settled capture cannot show.
-fn burst(name: &str) -> Option<(u32, u64)> {
+#[doc(hidden)]
+pub fn burst(name: &str) -> Option<(u32, u64)> {
 	match name {
 		"forcefield-textures" | "forcefield-pattern" | "forcefield-specialmesh" => Some((12, 300)),
 		"forcefield-time" => Some((260, 20)),
 		name if name.starts_with("legacy-") => legacy::burst(name),
 		_ => particles::burst(name),
 	}
-}
-
-/// Lighting with only the sun: no ambient, no sky light, no shadows.
-pub fn sun_only(brightness: f32) -> Environment {
-	Environment { brightness, ..dark() }
 }
 
 /// Tiles facing the sun (gray ramps, colours) and tiles tilted away from it (n·l falloff), seen
@@ -550,49 +318,6 @@ pub fn ambient_cubes() -> Experiment {
 		});
 	}
 	Experiment { name: "ambient-cubes".into(), model, probes, runs }
-}
-
-/// Neon tiles (three sizes, gray levels and colours) spaced apart in front of a black, unlit
-/// backdrop: their own values and their bloom halos.
-pub fn neon_rows() -> Experiment {
-	let mut model = ModelBuilder::new("NeonRows");
-	let mut probes = Vec::new();
-	model.part(&PartSpec {
-		name: "Backdrop".into(),
-		cframe: glam::Affine3A::from_translation(Vec3::new(0.0, 0.0, 6.0)),
-		size: Vec3::new(400.0, 200.0, 1.0),
-		color: [0, 0, 0],
-		material: 272,
-		..Default::default()
-	});
-	let colors: [[u8; 3]; 8] = [[255, 255, 255], [200, 200, 200], [150, 150, 150], [100, 100, 100], [255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 170, 0]];
-	for (row, size) in [(0, 1.0f32), (1, 2.0), (2, 4.0)] {
-		for (column, color) in colors.iter().enumerate() {
-			let center = Vec3::new((column as f32 - 3.5) * 12.0, (1.0 - row as f32) * 12.0, 0.0);
-			let label = format!("neon{size}_{column}");
-			model.part(&PartSpec {
-				name: label.clone(),
-				cframe: glam::Affine3A::from_translation(center),
-				size: Vec3::new(size, size, 0.2),
-				color: *color,
-				material: 288,
-				cast_shadow: false,
-				..Default::default()
-			});
-			probes.push(Probe { label, position: (center - Vec3::Z * 0.1).into(), inputs: serde_json::json!({"color": color, "size": size}) });
-		}
-	}
-	let dark = dark();
-	// in front of the row (on its -Z side), looking +Z
-	let camera = CameraSpec::LookAt { eye: [0.0, 0.0, -52.0], target: [0.0, 0.0, 0.0], fov: 70.0 };
-	let runs = vec![
-		Run { label: "dark".into(), environment: dark.clone(), camera: camera.clone() },
-		Run { label: "sun3".into(), environment: Environment { brightness: 3.0, ..dark.clone() }, camera: camera.clone() },
-		Run { label: "ambient1".into(), environment: Environment { ambient: Vec3::ONE, ..dark.clone() }, camera: camera.clone() },
-		Run { label: "dark-ev-2".into(), environment: Environment { exposure_compensation: -2.0, ..dark.clone() }, camera: camera.clone() },
-		Run { label: "dark-ev2".into(), environment: Environment { exposure_compensation: 2.0, ..dark }, camera },
-	];
-	Experiment { name: "neon-rows".into(), model, probes, runs }
 }
 
 /// Part shapes up close (Ball, Cylinder, Wedge, CornerWedge, a block for reference, SpecialMesh
@@ -799,19 +524,6 @@ pub fn shadow_edge() -> Experiment {
 	Experiment { name: "shadow-edge".into(), model, probes, runs }
 }
 
-/// The darkness every bloom / neon experiment starts from: no sun, ambient or sky light.
-fn dark() -> Environment {
-	Environment {
-		brightness: 0.0,
-		ambient: Vec3::ZERO,
-		outdoor_ambient: Vec3::ZERO,
-		environment_diffuse_scale: 0.0,
-		environment_specular_scale: 0.0,
-		global_shadows: false,
-		..Environment::default()
-	}
-}
-
 /// Bloom: small gray Neon sources whose emission spans the bloom threshold (Neon emits
 /// x = 25 · c⁴ for a gray c, notes/render.md), and white sources of growing size, far apart on a
 /// black backdrop; at three exposures.
@@ -991,35 +703,6 @@ pub fn sun_sky_mix() -> Experiment {
 	experiment
 }
 
-/// A loaded model's instances under a fresh Model called `name`, in the document's own DOM.
-fn from_document(name: &str, document: crate::scene::load::Document) -> ModelBuilder {
-	let mut model = ModelBuilder::new(name);
-	model.dom = document.dom;
-	let container = model.dom.insert(model.dom.root_ref(), rbx_dom_weak::InstanceBuilder::new("Model").with_name(name));
-	for root in document.roots {
-		model.dom.transfer_within(root, container);
-	}
-	model.model = container;
-	model
-}
-
-/// A model file under each lighting term alone (sun, flat ambient, sky diffuse, sky specular) and
-/// all together, from the default orbit camera: which term a model's mismatch comes from.
-pub fn decompose(path: &std::path::Path) -> Result<Experiment> {
-	let model = from_document("Decompose", crate::scene::load::read_file(path)?);
-	let off = Environment { global_shadows: true, ..dark() };
-	let base = Environment::default();
-	let camera = CameraSpec::default();
-	let runs = vec![
-		Run { label: "sun".into(), environment: Environment { brightness: base.brightness, ..off.clone() }, camera: camera.clone() },
-		Run { label: "ambient".into(), environment: Environment { ambient: base.ambient, outdoor_ambient: base.outdoor_ambient, ..off.clone() }, camera: camera.clone() },
-		Run { label: "sky-diffuse".into(), environment: Environment { environment_diffuse_scale: 1.0, ..off.clone() }, camera: camera.clone() },
-		Run { label: "sky-specular".into(), environment: Environment { environment_specular_scale: 1.0, ..off.clone() }, camera: camera.clone() },
-		Run { label: "all".into(), environment: base, camera },
-	];
-	Ok(Experiment { name: "decompose".into(), model, probes: Vec::new(), runs })
-}
-
 /// `decompose` from a fixed camera (the parity close-ups): `eye` looking along `look` (as
 /// tools/parity.py places it, towards eye + 10 look) through `fov`; and the sun with the sky specular
 /// (metals are metallic only with the sky specular on: their sun term is that run's less sky-specular's).
@@ -1059,38 +742,6 @@ pub fn sky_context(path: &std::path::Path, eye: Vec3, look: Vec3, fov: f32) -> R
 		})
 		.collect();
 	Ok(experiment)
-}
-
-/// Beam properties an experiment case sets.
-type BeamProperties = Vec<(&'static str, rbx_dom_weak::types::Variant)>;
-
-/// A beam for the beam experiments: between two attachments (CFrames relative to an invisible
-/// anchor part at `origin`), white, opaque, unlit, untextured and still unless `set` overrides it.
-fn add_beam(model: &mut ModelBuilder, name: &str, origin: Vec3, a0: glam::Affine3A, a1: glam::Affine3A, set: &[(&str, rbx_dom_weak::types::Variant)]) {
-	use rbx_dom_weak::InstanceBuilder;
-	use rbx_dom_weak::types::{Color3, ColorSequence, ColorSequenceKeypoint, NumberSequence, NumberSequenceKeypoint, Variant};
-
-	let anchor = model.part(&PartSpec { name: name.into(), cframe: glam::Affine3A::from_translation(origin), size: Vec3::splat(0.2), transparency: 1.0, cast_shadow: false, ..Default::default() });
-	let attachment0 = model.child(anchor, InstanceBuilder::new("Attachment").with_name("A0").with_property("CFrame", crate::scene::build::cframe(a0)));
-	let attachment1 = model.child(anchor, InstanceBuilder::new("Attachment").with_name("A1").with_property("CFrame", crate::scene::build::cframe(a1)));
-	let white = Color3::new(1.0, 1.0, 1.0);
-	let mut beam = InstanceBuilder::new("Beam")
-		.with_name("Beam")
-		.with_property("Attachment0", Variant::Ref(attachment0))
-		.with_property("Attachment1", Variant::Ref(attachment1))
-		.with_property("Color", ColorSequence { keypoints: vec![ColorSequenceKeypoint::new(0.0, white), ColorSequenceKeypoint::new(1.0, white)] })
-		.with_property("Transparency", NumberSequence { keypoints: vec![NumberSequenceKeypoint::new(0.0, 0.0, 0.0), NumberSequenceKeypoint::new(1.0, 0.0, 0.0)] })
-		.with_property("Brightness", 1.0f32)
-		.with_property("LightEmission", 0.0f32)
-		.with_property("LightInfluence", 0.0f32)
-		.with_property("TextureSpeed", 0.0f32)
-		.with_property("Width0", 1.0f32)
-		.with_property("Width1", 1.0f32)
-		.with_property("Segments", 10i32);
-	for (property, value) in set {
-		beam = beam.with_property(*property, value.clone());
-	}
-	model.child(anchor, beam);
 }
 
 /// Black floor and back wall (unlit in the dark environment) behind the beam experiments' views.
@@ -3225,27 +2876,7 @@ pub fn forcefield_pattern() -> Experiment {
 	Experiment { name: "forcefield-pattern".into(), model, probes, runs }
 }
 
-/// Studio's flat quad (1024 x 1024 in the XY plane, normal +Z, uv 0..1 with v down) and smooth
-/// sphere: meshes whose uv layout is known.
-const QUAD_MESH: (&str, [f32; 3]) = ("rbxasset://avatar/compositing/CompositQuad.mesh", [1024.0, 1024.0, 0.000_166_830_75]);
-/// Studio's classic head mesh.
-const HEAD: (&str, [f32; 3]) = ("rbxasset://avatar/heads/head.mesh", [1.197849, 1.2024246, 1.197849]);
 
-/// Gives a MeshPart a mesh (its MeshId and InitialSize).
-fn set_mesh(model: &mut ModelBuilder, part: rbx_dom_weak::types::Ref, (uri, [x, y, z]): (&str, [f32; 3])) {
-	model.set(part, "MeshId", rbx_dom_weak::types::ContentId::from(uri));
-	model.set(part, "InitialSize", rbx_dom_weak::types::Vector3::new(x, y, z));
-}
-
-
-
-
-/// Places a CompositQuad part so that Studio, which draws the mesh with its origin (a corner) at the
-/// part position, shows the quad centred on `center`, turned by `yaw` degrees from facing -Z.
-fn quad_cframe(center: Vec3, size: f32, yaw: f32) -> glam::Affine3A {
-	let rotation = glam::Quat::from_rotation_y(std::f32::consts::PI + yaw.to_radians());
-	glam::Affine3A::from_rotation_translation(rotation, center - rotation * Vec3::new(size * 0.5, size * 0.5, 0.0))
-}
 
 
 /// How a single ForceField layer blends: long flat quads (white, a ship model's green and red, at
@@ -3515,17 +3146,6 @@ pub fn forcefield_levels() -> Experiment {
 	Experiment { name: "forcefield-levels".into(), model, probes, runs }
 }
 
-
-/// Flat ambient light alone (Ambient 0.7): material colour maps show their albedo (x = 0.98 · albedo).
-fn flat_ambient() -> Environment {
-	Environment { ambient: Vec3::splat(0.7), ..dark() }
-}
-
-/// Straight down onto a top face from 59 studs (20° field of view: 53.64 px per stud at a 1116 px
-/// tall viewport, +Z up and -X right in the image, like material-swatches).
-fn top_view(top_center: Vec3) -> CameraSpec {
-	CameraSpec::LookAt { eye: (top_center + Vec3::new(0.0, 59.0, -0.05)).into(), target: top_center.into(), fov: 20.0 }
-}
 
 /// Organic pattern anchoring: identical white CorrodedMetal slabs (36 x 2 x 36) 1024 studs apart,
 /// some shifted by a stud or less, raised, turned, widened, and two slabs side by side, each seen
@@ -3842,21 +3462,10 @@ pub fn organic_uniqueid() -> Experiment {
 	Experiment { name: "organic-uniqueid".into(), model, probes: Vec::new(), runs }
 }
 
-/// Sky images (local files are fine for a Sky): white, and dark blue-gray (45, 47, 49).
-const SKY_WHITE: &str = "rbxasset://textures/AvatarEditorImages/LightPixel.png";
-const SKY_DARK: &str = "rbxasset://textures/AvatarEditorImages/DarkPixel.png";
-
-
 
 /// The sky specular alone (no sun, ambient or sky diffuse).
 fn sky_specular_only(scale: f32) -> Environment {
 	Environment { environment_specular_scale: scale, ..dark() }
-}
-
-/// The default sky without sun and moon discs, and a sky that is white straight up (the Up image)
-/// and dark everywhere else: sharp edges in the reflected sky.
-fn default_sky() -> scene::environment::Sky {
-	scene::environment::Sky { celestial_bodies_shown: false, ..Default::default() }
 }
 
 
@@ -3949,352 +3558,6 @@ pub fn reflectance() -> Experiment {
 	Experiment { name: "reflectance".into(), model, probes, runs }
 }
 
-pub fn experiment(name: &str) -> Result<Experiment> {
-	Ok(match name {
-		"atmosphere-sky" => environment::atmosphere_sky(),
-		"atmosphere-haze" => environment::atmosphere_haze(),
-		"atmosphere-glare" => environment::atmosphere_glare(),
-		"atmosphere-altitude" => environment::atmosphere_altitude(),
-		"atmosphere-objects" => environment::atmosphere_objects(),
-		"atmosphere-objects2" => environment::atmosphere_objects2(),
-		"atmosphere-mips" => environment::atmosphere_mips(),
-		"atmosphere-night-glare" => environment::atmosphere_night_glare(),
-		"fog" => environment::fog(),
-		"fog-near" => environment::fog_near(),
-		"tone-toe" => environment::tone_toe(),
-		"dawn-tint" => environment::dawn_tint(),
-		"shift-diffuse" => environment::shift_diffuse(),
-		"atmosphere-shift" => environment::atmosphere_shift(),
-		"sun-shift" => environment::sun_shift(),
-		"sky-elements" => environment::sky_elements(),
-		"sky-time" => environment::sky_time(),
-		"sky-night" => environment::sky_night(),
-		"post-color" => post::post_color(),
-		"post-color-extreme" => post::post_color_extreme(),
-		"post-color-order" => post::post_color_order(),
-		"tone-retro" => post::tone_retro(),
-		"post-blur" => post::post_blur(),
-		"post-depth" => post::post_depth(),
-		"post-depth-effects" => post::post_depth_effects(),
-		"post-depth-grid" => post::post_depth_grid(),
-		"post-depth-halo" => post::post_depth_halo(),
-		"post-depth-blended" => post::post_depth_blended(),
-		"post-sunrays" => post::post_sunrays(),
-		"post-sunrays-time" => post::post_sunrays_time(),
-		"post-sunrays-clock" => post::post_sunrays_clock(),
-		"post-sunrays-depth" => post::post_sunrays_depth(),
-		"particle-basic" => particles::particle_basic(),
-		"particle-orient" => particles::particle_orient(),
-		"particle-age" => particles::particle_age(),
-		"particle-layers" => particles::particle_layers(),
-		"particle-layers-absent" => particles::particle_layers_absent(),
-		"particle-order" => particles::particle_order(),
-		"particle-motion" => particles::particle_motion(),
-		"particle-spread" => particles::particle_spread(),
-		"particle-shapes" => particles::particle_shapes(),
-		"particle-shape-partial" => particles::particle_shape_partial(),
-		"particle-shape-taper" => particles::particle_shape_taper(),
-		"particle-shape-ellipse" => particles::particle_shape_ellipse(),
-		"particle-cylinder-axis" => particles::particle_cylinder_axis(),
-		"particle-overlap" => particles::particle_overlap(),
-		"particle-drag" => particles::particle_drag(),
-		"particle-spread-frames" => particles::particle_spread_frames(),
-		"particle-locked-accel" => particles::particle_locked_accel(),
-		"particle-copies" => particles::particle_copies(),
-		"particle-drag-accel" => particles::particle_drag_accel(),
-		"particle-soft" => particles::particle_soft(),
-		"particle-soft-size" => particles::particle_soft_size(),
-		"particle-bright" => particles::particle_bright(),
-		"particle-bright-gray" => particles::particle_bright_gray(),
-		"particle-influence" => particles::particle_influence(),
-		"particle-zoffset-near" => particles::particle_zoffset_near(),
-		"particle-zoffset-close" => particles::particle_zoffset_close(),
-		"particle-faint-stack" => particles::particle_faint_stack(),
-		"particle-offscreen" => particles::particle_offscreen(),
-		"particle-drag-negative" => particles::particle_drag_negative(),
-		"particle-near" => particles::particle_near(),
-		"particle-offscreen-reach" => particles::particle_offscreen_reach(),
-		"particle-soft-big" => particles::particle_soft_big(),
-		"particle-timescale" => particles::particle_timescale(),
-		"particle-held-live" => particles::particle_held(false),
-		"particle-held-frozen" => particles::particle_held(true),
-		"particle-overdraw" => particles::particle_overdraw(),
-		"particle-quantize" => particles::particle_quantize(),
-		"particle-budget" => particles::particle_budget(),
-		"trail-shape" => trails::trail_shape(),
-		"trail-shading" => trails::trail_shading(),
-		"beam-scroll" => scroll::beam_scroll(),
-		"trail-texture" => trails::trail_texture(),
-		"trail-life" => trails::trail_life(),
-		"legacy-survey" => legacy::legacy_survey(),
-		"legacy-far" => legacy::legacy_far(),
-		"legacy-far-fire" => legacy::legacy_far_fire(),
-		"legacy-fire-look" => legacy::legacy_fire_look(),
-		"legacy-sparkles-look" => legacy::legacy_sparkles_look(),
-		"legacy-smoke-look" => legacy::legacy_smoke_look(),
-		"legacy-forcefield-look" => legacy::legacy_forcefield_look()?,
-		"legacy-forcefield-where" => legacy::legacy_forcefield_where()?,
-		"legacy-fire-cohort" => legacy::legacy_fire_cohort(),
-		"legacy-fire-parts" => legacy::legacy_fire_parts(),
-		"legacy-fire-cohort-long" => legacy::legacy_fire_cohort_long(),
-		"legacy-fire-flame" => legacy::legacy_fire_flame(),
-		"legacy-fire-secondary" => legacy::legacy_fire_secondary(),
-		"legacy-fire-steady" => legacy::legacy_fire_steady(),
-		"legacy-fire-growth" => legacy::legacy_fire_growth(),
-		"legacy-fire-after" => legacy::legacy_fire_after(),
-		"legacy-fire-moving" => legacy::legacy_fire_moving(),
-		"legacy-fire-blend" => legacy::legacy_fire_blend(),
-		"legacy-fire-grid" => legacy::legacy_fire_grid(),
-		"legacy-fire-cover" => legacy::legacy_fire_cover(),
-		"legacy-fire-pair" => legacy::legacy_fire_pair(),
-		"legacy-fire-mean" => legacy::legacy_fire_mean(),
-		"legacy-fire-life" => legacy::legacy_fire_life(),
-		"legacy-fire-hide" => legacy::legacy_fire_hide(),
-		"legacy-sparkles-mean" => legacy::legacy_sparkles_mean(),
-		"legacy-sparkles-panel" => legacy::legacy_sparkles_panel(),
-		"legacy-smoke-mean" => legacy::legacy_smoke_mean(),
-		"legacy-smoke-cohort" => legacy::legacy_smoke_cohort(),
-		"legacy-smoke-single" => legacy::legacy_smoke_single(),
-		"legacy-smoke-cover" => legacy::legacy_smoke_cover(),
-		"legacy-smoke-late" => legacy::legacy_smoke_late(),
-		"legacy-smoke-white" => legacy::legacy_smoke_white(),
-		"legacy-explosion-ages" => legacy::legacy_explosion_ages(),
-		"legacy-explosion-end" => legacy::legacy_explosion_end(),
-		"legacy-explosion-live" => legacy::legacy_explosion_live(),
-		"legacy-explosion-panel" => legacy::legacy_explosion_panel(),
-		"legacy-forcefield-panel" => legacy::legacy_forcefield_panel(),
-		other if other.starts_with("legacy-explosion-") && legacy::legacy_explosion_radius(&other["legacy-explosion-".len()..]).is_some() => legacy::legacy_explosion_radius(&other["legacy-explosion-".len()..]).context("legacy-explosion radius")?,
-		"legacy-forcefield-mean" => legacy::legacy_forcefield_mean()?,
-		"legacy-smoke-stack" => legacy::legacy_stack("smoke").context("legacy stack")?,
-		"legacy-sparkles-stack" => legacy::legacy_stack("sparkles").context("legacy stack")?,
-		other if other.starts_with("legacy-fire-") && legacy::legacy_fire_scale(&other["legacy-fire-".len()..]).is_some() => legacy::legacy_fire_scale(&other["legacy-fire-".len()..]).context("legacy-fire scale")?,
-		other if other.starts_with("vfx-attack:") => attacks::vfx_attack(&other["vfx-attack:".len()..])?,
-		other if other.starts_with("vfx-emitter:") => attacks::vfx_emitter(&other["vfx-emitter:".len()..])?,
-		other if other.starts_with("exposure:") || other.starts_with("exposure(") => exposure::experiment(other)?,
-		other if other.starts_with("vfx-sweep:") => sweep::experiment(&other["vfx-sweep:".len()..])?,
-		other if other.starts_with("particle-model:") => particles::particle_model(&other["particle-model:".len()..])?,
-		other if other.starts_with("particle-view:") => particles::particle_view(&other["particle-view:".len()..])?,
-		"forcefield-levels" => forcefield_levels(),
-		"forcefield-blend" => forcefield_blend(),
-		"forcefield-angles" => forcefield_angles(),
-		"forcefield-shadow" => forcefield_shadow(),
-		"forcefield-depth" => forcefield_depth(),
-		"forcefield-contact" => forcefield_contact(),
-		"forcefield-neon" => forcefield_neon(),
-		"forcefield-basics" => forcefield_basics(),
-		"forcefield-pattern" => forcefield_pattern(),
-		"beam-shape" => beam_shape(),
-		"beam-texture" => beam_texture(),
-		"beam-color" => beam_color(),
-		"beam-brightness" => beam_brightness(),
-		"beam-influence" => beam_influence(),
-		"beam-ties" => beam_ties(),
-		"beam-sequence" => beam_sequence(),
-		"beam-order" => beam_order(),
-		"beam-sort" => beam_sort(),
-		"beam-misc" => beam_misc(),
-		"ibl-ground" => ibl_ground(),
-		"reflectance" => reflectance(),
-		"reflectance-meshes" => reflectance_meshes(),
-		"specular-spheres" => specular_spheres(),
-		"material-swatches" => material_swatches(),
-		"surfaces" => surfaces(),
-		"surfaces-shapes" => surfaces_shapes(),
-		"highlights" => highlights(),
-		"neon-slabs" => neon_slabs(),
-		"neon-angles" => neon_angles(),
-		"neon-slabs-bloom" => neon_slabs_bloom(),
-		"neon-tone" => neon_tone(),
-		"tone-top" => tone_top(),
-		"bloom-wide" => bloom_wide(),
-		"aa-edges-far" => aa_edges(),
-		"lightgrid" => lightgrid(),
-		"humanoid-phase" => humanoid_phase(),
-		"lg-height" => lightgrid::lg_height(),
-		"lg-size" => lightgrid::lg_size(),
-		"lg-edge" => lightgrid::lg_edge(),
-		"lg-specular" => lightgrid::lg_specular(),
-		"lg-occupancy" => lightgrid::lg_occupancy(),
-		"lg-layer" => lightgrid::lg_layer(),
-		"lg-terms" => lightgrid::lg_terms(),
-		"lg-sky" => lightgrid::lg_sky(),
-		"lg-walls" => lightgrid::lg_walls(),
-		"lg-shapes" => lightgrid::lg_shapes(),
-		"lg-steps" => lightgrid::lg_steps(),
-		"ao-distance" => lightgrid::ao_distance(),
-		"ao-far" => lightgrid::ao_far(),
-		"ao-fade" => lightgrid::ao_fade(),
-		"ao-gap" => lightgrid::ao_gap(),
-		"ao-corner" => lightgrid::ao_corner(),
-		"ao-scale" => lightgrid::ao_scale(),
-		"ao-depth" => lightgrid::ao_depth(),
-		"ao-dolly" => lightgrid::ao_dolly(),
-		"ao-size" => lightgrid::ao_size(),
-		"ao-layers" => lightgrid::ao_layers(),
-		"ao-ramps" => lightgrid::ao_ramps(),
-		"ao-relief" => lightgrid::ao_relief(),
-		"ao-thin" => lightgrid::ao_thin(),
-		"ao-sees" => lightgrid::ao_sees(),
-		"ao-transparency" => lightgrid::ao_transparency(),
-		"material-mapping" => material_mapping(),
-		"neon-discs" => neon_discs(),
-		"metal-diffuse" => metal_diffuse(),
-		"sky-reflection" => sky_reflection(),
-		"material-offsets" => material_offsets(),
-		"organic-anchor" => organic_anchor(),
-		"organic-variant" => organic_variant(),
-		"organic-maps" => organic_maps(),
-		"organic-slopes" => organic_slopes(),
-		"organic-sun" => organic_sun(),
-		"tintmask-ramp" => tintmask_ramp()?,
-		"tintmask-emission" => tintmask_emission()?,
-		"organic-reset" => organic_reset(),
-		"organic-uniqueid" => organic_uniqueid(),
-		"organic-builtin" => organic_builtin(),
-		"meshpart-materials" => meshpart_materials(),
-		"material-placement" => material_placement(),
-		"material-distance" => material_distance(),
-		"material-far" => material_far(),
-		"material-depths" => material_depths(),
-		"material-tint" => material_tint(),
-		"material-zoom" => material_zoom(),
-		"material-phase" => material_phase(),
-		"material-glass" => material_glass(),
-		"sky-faces" => sky_faces(),
-		"sky-light" => sky_light(),
-		"sky-kernel" => sky_kernel(),
-		"shadow-contact" => shadow_contact(),
-		"shadow-cascades" => shadows::shadow_cascades(),
-		"shadow-cascade-map" => shadows::shadow_cascade_map(),
-		"shadow-softness" => shadows::shadow_softness(),
-		"shadow-cascade-down" => shadows::shadow_cascade_down(),
-		"shadow-texels" => shadows::shadow_texels(),
-		"shadow-gap" => shadows::shadow_gap(),
-		"sun-sky-mix" => sun_sky_mix(),
-		"neon-transparency" => neon_transparency(),
-		"neon-colors" => neon_colors(),
-		"shadow-steps" => shadow_steps(),
-		"bloom-probe" => bloom_probe(),
-		"shapes-close" => shapes_close(),
-		"specialmesh-sizes" => specialmesh_sizes(),
-		"tessellation-ball" => tessellation(0),
-		"tessellation-cylinder" => tessellation(2),
-		"shadow-edge" => shadow_edge(),
-		"sun-board" => sun_board(&[
-			(0.25, 0.0),
-			(0.5, 0.0),
-			(0.75, 0.0),
-			(1.0, 0.0),
-			(1.5, 0.0),
-			(2.0, 0.0),
-			(2.5, 0.0),
-			(3.0, 0.0),
-			(5.0, 0.0),
-			(8.0, 0.0),
-			(1.0, -2.0),
-			(1.0, -1.0),
-			(1.0, 1.0),
-			(1.0, 2.0),
-			(1.0, 3.0),
-		]),
-		"ambient-cubes" => ambient_cubes(),
-		"neon-rows" => neon_rows(),
-		"bloom-threshold" => bloom::bloom_threshold(),
-		"bloom-size" => bloom::bloom_size(),
-		"bloom-colors" => bloom::bloom_colors(),
-		"bloom-kernel" => bloom::bloom_kernel(),
-		"bloom-effect" => bloom::bloom_effect(),
-		"bloom-lines" => bloom::bloom_lines(),
-		"bloom-phase" => bloom::bloom_phase(),
-		"bloom-dots" => bloom::bloom_dots(),
-		"bloom-pairs" => bloom::bloom_pairs(),
-		"bloom-shape" => bloom::bloom_shape(),
-		"bloom-hue" => bloom::bloom_hue(),
-		"neon-cap" => bloom::neon_cap(),
-		"bloom-effect-size" => bloom::bloom_effect_size(),
-		"light-falloff" => lights::light_falloff(),
-		"light-range" => lights::light_range(),
-		"light-spot" => lights::light_spot(),
-		"light-surface" => lights::light_surface(),
-		"light-surface-floor" => lights::light_surface_floor(),
-		"light-angle-small" => lights::light_angle_small(),
-		"light-surface-apex-small" => lights::light_surface_apex_small(),
-		"light-surface-back" => lights::light_surface_back(),
-		"light-shadows" => lights::light_shadows(),
-		"light-materials" => lights::light_materials(),
-		"light-surface-rect" => lights::light_surface_rect(),
-		"light-brightness" => lights::light_brightness(),
-		"light-particles" => lights::light_particles(),
-		"light-transparency" => lights::light_transparency(),
-		"light-many" => lights::light_many(),
-		"light-near" => lights::light_near(),
-		"light-surface-apex" => lights::light_surface_apex(),
-		"light-particle-field" => lights::light_particle_field(),
-		"light-particle-voxels" => lights::light_particle_voxels(),
-		"light-night" => lights::light_night(),
-		"light-graze" => lights::light_graze(),
-		"light-parents" => lights::light_parents(),
-		"light-particle-reach" => lights::light_particle_reach(),
-		"light-reach" => lights::light_reach(),
-		"light-far" => lights::light_far(),
-		"light-far-transparent" => lights::light_far_transparent(),
-		"light-far-range" => lights::light_far_range(),
-		"light-latency" => lights::light_latency(),
-		"light-night-sky" => lights::light_night_sky(),
-		"light-night-terms" => lights::light_night_terms(),
-		"light-night-twilight" => lights::light_night_twilight(),
-		"light-night-sky2" => lights::light_night_sky2(),
-		"light-graze-kinds" => lights::light_graze_kinds(),
-		"light-graze-pairs" => lights::light_graze_pairs(),
-		"light-particle-cones" => lights::light_particle_cones(),
-		"light-particle-narrow" => lights::light_particle_narrow(),
-		"light-particle-cut" => lights::light_particle_cut(),
-		"light-graze-more" => lights::light_graze_more(),
-		"light-knife-edge" => lights::light_knife_edge(),
-		"gui-surface-basics" => guis::gui_surface_basics(),
-		"gui-billboard-basics" => guis::gui_billboard_basics(),
-		"gui-light" => guis::gui_light(),
-		"gui-highlight" => guis::gui_highlight(),
-		"gui-billboard-limits" => guis::gui_billboard_limits(),
-		"gui-brightness" => guis::gui_brightness(),
-		"gui-brightness-alpha" => guis::gui_brightness_alpha(),
-		"gui-bloom-layers" => guis::gui_bloom_layers(),
-		"mesh-origin" => geometry::mesh_origin()?,
-		"specialmesh-placement" => geometry::specialmesh_placement()?,
-		"mesh-lod-hq" => geometry::mesh_lod_hq()?,
-		"character-anchor" => characters::character_anchor()?,
-		"character-single" => characters::character_single()?,
-		other if other.starts_with("decompose:") => decompose(std::path::Path::new(&other["decompose:".len()..]))?,
-		other if other.starts_with("shadow-view:") => {
-			let (eye, look, fov, path) = view_spec(other, "shadow-view")?;
-			shadows::shadow_view(path, eye, look, fov)?
-		}
-		other if other.starts_with("decompose-view:") => {
-			let (eye, look, fov, path) = view_spec(other, "decompose-view")?;
-			decompose_view(path, eye, look, fov)?
-		}
-		other if other.starts_with("sky-context:") => {
-			let (eye, look, fov, path) = view_spec(other, "sky-context")?;
-			sky_context(path, eye, look, fov)?
-		}
-		other if other.starts_with("cap-terms:") => cap_terms(std::path::Path::new(&other["cap-terms:".len()..]))?,
-		other if other.starts_with("fresh-view:") => {
-			let (eye, look, fov, path) = view_spec(other, "fresh-view")?;
-			fresh_view(path, eye, look, fov)?
-		}
-		other if other.starts_with("fresh-decompose:") => {
-			let (eye, look, fov, path) = view_spec(other, "fresh-decompose")?;
-			fresh_decompose(path, eye, look, fov)?
-		}
-		other if other.starts_with("ao-model:") => lightgrid::ao_model(std::path::Path::new(&other["ao-model:".len()..]))?,
-		// a parity close-up's camera
-		other if other.starts_with("ao-view:") => lightgrid::ao_view(std::path::Path::new(&other["ao-view:".len()..]), Vec3::new(150.0, 70.0, -412.0), Vec3::new(-0.633, -0.416, 0.653), 40.0)?,
-		// from ao-model's default camera on a character
-		other if other.starts_with("ao-fov:") => lightgrid::ao_fov(std::path::Path::new(&other["ao-fov:".len()..]), Vec3::new(56.38277, 5.810_473, 37.54002), Vec3::new(-0.469_846_6, -0.342_020_06, 0.813_797_5), 70.0)?,
-		other => bail!("unknown experiment {other:?} (the names are in crates/r-object/src/studio/calibrate.rs, experiment())"),
-	})
-}
-
 
 /// `glass-distort`'s black Plastic wall (80 x 40 studs about the origin, head-on from 51 studs) reads
 /// its sky specular 6-10 % under r-object's on its lower half and as r-object's on its top, where `ibl-walls`'
@@ -4314,39 +3577,6 @@ pub fn ibl_ground() -> Experiment {
 		}
 	}
 	Experiment { name: "ibl-ground".into(), model, probes: Vec::new(), runs }
-}
-
-/// The catalog cap's dark crown reads 0.4-1.1 of 255 brighter in r-object in green and blue (its sky
-/// specular 2-3 % over Studio's, the sun's term 1-2 %): the cap (its asset file, a Plastic block with
-/// a textured FileMesh) in tools/parity.py's iso view, with a dark and a white Plastic ball and a dark
-/// SmoothPlastic one beside it as far from the camera; under the sky specular alone at 0 and +2 EV
-/// (the tone curve's toe against the reflection), the sun alone and the default lighting.
-pub fn cap_terms(path: &std::path::Path) -> Result<Experiment> {
-	let document = crate::scene::load::read_file(path)?;
-	let center = crate::scene::extract::extract(&document).parts.first().map(|part| Vec3::from(part.cframe.translation)).unwrap_or(Vec3::ZERO);
-	let mut experiment = decompose(path)?;
-	experiment.name = "cap-terms".into();
-	// tools/parity.py's catalog-cap iso view (its report's camera)
-	let eye = Vec3::new(1.627_135_3, 7.053_428, -1.192_503);
-	let look = Vec3::new(-0.577_353, -0.577_344_7, 0.577_353);
-	let right = look.cross(Vec3::Y).normalize();
-	let up = right.cross(look).normalize();
-	let distance = (center - eye).length();
-	for (name, offset, color, material) in [("dark-plastic", right * 2.4, 70u8, 256u32), ("white-plastic", -right * 2.4, 255, 256), ("dark-smooth", -up * 2.2, 70, 272)] {
-		// as far from the eye as the cap
-		let position = eye + (center + offset - eye).normalize() * distance;
-		experiment.model.part(&PartSpec { name: name.into(), cframe: glam::Affine3A::from_translation(position), size: Vec3::splat(1.6), color: [color; 3], material, shape: Some(0), cast_shadow: false, ..Default::default() });
-	}
-	let camera = CameraSpec::LookAt { eye: eye.into(), target: (eye + look * 10.0).into(), fov: 70.0 };
-	let off = Environment { brightness: 0.0, ambient: Vec3::ZERO, outdoor_ambient: Vec3::ZERO, environment_diffuse_scale: 0.0, environment_specular_scale: 0.0, ..Environment::default() };
-	let sky = Environment { environment_specular_scale: 1.0, ..off.clone() };
-	experiment.runs = vec![
-		Run { label: "sky-ev0".into(), environment: sky.clone(), camera: camera.clone() },
-		Run { label: "sky-ev2".into(), environment: Environment { exposure_compensation: 2.0, ..sky }, camera: camera.clone() },
-		Run { label: "sun-ev0".into(), environment: Environment { brightness: 2.0, ..off }, camera: camera.clone() },
-		Run { label: "all-ev0".into(), environment: Environment::default(), camera },
-	];
-	Ok(experiment)
 }
 
 /// A fresh capture of a view the cache already holds: the default lighting with FogEnd 100001 (a new
@@ -4379,7 +3609,8 @@ pub fn fresh_decompose(path: &std::path::Path, eye: Vec3, look: Vec3, fov: f32) 
 }
 
 /// A view experiment's spec, `<name>:<eye x,y,z,look x,y,z,fov>:<path>`: eye, look, fov and path.
-fn view_spec<'a>(spec: &'a str, name: &str) -> Result<(Vec3, Vec3, f32, &'a std::path::Path)> {
+#[doc(hidden)]
+pub fn view_spec<'a>(spec: &'a str, name: &str) -> Result<(Vec3, Vec3, f32, &'a std::path::Path)> {
 	let (camera, path) = spec[name.len() + 1..].split_once(':').with_context(|| format!("{name}:<eye x,y,z,look x,y,z,fov>:<path>"))?;
 	let numbers: Vec<f32> = camera.split(',').map(|value| value.trim().parse::<f32>()).collect::<Result<_, _>>().with_context(|| format!("{name}: the camera's seven numbers"))?;
 	if numbers.len() != 7 {

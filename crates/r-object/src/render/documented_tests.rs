@@ -32,7 +32,8 @@ fn one_particle(frame: Affine3A, age: f32, builder: InstanceBuilder) -> Particle
 }
 
 /// How far the top edge of the one particle's picture is turned clockwise on the screen, in degrees.
-pub(super) fn turned_clockwise(emitter: &ParticleEmitter) -> f32 {
+#[doc(hidden)]
+pub fn turned_clockwise(emitter: &ParticleEmitter) -> f32 {
 	let mut vertices: Vec<ParticleVertex> = Vec::new();
 	quads(emitter, &simulate(emitter), &front(), 1.0, None, &mut vertices);
 	let corner = |u: f32, v: f32| vertices.iter().find(|vertex| (vertex.uv[0] - u).abs() < 1e-5 && (vertex.uv[1] - v).abs() < 1e-5).map(|vertex| Vec3::from(vertex.position)).expect("a corner");
@@ -147,24 +148,29 @@ fn particles_inherit_their_parts_velocity() {
 
 /// An instance to make, once or with another property each time (an `InstanceBuilder` is neither read nor cloned).
 #[derive(Clone)]
-pub(super) struct Made {
-	pub(super) class: &'static str,
+#[doc(hidden)]
+pub struct Made {
+	#[doc(hidden)]
+	pub class: &'static str,
 	name: Option<&'static str>,
 	properties: Vec<(&'static str, Variant)>,
 }
 
 impl Made {
-	pub(super) fn new(class: &'static str) -> Self {
+	#[doc(hidden)]
+	pub fn new(class: &'static str) -> Self {
 		Self { class, name: None, properties: Vec::new() }
 	}
 
-	pub(super) fn with_name(mut self, name: &'static str) -> Self {
+	#[doc(hidden)]
+	pub fn with_name(mut self, name: &'static str) -> Self {
 		self.name = Some(name);
 		self
 	}
 
 	/// With this value for `property`, in place of the one it had.
-	pub(super) fn with_property(mut self, property: &'static str, value: impl Into<Variant>) -> Self {
+	#[doc(hidden)]
+	pub fn with_property(mut self, property: &'static str, value: impl Into<Variant>) -> Self {
 		self.properties.retain(|(name, _)| *name != property);
 		self.properties.push((property, value.into()));
 		self
@@ -178,18 +184,22 @@ impl From<Made> for InstanceBuilder {
 }
 
 /// A renderer of its own with a folder for the images and meshes a test makes.
-pub(super) struct Studio {
-	pub(super) renderer: super::Renderer,
+#[doc(hidden)]
+pub struct Studio {
+	#[doc(hidden)]
+	pub renderer: super::Renderer,
 	state: FixtureState,
 }
 
-pub(super) const SIDE: usize = 96;
+#[doc(hidden)]
+pub const SIDE: usize = 96;
 
 /// The folder a Studio made without an install has for Roblox's content: empty, but for what a test puts there.
 const NO_INSTALL: &str = "no-roblox-install";
 
 /// An uncompressed DDS file `width` pixels wide of these RGBA pixels.
-pub(super) fn dds(width: u32, pixels: &[[u8; 4]]) -> Vec<u8> {
+#[doc(hidden)]
+pub fn dds(width: u32, pixels: &[[u8; 4]]) -> Vec<u8> {
 	let mut bytes = b"DDS ".to_vec();
 	let mut word = |value: u32| bytes.extend_from_slice(&value.to_le_bytes());
 	[124, 0x100f, pixels.len() as u32 / width, width, width * 4, 0, 1].into_iter().for_each(&mut word);
@@ -201,12 +211,14 @@ pub(super) fn dds(width: u32, pixels: &[[u8; 4]]) -> Vec<u8> {
 }
 
 impl Studio {
-	pub(super) fn new(name: &str) -> Self {
+	#[doc(hidden)]
+	pub fn new(name: &str) -> Self {
 		Self::with(name, true)
 	}
 
 	/// One that finds no Roblox install's content: what it draws takes nothing from Roblox's files.
-	pub(super) fn without_an_install(name: &str) -> Self {
+	#[doc(hidden)]
+	pub fn without_an_install(name: &str) -> Self {
 		Self::with(name, false)
 	}
 
@@ -221,19 +233,22 @@ impl Studio {
 		Self { renderer: super::Renderer::new(super::test_gpu(), r_object_assets::Assets::new(config)).expect("a renderer"), state }
 	}
 
-	pub(super) fn file(&self, name: &str, bytes: &[u8]) -> ContentId {
+	#[doc(hidden)]
+	pub fn file(&self, name: &str, bytes: &[u8]) -> ContentId {
 		let path = self.state.path().join(name);
 		std::fs::write(&path, bytes).unwrap();
 		ContentId::from(file_uri(&path).as_str())
 	}
 
 	/// An image `width` pixels wide of these RGBA pixels.
-	pub(super) fn image(&self, name: &str, width: u32, pixels: &[[u8; 4]]) -> ContentId {
+	#[doc(hidden)]
+	pub fn image(&self, name: &str, width: u32, pixels: &[[u8; 4]]) -> ContentId {
 		self.file(name, &dds(width, pixels))
 	}
 
 	/// A flat image of one colour.
-	pub(super) fn flat(&self, name: &str, color: [u8; 4]) -> ContentId {
+	#[doc(hidden)]
+	pub fn flat(&self, name: &str, color: [u8; 4]) -> ContentId {
 		self.image(name, 16, &[color; 256])
 	}
 
@@ -242,12 +257,14 @@ impl Studio {
 		self.picture(&lit(model, light), background).iter().step_by(4).copied().collect()
 	}
 
-	pub(super) fn picture(&self, scene: &Scene, background: f32) -> Vec<u8> {
+	#[doc(hidden)]
+	pub fn picture(&self, scene: &Scene, background: f32) -> Vec<u8> {
 		self.view(scene, background).0
 	}
 
 	/// What a picture of the scene could not draw as it should, and why.
-	pub(super) fn missing(&self, scene: &Scene) -> Vec<String> {
+	#[doc(hidden)]
+	pub fn missing(&self, scene: &Scene) -> Vec<String> {
 		self.view(scene, 0.0).1
 	}
 
@@ -259,7 +276,8 @@ impl Studio {
 }
 
 /// The scene of `model` in the dark: no ambient, no sun, no sky, until `light` sets some.
-pub(super) fn lit(model: ModelBuilder, light: impl FnOnce(&mut crate::scene::Environment)) -> Scene {
+#[doc(hidden)]
+pub fn lit(model: ModelBuilder, light: impl FnOnce(&mut crate::scene::Environment)) -> Scene {
 	let mut scene = extract(&model.into_document());
 	let environment = &mut scene.environment;
 	(environment.ambient, environment.outdoor_ambient, environment.brightness) = (Vec3::ZERO, Vec3::ZERO, 0.0);
@@ -269,7 +287,8 @@ pub(super) fn lit(model: ModelBuilder, light: impl FnOnce(&mut crate::scene::Env
 	scene
 }
 
-pub(super) fn daylight(environment: &mut crate::scene::Environment) {
+#[doc(hidden)]
+pub fn daylight(environment: &mut crate::scene::Environment) {
 	environment.ambient = Vec3::splat(0.5);
 }
 
@@ -305,7 +324,8 @@ fn a_decals_rotation_turns_its_uvs_clockwise() {
 	assert!(half[2] && !half[0], "top, right, bottom, left: {half:?}");
 }
 
-pub(super) fn morning(environment: &mut crate::scene::Environment) {
+#[doc(hidden)]
+pub fn morning(environment: &mut crate::scene::Environment) {
 	(environment.clock_time, environment.geographic_latitude, environment.brightness) = (9.0, 30.0, 2.0);
 }
 
@@ -608,7 +628,8 @@ fn particles_keep_what_they_were_emitted_with() {
 }
 
 /// Union mesh data (CSGMDL version 2, XOR-obfuscated as the mesh crate reads it) of one quad of these corners facing `normal`.
-pub(super) fn one_face_union(corners: [Vec3; 4], normal: Vec3) -> Vec<u8> {
+#[doc(hidden)]
+pub fn one_face_union(corners: [Vec3; 4], normal: Vec3) -> Vec<u8> {
 	const KEY: [u8; 31] = [86, 46, 110, 88, 49, 32, 48, 4, 52, 105, 12, 119, 12, 1, 94, 0, 26, 96, 55, 105, 29, 82, 43, 7, 79, 36, 89, 101, 83, 4, 122];
 	let mut bytes = b"CSGMDL".to_vec();
 	let word = |bytes: &mut Vec<u8>, value: u32| bytes.extend_from_slice(&value.to_le_bytes());

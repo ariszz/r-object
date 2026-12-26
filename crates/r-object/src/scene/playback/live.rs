@@ -162,9 +162,11 @@ pub(super) struct ViewScan {
 
 /// What a take changed of a [`LiveState`]'s resolution, which [`LiveState::apply`] sets in the document drawn.
 #[derive(Default)]
-pub(crate) struct Grown {
+#[doc(hidden)]
+pub struct Grown {
 	/// Why it could not be extended: the recording is resolved anew
-	pub(crate) anew: Option<&'static str>,
+	#[doc(hidden)]
+	pub anew: Option<&'static str>,
 	channels: Vec<usize>,
 	tracks: Vec<usize>,
 	/// Previously active tracks whose `last_key.0 >= prev_time`, needing one final `apply` after time advances past their last key.
@@ -181,7 +183,8 @@ pub(crate) struct Grown {
 
 /// Sparse delta between the file [`Document`] and the latest applied frame state over a single
 /// shared `Document`, avoiding duplicating untouched instances and properties in [`crate::scene::live::Live`].
-pub(crate) struct FileOverlay {
+#[doc(hidden)]
+pub struct FileOverlay {
 	/// True while `document` holds the applied frame state (and `props`/`seeds` hold file values).
 	/// False while `document` holds the file state (and `props`/`seeds`/`applied_*` hold applied values).
 	in_applied: bool,
@@ -263,7 +266,8 @@ impl FileOverlay {
 	}
 
 	/// Restores `doc` to the exact file state, saving the current applied values inside this overlay.
-	pub(crate) fn switch_to_file(&mut self, doc: &mut Document) {
+	#[doc(hidden)]
+	pub fn switch_to_file(&mut self, doc: &mut Document) {
 		if !self.in_applied {
 			return;
 		}
@@ -339,7 +343,8 @@ impl FileOverlay {
 
 	/// Restores `doc` from the file state back to the latest applied frame state (preserving any new
 	/// children grafted while in file state).
-	pub(crate) fn switch_to_applied(&mut self, doc: &mut Document) {
+	#[doc(hidden)]
+	pub fn switch_to_applied(&mut self, doc: &mut Document) {
 		if self.in_applied {
 			return;
 		}
@@ -469,15 +474,20 @@ impl FileView<'_> {
 
 /// What [`LiveState::apply`] changed in the document drawn.
 #[derive(Default, Debug)]
-pub(crate) struct Changes {
+#[doc(hidden)]
+pub struct Changes {
 	/// Each property set or put back
-	pub(crate) props: Vec<(Ref, rbx_dom_weak::Ustr)>,
+	#[doc(hidden)]
+	pub props: Vec<(Ref, rbx_dom_weak::Ustr)>,
 	/// Each instance put under another parent, with the one it had
-	pub(crate) parents: Vec<(Ref, Ref)>,
+	#[doc(hidden)]
+	pub parents: Vec<(Ref, Ref)>,
 	/// Each parent whose children's order changed
-	pub(crate) orders: Vec<Ref>,
+	#[doc(hidden)]
+	pub orders: Vec<Ref>,
 	/// The instances that came (each new subtree's top)
-	pub(crate) came: Vec<Ref>,
+	#[doc(hidden)]
+	pub came: Vec<Ref>,
 }
 
 /// File poses and overrides parallel to [`Movers::list`].
@@ -600,7 +610,8 @@ type WorldSpans = HashMap<Ref, Vec<(f32, bool)>>;
 
 /// Move the old timeline lists only while rebuilding. Cleared calls still
 /// determine both burst ordinals and particle indices.
-pub(crate) struct LiveScans {
+#[doc(hidden)]
+pub struct LiveScans {
 	scans: super::Scans,
 	through: Option<f32>,
 	prior: HashMap<Ref, (u64, u64)>,
@@ -610,7 +621,8 @@ pub(crate) struct LiveScans {
 }
 
 /// A recording's resolution a live scene extends take by take (module docs).
-pub(crate) struct LiveState {
+#[doc(hidden)]
+pub struct LiveState {
 	resolved: Resolved<'static>,
 	paths: PathCache,
 	/// Each channel by the content ID name it also sets ([`Channel::alias`])
@@ -666,7 +678,8 @@ pub(crate) struct LiveState {
 
 impl LiveState {
 	/// The recording resolved at its latest frame, and `applied`, a copy of `file`, brought to that frame's state.
-	pub(crate) fn new(playback: &Playback, file: &Document, time: f32, no_chrome: bool, fast: bool, applied: &mut Document) -> Result<Self> {
+	#[doc(hidden)]
+	pub fn new(playback: &Playback, file: &Document, time: f32, no_chrome: bool, fast: bool, applied: &mut Document) -> Result<Self> {
 		let mut state = Self::build_on_file(playback, file, time, no_chrome, fast)?;
 		let _ = state.resolved.apply_state(applied)?;
 		state.resolved.moving.get_mut().clear();
@@ -675,7 +688,8 @@ impl LiveState {
 
 	/// Like [`LiveState::new`], but mutates `document` in place from file state to applied state and
 	/// returns the sparse [`FileOverlay`] capturing the file baseline without cloning `document`.
-	pub(crate) fn new_in_place(playback: &Playback, document: &mut Document, time: f32, no_chrome: bool, fast: bool) -> Result<(Self, FileOverlay)> {
+	#[doc(hidden)]
+	pub fn new_in_place(playback: &Playback, document: &mut Document, time: f32, no_chrome: bool, fast: bool) -> Result<(Self, FileOverlay)> {
 		let mut state = Self::build_on_file(playback, document, time, no_chrome, fast)?;
 		let undo = state.resolved.apply_state(document)?;
 		state.resolved.moving.get_mut().clear();
@@ -785,7 +799,8 @@ impl LiveState {
 	/// Whether [`LiveState::grow`] will read file-state properties or parents from `file` for this take.
 	/// Pure-motion / camera-only / idle takes do not touch `file`, so single-document mode skips
 	/// switching to file state entirely on those frames.
-	pub(crate) fn needs_file_for_grow(&self, playback: &Playback, grafted: &[Ref], file_refs: &[(Ref, &'static str)]) -> bool {
+	#[doc(hidden)]
+	pub fn needs_file_for_grow(&self, playback: &Playback, grafted: &[Ref], file_refs: &[(Ref, &'static str)]) -> bool {
 		!grafted.is_empty()
 			|| !file_refs.is_empty()
 			|| playback.actions.len() > self.actions
@@ -793,13 +808,15 @@ impl LiveState {
 	}
 
 	/// The resolution at the latest frame.
-	pub(crate) fn resolved(&self) -> &Resolved<'static> {
+	#[doc(hidden)]
+	pub fn resolved(&self) -> &Resolved<'static> {
 		&self.resolved
 	}
 
 	/// Whether every time-evolving effect in `scene` (particles, ForceField onset, trails, scrolling beams, textured ForceFields)
 	/// produces the exact same result from `from` through `to` with no new actions or motion.
-	pub(crate) fn effects_still(&self, applied: &Document, scene: &crate::scene::Scene, from: f32, to: f32) -> bool {
+	#[doc(hidden)]
+	pub fn effects_still(&self, applied: &Document, scene: &crate::scene::Scene, from: f32, to: f32) -> bool {
 		if to == from {
 			return true;
 		}
@@ -853,12 +870,14 @@ impl LiveState {
 	}
 
 	/// What its history keeps for a resolution made anew ([`super::Scans`]).
-	pub(crate) fn into_scans(self) -> super::Scans {
+	#[doc(hidden)]
+	pub fn into_scans(self) -> super::Scans {
 		self.resolved.into_scans()
 	}
 
 	/// A kept scene also needs the calls a sweep removed from its actions.
-	pub(crate) fn into_live_scans(mut self, file: &Document) -> LiveScans {
+	#[doc(hidden)]
+	pub fn into_live_scans(mut self, file: &Document) -> LiveScans {
 		let mut calls = Vec::new();
 		let mut prior = self.resolved.live.as_mut().map(|live| std::mem::take(&mut live.prior)).unwrap_or_default();
 		let mut removed = HashMap::new();
@@ -910,7 +929,8 @@ impl LiveState {
 
 	/// Splice by frame, never by count. A retained mixed action may have
 	/// replayed some of the prefix. World spans are applied to raw calls once.
-	pub(crate) fn resume(&mut self, kept: LiveScans, file: &Document) {
+	#[doc(hidden)]
+	pub fn resume(&mut self, kept: LiveScans, file: &Document) {
 		let r = &mut self.resolved;
 		r.resume(kept.scans);
 		let start = -r.playback.prewarm;
@@ -952,22 +972,26 @@ impl LiveState {
 	}
 
 	/// Whether it cannot be extended at all (each frame is resolved anew from the whole recording, which then keeps it all).
-	pub(crate) fn unsupported(&self) -> bool {
+	#[doc(hidden)]
+	pub fn unsupported(&self) -> bool {
 		self.unsupported.is_some()
 	}
 
 	/// How many of the playback's motion `index`'s keys it took in (None: not that motion yet).
-	pub(crate) fn keys_taken(&self, index: usize) -> Option<usize> {
+	#[doc(hidden)]
+	pub fn keys_taken(&self, index: usize) -> Option<usize> {
 		self.keys.get(index).copied()
 	}
 
 	/// How many of the playback's actions it took in.
-	pub(crate) fn actions_taken(&self) -> usize {
+	#[doc(hidden)]
+	pub fn actions_taken(&self) -> usize {
 		self.actions
 	}
 
 	/// A sweep can run between push and grow. Only the drawn grid can be checkpointed.
-	pub(crate) fn begin_sweep(&mut self, document: &Document, playback: &Playback, cut: f32) -> f32 {
+	#[doc(hidden)]
+	pub fn begin_sweep(&mut self, document: &Document, playback: &Playback, cut: f32) -> f32 {
 		// A correction between push and grow can still revise an earlier
 		// step. Keep that whole frame out of every checkpoint in this sweep.
 		let cut = playback.actions[self.actions.min(playback.actions.len())..].iter()
@@ -1014,7 +1038,8 @@ impl LiveState {
 	}
 
 	/// Latest eligible frame. A raw time before the cut can land on a retained frame.
-	pub(crate) fn last_frame_before(&self, cut: f32) -> Option<f32> {
+	#[doc(hidden)]
+	pub fn last_frame_before(&self, cut: f32) -> Option<f32> {
 		let frames = &self.resolved.frames;
 		let end = frames.partition_point(|&frame| frame < cut - FORGET_MARGIN);
 		frames[..end].last().copied()
@@ -1022,7 +1047,8 @@ impl LiveState {
 
 	/// A delayed event may require replay. Preserve burst order (even a cleared
 	/// burst contributes to stream indices) and the poses read by live births.
-	pub(crate) fn particle_history<'a>(&'a self, document: &Document, overlay: Option<&FileOverlay>) -> impl Fn(&Action) -> bool + use<'a> {
+	#[doc(hidden)]
+	pub fn particle_history<'a>(&'a self, document: &Document, overlay: Option<&FileOverlay>) -> impl Fn(&Action) -> bool + use<'a> {
 		let r = &self.resolved;
 		let needs = r.live.as_ref().map(|live| live.needs.lock());
 		// Subtree actions resolve on the file, including with a single applied document.
@@ -1080,7 +1106,8 @@ impl LiveState {
 
 	/// The playback's motion `index` forgot its first `count` keys ([`crate::scene::live::Live::forget_before`]): its tracks
 	/// forget theirs before `cut` too ([`forget_track`]). Returns the tracks' keys forgotten.
-	pub(crate) fn forget_motion(&mut self, index: usize, count: usize, cut: f32, eager: bool) -> usize {
+	#[doc(hidden)]
+	pub fn forget_motion(&mut self, index: usize, count: usize, cut: f32, eager: bool) -> usize {
 		if let Some(taken) = self.keys.get_mut(index) {
 			*taken -= count.min(*taken);
 		}
@@ -1095,7 +1122,8 @@ impl LiveState {
 	}
 
 	/// How far back the playback's motion `index` is read ([`Needs`]): `cut`, or its tracks' oldest live birth.
-	pub(crate) fn motion_floor(&self, index: usize, cut: f32) -> f32 {
+	#[doc(hidden)]
+	pub fn motion_floor(&self, index: usize, cut: f32) -> f32 {
 		let (Some(live), Some(tracks)) = (self.resolved.live.as_ref(), self.resolved.motion_tracks.get(index)) else {
 			return cut;
 		};
@@ -1104,24 +1132,27 @@ impl LiveState {
 	}
 
 	/// The keys its tracks hold, and the states and events its channels hold (tests).
-	#[cfg(test)]
-	pub(crate) fn held(&self) -> [usize; 3] {
+	#[doc(hidden)]
+	pub fn held(&self) -> [usize; 3] {
 		let r = &self.resolved;
 		[r.tracks.iter().map(|track| track.keys.len()).sum(), r.channels.iter().map(|channel| channel.states.len()).sum(), r.channels.iter().map(|channel| channel.events.len()).sum()]
 	}
 
 	/// How many channels it holds.
-	pub(crate) fn channel_count(&self) -> usize {
+	#[doc(hidden)]
+	pub fn channel_count(&self) -> usize {
 		self.resolved.channels.len()
 	}
 
-	pub(crate) fn action_frame(&self, at: f32) -> f32 {
+	#[doc(hidden)]
+	pub fn action_frame(&self, at: f32) -> f32 {
 		quantize(&self.resolved.grid, at)
 	}
 
 	/// An offset between frames belongs to the next grid frame. A raw timestamp before
 	/// the cut can still be waiting for a frame outside the checkpoint.
-	pub(crate) fn offset_before_cut(&self, at: f32, cut: f32) -> bool {
+	#[doc(hidden)]
+	pub fn offset_before_cut(&self, at: f32, cut: f32) -> bool {
 		let frame = self.action_frame(at);
 		frame < cut - FORGET_MARGIN && frame + 1e-6 < self.resolved.time
 	}
@@ -1144,7 +1175,8 @@ impl LiveState {
 	}
 
 	/// A rebuild can lose offsets and switch events with the actions, even when no channel was cut.
-	pub(crate) fn checkpoint_beams<'a>(&mut self, document: &Document, overlay: Option<&FileOverlay>, dropped: impl Iterator<Item = &'a Action>, cut: f32) -> bool {
+	#[doc(hidden)]
+	pub fn checkpoint_beams<'a>(&mut self, document: &Document, overlay: Option<&FileOverlay>, dropped: impl Iterator<Item = &'a Action>, cut: f32) -> bool {
 		let mut scopes = HashSet::new();
 		let mut parents = false;
 		for action in dropped {
@@ -1191,13 +1223,14 @@ impl LiveState {
 		true
 	}
 
-	#[cfg(test)]
-	pub(crate) fn beam_prefix_count(&self) -> usize {
+	#[doc(hidden)]
+	pub fn beam_prefix_count(&self) -> usize {
 		self.resolved.beam_prefixes.len()
 	}
 
 	/// Channel `index` forgets its states before `cut` ([`forget_channel`]). Returns the states forgotten.
-	pub(crate) fn forget_channel(&mut self, document: &Document, index: usize, cut: f32, eager: bool) -> usize {
+	#[doc(hidden)]
+	pub fn forget_channel(&mut self, document: &Document, index: usize, cut: f32, eager: bool) -> usize {
 		let floor = match (self.resolved.live.as_ref(), self.resolved.channels.get(index)) {
 			(Some(live), Some(channel)) if self.resolved.fast || birth_property(channel.property) => live.needs.lock().floor(cut, None, Some(channel.referent)),
 			_ => cut,
@@ -1213,7 +1246,8 @@ impl LiveState {
 	/// The playback's actions were kept as `kept` says (by their index before; [`crate::scene::live::Live::forget_before`]): the
 	/// actions it took in and those that reach under their targets are counted and named as they are now.
 	/// `calls` and `parents`: the frame the sweep went through, where it took emits or clears, and parentings.
-	pub(crate) fn forgot_actions(&mut self, kept: &[bool], calls: Option<f32>, parents: Option<f32>) {
+	#[doc(hidden)]
+	pub fn forgot_actions(&mut self, kept: &[bool], calls: Option<f32>, parents: Option<f32>) {
 		for (through, at) in [(&mut self.calls_through, calls), (&mut self.parents_through, parents)] {
 			if let Some(at) = at {
 				*through = Some(through.map_or(at, |old| old.max(at)));
@@ -1349,7 +1383,8 @@ impl LiveState {
 	/// motion keys (`touched_motion`: indices of existing `playback.motion` entries that gained keys or changed `physics_from`),
 	/// and the instances `file` gained (`grafted`: each new subtree's top) and the references it was given
 	/// (`file_refs`). When it cannot, [`Grown::anew`] says why, and it is to be made anew.
-	pub(crate) fn grow(&mut self, playback: &Playback, file: &Document, grafted: &[Ref], file_refs: &[(Ref, &'static str)], touched_motion: &[usize]) -> Result<Grown> {
+	#[doc(hidden)]
+	pub fn grow(&mut self, playback: &Playback, file: &Document, grafted: &[Ref], file_refs: &[(Ref, &'static str)], touched_motion: &[usize]) -> Result<Grown> {
 		let mut grown = Grown::default();
 		if let Some(reason) = self.unsupported {
 			grown.anew = Some(reason);
@@ -2094,13 +2129,15 @@ impl LiveState {
 	/// Brings `applied` (the document at the last frame's state) to the latest frame's: the instances that came, then
 	/// every property, parent and reference the take changed, set as [`Resolved::apply_state`] sets them on the file's
 	/// document. What it changed goes in `changes`.
-	pub(crate) fn apply(&mut self, file: &Document, applied: &mut Document, grown: &Grown, changes: &mut Changes) -> Result<()> {
+	#[doc(hidden)]
+	pub fn apply(&mut self, file: &Document, applied: &mut Document, grown: &Grown, changes: &mut Changes) -> Result<()> {
 		self.apply_with(FileView::Dual(file), applied, grown, changes)
 	}
 
 	/// Single-document variant of [`LiveState::apply`]: mutates `applied` in place while recording
 	/// original file properties and parents in `overlay`.
-	pub(crate) fn apply_single(&mut self, applied: &mut Document, overlay: &mut FileOverlay, grown: &Grown, changes: &mut Changes) -> Result<()> {
+	#[doc(hidden)]
+	pub fn apply_single(&mut self, applied: &mut Document, overlay: &mut FileOverlay, grown: &Grown, changes: &mut Changes) -> Result<()> {
 		self.apply_with(FileView::Single(overlay), applied, grown, changes)
 	}
 
@@ -2640,7 +2677,8 @@ fn merge(timeline: &mut Timeline, lens: [usize; 6]) {
 
 /// A channel's states on through its new events ([`Channel::finalize`] for the events after those its states follow),
 /// worked out from the start where that would not give the same: a tween, keyframes, new events at or before the last.
-fn extend(channel: &mut Channel, grid: &[f32], fast: bool) {
+#[doc(hidden)]
+pub fn extend(channel: &mut Channel, grid: &[f32], fast: bool) {
 	let from = channel.done;
 	// (a tween's state comes of a tween's play: [`Channel::finalize`] notes those it went through, the take's are the rest;
 	// `R_OBJECT_LIVE_HISTORY_FAST=0` looks through them all, as before)
@@ -3077,45 +3115,3 @@ impl ViewScan {
 	}
 }
 
-#[cfg(test)]
-mod zoom_tests {
-	use super::*;
-
-	#[test]
-	fn incremental_zoom_limits_match_replaying_the_typed_actions() {
-		use crate::scene::typed_delta::{RecordTable, TypedDeltaAction, TypedDeltaFrame, TypedDeltaInstance, TypedDeltaTarget, TypedDeltaValue};
-		use rbx_dom_weak::{InstanceBuilder, WeakDom, ustr};
-		use serde_json::json;
-
-		let mut document = Document::new(WeakDom::new(InstanceBuilder::new("DataModel")));
-		let mut table = RecordTable::new();
-		let mut frame = TypedDeltaFrame {
-			instances: vec![TypedDeltaInstance {
-				record_id: 0, parent_record: None, parent_folder: None, create_folder: None,
-				class_name: "Camera".into(), name: "View".into(), path: "View".into(),
-				properties: vec![(ustr("FieldOfView"), Variant::Float32(70.0))], inline_refs: Vec::new(),
-			}],
-			..Default::default()
-		};
-		table.apply_instances(&mut document, &mut frame, true).unwrap();
-		let camera = table.referent(0).unwrap();
-		let mut state = StateEvents::default();
-		let paths = Paths::new(&document);
-		let mut playback = Playback::default();
-		let changes = [(json!(70.0), 70.0), (json!({"add":60}), 120.0), (json!({"add":-1}), 119.0), (json!({"add":-130}), 1.0), (json!({"add":1}), 2.0)];
-		for (i, (value, expected)) in changes.into_iter().enumerate() {
-			let at = i as f32;
-			frame.actions = vec![TypedDeltaAction::Set { at: at as f64, target: TypedDeltaTarget::Record(0), property: ustr("FieldOfView"), value: TypedDeltaValue::Json(value) }];
-			table.convert_actions(&frame, true, &mut playback.actions);
-			let action = playback.actions.last().unwrap();
-			state.add(action, &document, &paths, &[], None, None).unwrap();
-			let channel = &mut state.channels[0];
-			extend(channel, &[], true);
-			playback.time = at;
-			let serialized: Playback = serde_json::from_slice(&serde_json::to_vec(&playback).unwrap()).unwrap();
-			let fresh = serialized.resolve(&document).unwrap();
-			assert_eq!(channel.at_f32(at), Some(expected));
-			assert_eq!(channel.at(at), fresh.changed_value(camera, "FieldOfView", at));
-		}
-	}
-}

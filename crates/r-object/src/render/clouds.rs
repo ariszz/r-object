@@ -57,7 +57,8 @@ pub struct Tuning {
 	pub density_power: f32,
 }
 
-mod generic;
+#[doc(hidden)]
+pub mod generic;
 mod own;
 pub use generic::{TUNING, sun_cover};
 
@@ -104,7 +105,8 @@ fn tuned() -> Tuning {
 /// Density, w the steps), `cloud_color` (Color, w the detail's amplitude), `cloud_shape_params` (the detail's scale, the
 /// march's start, the cutoff, the blend), `cloud_light` (sun, sky, spread, shadow), `cloud_sky` (the share of the scene's
 /// sun they are lit by, `sun`; w the extinction) and `cloud_spare` (x the blur between rays, z and w what an Atmosphere leaves of them: [`atmosphere_fade`]).
-pub(crate) fn sky_uniform(clouds: Option<&Clouds>, atmosphere: Option<&Atmosphere>, sun: glam::Vec3, output: [u32; 2]) -> [[f32; 4]; 6] {
+#[doc(hidden)]
+pub fn sky_uniform(clouds: Option<&Clouds>, atmosphere: Option<&Atmosphere>, sun: glam::Vec3, output: [u32; 2]) -> [[f32; 4]; 6] {
 	let Some(clouds) = clouds else {
 		return [[0.0; 4]; 6];
 	};

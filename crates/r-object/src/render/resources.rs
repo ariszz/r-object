@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static LEVELS_VERSION: AtomicU64 = AtomicU64::new(1);
 
-pub(super) fn levels_version() -> u64 {
+#[doc(hidden)]
+pub fn levels_version() -> u64 {
 	LEVELS_VERSION.load(Ordering::Acquire)
 }
 use std::sync::{Arc, OnceLock};
@@ -37,13 +38,15 @@ pub enum StampProof {
 }
 
 /// Returns a transient skinned vertex buffer to [`super::skinning::VertexBufferPool`] on drop.
-pub(super) struct PooledVertexBuffer {
+#[doc(hidden)]
+pub struct PooledVertexBuffer {
 	pool: Arc<super::skinning::VertexBufferPool>,
 	buffer: Option<wgpu::Buffer>,
 }
 
 impl PooledVertexBuffer {
-	pub(super) fn new(pool: Arc<super::skinning::VertexBufferPool>, buffer: wgpu::Buffer) -> Self {
+	#[doc(hidden)]
+	pub fn new(pool: Arc<super::skinning::VertexBufferPool>, buffer: wgpu::Buffer) -> Self {
 		Self { pool, buffer: Some(buffer) }
 	}
 }
@@ -67,7 +70,8 @@ pub struct GpuMesh {
 	/// stay the bind pose's, which the part's mesh transform and its decals follow).
 	pub drawn: (Vec3, Vec3),
 	/// A wider clip box for views drawing a lower level, if needed.
-	pub(super) lod_bounds: Option<(Vec3, Vec3)>,
+	#[doc(hidden)]
+	pub lod_bounds: Option<(Vec3, Vec3)>,
 	/// The largest ball about its box's middle that none of its triangles enters (mesh space; radius 0: none):
 	/// [`super::geometry::CpuMesh::hollow`]. A posed skinned copy has none.
 	pub hollow: (Vec3, f32),
@@ -87,7 +91,8 @@ pub struct GpuMesh {
 	/// Local-file stamp provenance for this mesh.
 	pub proof: StampProof,
 	/// Pool return guard for single-use skinned vertex buffers.
-	pub(super) _pooled: Option<PooledVertexBuffer>,
+	#[doc(hidden)]
+	pub _pooled: Option<PooledVertexBuffer>,
 }
 
 /// The triangles of a mesh's finest level (`lods[0]`) a decal may draw on, per box face (NormalId
@@ -113,7 +118,8 @@ pub struct DecalFaces {
 const DECAL_RUNS: usize = 16;
 
 impl DecalFaces {
-	pub(super) fn of(mesh: &CpuMesh) -> Option<Arc<Self>> {
+	#[doc(hidden)]
+	pub fn of(mesh: &CpuMesh) -> Option<Arc<Self>> {
 		let range = mesh.lods.first()?.clone();
 		let indices = mesh.indices.get(range.start as usize..range.end as usize)?;
 		if !indices.len().is_multiple_of(3) || indices.iter().any(|&index| index as usize >= mesh.vertices.len()) {
@@ -202,7 +208,8 @@ impl GpuMesh {
 	}
 
 	/// Uploads `mesh` using CPU-derived metadata already computed ahead of GPU creation.
-	pub(super) fn upload_prewarmed(
+	#[doc(hidden)]
+	pub fn upload_prewarmed(
 		gpu: &Gpu,
 		label: &str,
 		mesh: &CpuMesh,
@@ -348,7 +355,8 @@ impl GpuTexture {
 
 	/// A texture whose levels are read from `source` once asked for, with its slot in the residency
 	/// feedback.
-	pub(super) fn on_disk(source: super::texture_files::Source, width: u32, height: u32, [has_alpha, dxt5nm, normal_rg]: [bool; 3], full_bytes: u64) -> Self {
+	#[doc(hidden)]
+	pub fn on_disk(source: super::texture_files::Source, width: u32, height: u32, [has_alpha, dxt5nm, normal_rg]: [bool; 3], full_bytes: u64) -> Self {
 		Self { width, height, has_alpha, dxt5nm, normal_rg, full_bytes, held: parking_lot::RwLock::new(None), source: Some(source), id: super::residency::take_id(), proof: StampProof::Remote, stand_in: None }
 	}
 
@@ -358,12 +366,14 @@ impl GpuTexture {
 	}
 
 	/// Where its levels are read from, when the GPU may hold fewer than all.
-	pub(super) fn source(&self) -> Option<&super::texture_files::Source> {
+	#[doc(hidden)]
+	pub fn source(&self) -> Option<&super::texture_files::Source> {
 		self.source.as_ref()
 	}
 
 	/// Reallocates heap strings on the calling thread so parallel prewarm worker pages are not pinned.
-	pub(super) fn repack_strings(&mut self) {
+	#[doc(hidden)]
+	pub fn repack_strings(&mut self) {
 		if let Some(source) = self.source.as_mut() {
 			source.repack_strings();
 		}
@@ -377,7 +387,8 @@ impl GpuTexture {
 
 	/// `held` (read from its source, its copies submitted) is what it holds now, unless it holds finer
 	/// levels already.
-	pub(super) fn hold(&self, held: Held) {
+	#[doc(hidden)]
+	pub fn hold(&self, held: Held) {
 		let mut current = self.held.write();
 		if current.as_ref().is_none_or(|current| current.base > held.base) {
 			*current = Some(held);
@@ -528,7 +539,8 @@ impl<V: Weighed> Entry<V> {
 }
 
 /// How long a failed load is remembered before the next request retries it.
-pub(super) const FAILURE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+#[doc(hidden)]
+pub const FAILURE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// A keyed cache with load de-duplication and an LRU byte budget.
 pub struct Cache<K, V> {
@@ -866,7 +878,8 @@ impl<K: Eq + Hash + Clone, V: Weighed> Cache<K, V> {
 
 	/// Inserts a pre-verified cached value directly (e.g. from [`super::prewarm::CpuPrewarm`]) if
 	/// `key` is not already present in the shared cache.
-	pub(super) fn insert_cached(&self, key: K, value: V) {
+	#[doc(hidden)]
+	pub fn insert_cached(&self, key: K, value: V) {
 		let tick = self.tick.fetch_add(1, Ordering::Relaxed);
 		let mut entries = self.entries.lock();
 		if entries.contains_key(&key) {
@@ -878,7 +891,8 @@ impl<K: Eq + Hash + Clone, V: Weighed> Cache<K, V> {
 	}
 
 	/// A failed load that a synchronous lookup would still return without starting a new load.
-	pub(super) fn failed(&self, key: &K) -> bool {
+	#[doc(hidden)]
+	pub fn failed(&self, key: &K) -> bool {
 		self.entries.lock().get(key).is_some_and(|entry| {
 			matches!(entry.cell.get(), Some(CellState::CachedErr(_))) && entry.created.elapsed() <= FAILURE_TTL
 		})
@@ -890,7 +904,8 @@ impl<K: Eq + Hash + Clone, V: Weighed> Cache<K, V> {
 	}
 
 	/// A completed lookup only. In particular an occupied cell may still be loading.
-	pub(super) fn ready(&self, key: &K) -> Option<Result<Arc<V>>> {
+	#[doc(hidden)]
+	pub fn ready(&self, key: &K) -> Option<Result<Arc<V>>> {
 		self.lookup(key, true)
 	}
 
@@ -913,13 +928,15 @@ impl<K: Eq + Hash + Clone, V: Weighed> Cache<K, V> {
 	}
 
 	/// Where [`Cache::asked_since`] begins: the lookups from now on.
-	pub(super) fn mark(&self) -> u64 {
+	#[doc(hidden)]
+	pub fn mark(&self) -> u64 {
 		self.tick.load(Ordering::Relaxed)
 	}
 
 	/// The values a lookup has found since `mark` ([`Cache::mark`]), each with when it was loaded: what the draws
 	/// that look their values up (a window's) drew with, whoever loaded it.
-	pub(super) fn asked_since(&self, mark: u64) -> Vec<(K, std::time::Instant)> {
+	#[doc(hidden)]
+	pub fn asked_since(&self, mark: u64) -> Vec<(K, std::time::Instant)> {
 		let entries = self.entries.lock();
 		entries.iter().filter(|(_, entry)| entry.asked > mark && matches!(entry.cell.get(), Some(CellState::Cached(_))) && !entry.holds_stand_in()).map(|(key, entry)| (key.clone(), entry.created)).collect()
 	}

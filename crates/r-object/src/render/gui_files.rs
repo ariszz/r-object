@@ -20,7 +20,8 @@ pub type Frames = Arc<[Option<Laid>]>;
 /// Premultiplied, one level: a GUI is read texel by texel at its 4x MSAA sample positions, as a Roblox
 /// client rasterises its content (gui.wgsl `gui_sample`, fixtures/world-guis.luau "sampling": no mips),
 /// so a mip chain would be made, kept and uploaded for nothing (a third more bytes).
-pub(super) fn gui_image(width: u32, height: u32, mut rgba: Vec<u8>) -> r_object_image::Image {
+#[doc(hidden)]
+pub fn gui_image(width: u32, height: u32, mut rgba: Vec<u8>) -> r_object_image::Image {
 	for pixel in rgba.chunks_exact_mut(4) {
 		let alpha = pixel[3] as u32;
 		for value in &mut pixel[..3] {
@@ -40,19 +41,26 @@ pub(super) fn gui_image(width: u32, height: u32, mut rgba: Vec<u8>) -> r_object_
 /// premultiplying and the mips. Compressed, a frame's images take about what their PNGs did (a clip's
 /// GUI stage holds up to 20 frames ahead).
 pub struct GuiImage {
-	pub(super) width: u32,
-	pub(super) height: u32,
-	pub(super) levels: u32,
+	#[doc(hidden)]
+	pub width: u32,
+	#[doc(hidden)]
+	pub height: u32,
+	#[doc(hidden)]
+	pub levels: u32,
 	/// Each piece's end in `compressed` (a piece decompresses to GUI_CHUNK bytes, the last to the rest)
-	pub(super) ends: Vec<u32>,
+	#[doc(hidden)]
+	pub ends: Vec<u32>,
 	pub(super) compressed: Vec<u8>,
 	/// The fit it was drawn with, when not its key's own (content past the key's margins)
-	pub(super) fit: Option<Fit>,
+	#[doc(hidden)]
+	pub fit: Option<Fit>,
 	/// Where r-interface laid out the GUI's ViewportFrames in it ([`Frames`]); None from an r-interface that does not say, and
 	/// for an image of nothing that marks them (what draws over a frame, a solid fill)
-	pub(super) frames: Option<Frames>,
+	#[doc(hidden)]
+	pub frames: Option<Frames>,
 	/// Its text's letters when it is a sheet of them ([`super::gui_letters::Sheet`]) and not the GUI's picture.
-	pub(super) letters: Option<Arc<Letters>>,
+	#[doc(hidden)]
+	pub letters: Option<Arc<Letters>>,
 }
 
 /// A `.gui` file: this, then width, height, levels and the number of pieces (u32, little-endian),
@@ -78,7 +86,8 @@ const LETTERS_MAGIC: u8 = 1;
 const LETTER_WORDS: usize = 7;
 /// The decompressed bytes of a piece: a big image's pieces spread over the cores (one zstd frame each
 /// left a frame's upload waiting 3-4 ms on its largest image).
-pub(super) const GUI_CHUNK: usize = 512 << 10;
+#[doc(hidden)]
+pub const GUI_CHUNK: usize = 512 << 10;
 
 /// Rows padded to this for buffer-to-texture copies.
 const ROW_ALIGNMENT: u32 = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -86,7 +95,8 @@ const ROW_ALIGNMENT: u32 = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
 impl GuiImage {
 	/// Each level's (width, height, padded bytes per row, offset in the decompressed bytes), and their
 	/// total size.
-	pub(super) fn layout(width: u32, height: u32, levels: u32) -> (Vec<(u32, u32, u32, u64)>, u64) {
+	#[doc(hidden)]
+	pub fn layout(width: u32, height: u32, levels: u32) -> (Vec<(u32, u32, u32, u64)>, u64) {
 		let mut offset = 0u64;
 		let mut out = Vec::with_capacity(levels as usize);
 		for level in 0..levels {
@@ -99,17 +109,20 @@ impl GuiImage {
 	}
 
 	/// The size of the GUI's image: its own, unless it is a sheet of that image's letters.
-	pub(super) fn image_size(&self) -> (u32, u32) {
+	#[doc(hidden)]
+	pub fn image_size(&self) -> (u32, u32) {
 		self.letters.as_deref().map_or((self.width, self.height), |letters| (letters.image[0], letters.image[1]))
 	}
 
 	/// Its decompressed size.
-	pub(super) fn size(&self) -> u64 {
+	#[doc(hidden)]
+	pub fn size(&self) -> u64 {
 		Self::layout(self.width, self.height, self.levels).1
 	}
 
 	/// r-interface's straight-alpha pixels made ready for the GPU.
-	pub(super) fn from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Result<Self> {
+	#[doc(hidden)]
+	pub fn from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Result<Self> {
 		let image = gui_image(width, height, rgba);
 		let levels = image.levels.len() as u32;
 		let (layout, size) = Self::layout(width, height, levels);
@@ -134,7 +147,8 @@ impl GuiImage {
 	}
 
 	/// A `.gui` file's bytes, if it is one this build reads.
-	pub(super) fn from_file(bytes: &[u8]) -> Option<Self> {
+	#[doc(hidden)]
+	pub fn from_file(bytes: &[u8]) -> Option<Self> {
 		let mut magic: [u8; 8] = bytes.get(..8)?.try_into().ok()?;
 		let lettered = magic[7] == LETTERS_MAGIC;
 		if lettered {
@@ -216,7 +230,8 @@ impl GuiImage {
 	}
 
 	/// What a `.gui` file holds.
-	pub(super) fn file_bytes(&self) -> Vec<u8> {
+	#[doc(hidden)]
+	pub fn file_bytes(&self) -> Vec<u8> {
 		let frames = self.frames.as_deref().map_or(0, |frames| 4 + frames.len() * FRAME_WORDS * 4);
 		let letters = self.letters.as_deref().map_or(0, |letters| 12 + letters.letters.len() * LETTER_WORDS * 4);
 		let mut bytes = Vec::with_capacity(GUI_FIT_HEADER + frames + letters + self.ends.len() * 4 + self.compressed.len());
@@ -265,7 +280,8 @@ impl GuiImage {
 	}
 
 	/// Its pieces: (compressed bytes, where they go in its decompressed bytes).
-	pub(super) fn pieces(&self) -> impl Iterator<Item = (&[u8], usize)> {
+	#[doc(hidden)]
+	pub fn pieces(&self) -> impl Iterator<Item = (&[u8], usize)> {
 		let starts = std::iter::once(0).chain(self.ends.iter().copied());
 		starts.zip(self.ends.iter().copied()).enumerate().map(|(index, (start, end))| (&self.compressed[start as usize..end as usize], index * GUI_CHUNK))
 	}
@@ -273,7 +289,8 @@ impl GuiImage {
 	/// Decompresses a piece into `target` (its place in a staging buffer), through ordinary memory:
 	/// staging memory is write-combined, and zstd reads back what it wrote (each match copies earlier
 	/// output), which straight into it took 9 s for a clip's GUIs.
-	pub(super) fn unpack(piece: &[u8], target: &mut [u8]) -> Result<()> {
+	#[doc(hidden)]
+	pub fn unpack(piece: &[u8], target: &mut [u8]) -> Result<()> {
 		thread_local! {
 			static SCRATCH: std::cell::RefCell<(Vec<u8>, Option<zstd::bulk::Decompressor<'static>>)> = const { std::cell::RefCell::new((Vec::new(), None)) };
 		}

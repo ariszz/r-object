@@ -200,7 +200,8 @@ fn preserve_property(name: &str) -> bool {
 
 /// Removes reflection-default and non-visual properties from a normalized non-GUI instance so
 /// `Live::document` does not retain hundreds of thousands of redundant `Variant` values while parked.
-pub(crate) fn strip_default_properties(instance: &mut rbx_dom_weak::Instance) {
+#[doc(hidden)]
+pub fn strip_default_properties(instance: &mut rbx_dom_weak::Instance) {
 	let class = instance.class;
 	let class_str = class.as_str();
 	if !can_strip_defaults(class_str) {

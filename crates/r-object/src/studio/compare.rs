@@ -12,9 +12,13 @@ use super::CaptureStudio;
 #[cfg(windows)]
 use super::evidence::{Evidence, Picture, Replay};
 use crate::output;
-use crate::render::{Background, Renderer, ViewRequest};
+use crate::render::{Renderer, ViewRequest};
 use crate::scene::environment::PostEffect;
 use crate::scene::{self, Environment};
+
+#[doc(hidden)]
+pub use r_object_calibrate_scenes::studio::compare::in_calibrate_scenes;
+pub(crate) use in_calibrate_scenes::compared_view;
 
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -880,15 +884,6 @@ pub fn run(renderer: &Renderer, options: &CompareOptions) -> Result<CompareRepor
 	let report = CompareReport { input: options.input.display().to_string(), out: options.out.clone(), studio: studio_name, studio_detail: session.detail.clone(), views: reports, missing };
 	output::write_atomic(&options.out.join("report.json"), serde_json::to_string_pretty(&report)?.as_bytes())?;
 	Ok(report)
-}
-
-/// The view r-object draws against a capture: at the capture's size, over the sky, and with GUIs at the capture Studio's
-/// DPI scale (`studio_gui_scale`) unless the view asks for its own. Studio sizes a BillboardGui's offsets and lays a
-/// SurfaceGui out by the DPI scale of the screen its window is on, not by the image's height: r-object's default
-/// (`height / 744`, 1.5 at 1116) drew a 200 x 50 BillboardGui 300 pixels wide against a 96 dpi Studio's 200.
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
-pub(super) fn compared_view(view: &ViewRequest, width: u32, height: u32, lod: Option<crate::lod::Lod>, studio_gui_scale: Option<f32>) -> ViewRequest {
-	ViewRequest { width, height, background: Background::Sky, lod: lod.or(view.lod), gui_scale: view.gui_scale.or(studio_gui_scale), ..view.clone() }
 }
 
 /// Each view captured in Studio and drawn by r-object ([`run`]); the assets r-object missed.

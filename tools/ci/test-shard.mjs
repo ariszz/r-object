@@ -1,5 +1,5 @@
-// The runner behind the CI jobs that share r-object's library tests (.github/workflows/ci.yml). Cargo starts the test binary
-// through test-entry.mjs, which calls run() here:
+// The runner behind the CI jobs that share r-object's library tests (.github/workflows/ci.yml). The library is several crates, and
+// cargo starts the test binary of each through test-entry.mjs, which calls run() here:
 //
 //   node tools/ci/test-entry.mjs <index> <count> <binary> [test arguments]
 //
@@ -16,6 +16,7 @@
 // test fails the job. A list that is empty, has a duplicate or does not read as libtest's fails the job too.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 
 // What a test counts as, in milliseconds, when no listed test has a measured time
 export const RUN_MS = 25;
@@ -132,10 +133,12 @@ export function run(argv, { cwd = process.cwd(), env = process.env, spawn = spaw
 	// there: tools/parity-page/collect.mjs)
 	const logDir = env.R_OBJECT_TEST_LOG_DIR;
 	if (logDir) fs.mkdirSync(logDir, { recursive: true });
+	// (each crate's binary its own logs: its name without cargo's hash)
+	const crate = path.basename(binary).replace(/\.exe$/, "").replace(/-[0-9a-f]+$/, "");
 	for (const [k, chunk] of chunks(mine.names).entries()) {
 		// --exact makes each name match that test alone, never every test whose name contains it. Every chunk runs, so
 		// one log shows every failing test.
-		const log = logDir ? ["--logfile", `${logDir}/${index}-${k}.log`] : [];
+		const log = logDir ? ["--logfile", `${logDir}/${crate}-${index}-${k}.log`] : [];
 		const code = start(["--exact", ...testArguments, ...log, ...chunk]).code;
 		if (code !== 0) exitCode = code;
 	}

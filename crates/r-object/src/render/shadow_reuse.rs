@@ -21,7 +21,8 @@ const KEPT_FOR: Duration = Duration::from_secs(30);
 const KEPT_MAPS: usize = 8;
 
 #[derive(Clone)]
-pub(super) struct Maps {
+#[doc(hidden)]
+pub struct Maps {
 	/// The sun's atlas, or the local lights' warped moments (`light_point_moments`)
 	pub view: wgpu::TextureView,
 	/// The sun's atlas: where it holds each cascade (none for a local light's maps)
@@ -60,7 +61,8 @@ struct Seen {
 	used: Instant,
 }
 
-pub(super) struct Shadows {
+#[doc(hidden)]
+pub struct Shadows {
 	kept: Mutex<Vec<Kept>>,
 	seen: Mutex<Vec<Seen>>,
 	budget: u64,
@@ -148,7 +150,8 @@ impl Shadows {
 	}
 }
 
-pub(super) fn local_key(lights: &[super::ShadowLight], size: u32) -> Vec<u8> {
+#[doc(hidden)]
+pub fn local_key(lights: &[super::ShadowLight], size: u32) -> Vec<u8> {
 	let mut key = vec![0];
 	key.extend_from_slice(&size.to_le_bytes());
 	for light in lights {
@@ -158,7 +161,8 @@ pub(super) fn local_key(lights: &[super::ShadowLight], size: u32) -> Vec<u8> {
 	key
 }
 
-pub(super) fn sun_key(cascades: &[SunCascade], direction: Vec3) -> Vec<u8> {
+#[doc(hidden)]
+pub fn sun_key(cascades: &[SunCascade], direction: Vec3) -> Vec<u8> {
 	let mut key = vec![1];
 	key.extend_from_slice(bytemuck::cast_slice(&direction.to_array()));
 	for cascade in cascades {

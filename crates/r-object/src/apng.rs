@@ -33,13 +33,15 @@ pub(crate) struct Area {
 
 /// What a clip's frames came to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Written {
+#[doc(hidden)]
+pub struct Written {
 	pub frames: u32,
 	/// The pixels its frames hold, of `frames` times the canvas
 	pub pixels: u64,
 }
 
-pub(crate) struct Writer {
+#[doc(hidden)]
+pub struct Writer {
 	file: BufWriter<std::fs::File>,
 	width: u32,
 	height: u32,
@@ -58,7 +60,8 @@ pub(crate) struct Writer {
 impl Writer {
 	/// Starts the file at `path`: `frames` frames of `width` x `height`, each shown `delay.0 / delay.1`
 	/// seconds, looping for ever.
-	pub(crate) fn create(path: &Path, (width, height): (u32, u32), frames: u32, delay: (u16, u16)) -> Result<Self> {
+	#[doc(hidden)]
+	pub fn create(path: &Path, (width, height): (u32, u32), frames: u32, delay: (u16, u16)) -> Result<Self> {
 		if width == 0 || height == 0 || frames == 0 {
 			bail!("an animated PNG of {width} x {height} and {frames} frames");
 		}
@@ -82,7 +85,8 @@ impl Writer {
 
 	/// The next frame's pixels (RGBA, the canvas's size): what changed of them since the frame before goes
 	/// to the thread pool to be packed, and the frames packed before it are written as room is needed.
-	pub(crate) fn write(&mut self, rgba: &[u8]) -> Result<()> {
+	#[doc(hidden)]
+	pub fn write(&mut self, rgba: &[u8]) -> Result<()> {
 		let (width, height) = (self.width as usize, self.height as usize);
 		if rgba.len() != width * height * 4 {
 			bail!("an animated PNG's frame of {} bytes, {width} x {height} takes {}", rgba.len(), width * height * 4);
@@ -129,7 +133,8 @@ impl Writer {
 	}
 
 	/// Writes the frames still being packed and ends the file.
-	pub(crate) fn finish(mut self) -> Result<Written> {
+	#[doc(hidden)]
+	pub fn finish(mut self) -> Result<Written> {
 		while !self.packing.is_empty() {
 			self.publish()?;
 		}

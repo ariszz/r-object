@@ -16,7 +16,8 @@ use super::r_interface::{InProcess, draw_in_process};
 struct PlainFrames;
 
 /// Has the GUIs of this process drawn as plain Frames.
-pub(super) fn draw() {
+#[doc(hidden)]
+pub fn draw() {
 	draw_in_process(Arc::new(PlainFrames));
 }
 

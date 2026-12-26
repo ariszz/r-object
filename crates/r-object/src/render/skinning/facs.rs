@@ -39,7 +39,8 @@ impl Weighing {
 }
 
 /// A dynamic head's FACS data, decoded once per mesh.
-pub(super) struct Facs {
+#[doc(hidden)]
+pub struct Facs {
 	/// Each face bone's index among the mesh's bones (`None`: a name the skeleton does not have).
 	bones: Vec<Option<usize>>,
 	/// What weighs each column.
@@ -85,7 +86,8 @@ fn names(blob: &[u8]) -> Vec<&[u8]> {
 impl Facs {
 	/// The FACS blob (`r_object_mesh::Mesh::facs`) read against the mesh's bone names: `None` when it is not
 	/// one this reads (sizes that do not add up, matrices of other shapes), so the head draws as saved.
-	pub(super) fn parse<'a>(blob: &[u8], bone_names: impl Iterator<Item = &'a str> + Clone) -> Option<Self> {
+	#[doc(hidden)]
+	pub fn parse<'a>(blob: &[u8], bone_names: impl Iterator<Item = &'a str> + Clone) -> Option<Self> {
 		let mut reader = Reader { data: blob, at: 0 };
 		let bone_bytes = reader.u32()? as usize;
 		let control_bytes = reader.u32()? as usize;
@@ -163,7 +165,8 @@ impl Facs {
 	}
 
 	/// The bytes it holds.
-	pub(super) fn bytes(&self) -> u64 {
+	#[doc(hidden)]
+	pub fn bytes(&self) -> u64 {
 		(self.values.len() * 24 + self.columns.len() * 4 + self.bones.len() * 8) as u64
 	}
 
@@ -238,8 +241,8 @@ pub(super) fn deformations(binds: &[Affine3A], parents: &[Option<usize>], poses:
 
 /// A FACS blob (`r_object_mesh::Mesh::facs`) of `bones` x (`controls`, `two`, `three`) columns, each channel's
 /// values row by row (`values[row * cols + column]`), stored as f32 or quantized to u16.
-#[cfg(test)]
-pub(super) fn blob(bones: &[&str], controls: &[&str], two: &[[u16; 2]], three: &[[u16; 3]], values: &[[f32; 6]], quantized: bool) -> Vec<u8> {
+#[doc(hidden)]
+pub fn blob(bones: &[&str], controls: &[&str], two: &[[u16; 2]], three: &[[u16; 3]], values: &[[f32; 6]], quantized: bool) -> Vec<u8> {
 	let names = |list: &[&str]| -> Vec<u8> { list.iter().flat_map(|name| name.bytes().chain([0])).collect() };
 	let (bone_names, control_names) = (names(bones), names(controls));
 	let cols = (controls.len() + two.len() + three.len()) as u32;

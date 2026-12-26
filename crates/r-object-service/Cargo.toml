@@ -1,0 +1,45 @@
+# A part of r-object's library: its files are in ../r-object/src, and ../r-object/src/crate_service.rs names its modules.
+[package]
+name = "r-object-service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "../r-object/src/crate_service.rs"
+doctest = false
+
+[features]
+default = []
+x264 = ["r-object-base/x264", "r-object-draw/x264", "r-object-gui/x264", "r-object-render/x264", "r-object-video/x264"]
+dhat-heap = ["r-object-base/dhat-heap", "r-object-draw/dhat-heap", "r-object-gui/dhat-heap", "r-object-render/dhat-heap", "r-object-video/dhat-heap"]
+
+[dependencies]
+r-object-base = { path = "../r-object-base", default-features = false }
+r-object-draw = { path = "../r-object-draw", default-features = false }
+r-object-gui = { path = "../r-object-gui", default-features = false }
+r-object-render = { path = "../r-object-render", default-features = false }
+r-object-video = { path = "../r-object-video", default-features = false }
+
+r-object-assets = { workspace = true }
+anyhow = { workspace = true }
+glam = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+parking_lot = { workspace = true }
+blake3 = { workspace = true }
+png = { workspace = true }
+rbx_binary = { workspace = true }
+wgpu = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+mimalloc = { workspace = true }
+windows-sys = { workspace = true }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+wgpu = { workspace = true, features = ["metal"] }
+
+[dev-dependencies]
+r-object-scene = { path = "../r-object-scene" }

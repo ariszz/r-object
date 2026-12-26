@@ -234,9 +234,11 @@ pub struct Layer {
 }
 
 /// A new emitter's DetailContent: the default cloud.
-pub(crate) const DEFAULT_DETAIL_CONTENT: &str = "rbxassetid://122825750317644";
+#[doc(hidden)]
+pub const DEFAULT_DETAIL_CONTENT: &str = "rbxassetid://122825750317644";
 /// A new emitter's WarpContent: the default noise.
-pub(crate) const DEFAULT_WARP_CONTENT: &str = "rbxassetid://109051681185542";
+#[doc(hidden)]
+pub const DEFAULT_WARP_CONTENT: &str = "rbxassetid://109051681185542";
 
 /// An emitter's layers: a layer draws where it is enabled and its Content names a texture, a property the file leaves
 /// out read as a new emitter has it (see [`Layers`]); None where neither draws and AlphaErosion is 0 throughout.
@@ -334,7 +336,8 @@ impl Way {
 	}
 
 	/// At least as far as any corner of that box stands from the emitter's place, however the emitter is turned.
-	pub(crate) fn reach(&self, size: Vec3) -> f32 {
+	#[doc(hidden)]
+	pub fn reach(&self, size: Vec3) -> f32 {
 		let (mut far, mut drifted) = (0.0f32, 0.0f32);
 		self.steps(|run, drift| (far, drifted) = (far.max(run), drifted.max(drift)));
 		size.length() * 0.5 + 2.0 * (1.0 + self.largest) + self.least.abs().max(self.most.abs()).length() * far + self.acceleration.length() * drifted
@@ -353,7 +356,8 @@ impl Way {
 	}
 
 	/// All of it, bit for bit.
-	pub(crate) fn bits(&self) -> [u32; 13] {
+	#[doc(hidden)]
+	pub fn bits(&self) -> [u32; 13] {
 		let [least, most, acceleration] = [self.least, self.most, self.acceleration].map(|v| v.to_array().map(f32::to_bits));
 		let mut bits = [0; 13];
 		bits[..3].copy_from_slice(&least);
@@ -628,7 +632,8 @@ fn path_hash(path: &str) -> u64 {
 /// fire is three copies of one emitter on one attachment, three times the flames in Studio where r-object drew
 /// the copies on top of each other (an auto run's Dragon, only Fire, still and
 /// bare: 0.65 / 0.57 / 0.41 of Studio's light at 0.1 / 0.3 / 0.6 s; a copy alone, 1.24).
-pub(super) fn seed(document: &Document, referent: Ref) -> u64 {
+#[doc(hidden)]
+pub fn seed(document: &Document, referent: Ref) -> u64 {
 	let instance = document.dom.get_by_ref(referent);
 	let siblings = instance.and_then(|instance| document.dom.get_by_ref(instance.parent())).map(|parent| parent.children()).unwrap_or_default();
 	let copy = siblings
@@ -639,7 +644,8 @@ pub(super) fn seed(document: &Document, referent: Ref) -> u64 {
 	seed_for_copy(document, referent, copy)
 }
 
-pub(super) fn seed_for_copy(document: &Document, referent: Ref, copy: usize) -> u64 {
+#[doc(hidden)]
+pub fn seed_for_copy(document: &Document, referent: Ref, copy: usize) -> u64 {
 	let path = document.path_of(referent);
 	// a playback's salt draws every emitter again (how far one draw strays from another: notes/render.md "Particles")
 	let salt = &document.salt;
@@ -766,7 +772,8 @@ pub fn read(document: &Document, referent: Ref, instance: &Instance, warnings: &
 }
 
 /// The wind a recorder wrote onto a recording's Terrain (a Terrain has no such property in a place)
-pub(super) fn recorded_wind(terrain: &Instance) -> Option<Vec3> {
+#[doc(hidden)]
+pub fn recorded_wind(terrain: &Instance) -> Option<Vec3> {
 	match terrain.properties.get(&rbx_dom_weak::ustr("GlobalWind")) {
 		Some(Variant::Vector3(wind)) => Some(Vec3::new(wind.x, wind.y, wind.z)),
 		_ => None,
@@ -775,7 +782,8 @@ pub(super) fn recorded_wind(terrain: &Instance) -> Option<Vec3> {
 
 /// The wind of a document: Workspace.GlobalWind of a place, or the one a recorder wrote onto the Terrain at the top of a recording,
 /// whatever Workspace a playback gave that to hold its clouds ([`Document::give_lighting`]). A model file has neither: no wind.
-pub(super) fn global_wind(document: &Document) -> Vec3 {
+#[doc(hidden)]
+pub fn global_wind(document: &Document) -> Vec3 {
 	let dom = &document.dom;
 	let mut wind = Vec3::ZERO;
 	for instance in dom.root().children().iter().filter_map(|&child| dom.get_by_ref(child)) {

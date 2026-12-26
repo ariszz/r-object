@@ -9,18 +9,23 @@ use super::*;
 use crate::scene::build::{ModelBuilder, PartSpec};
 use crate::scene::environment::{Atmosphere, Sky};
 
-pub(super) struct Views {
-	pub(super) renderer: Renderer,
-	pub(super) state: FixtureState,
+#[doc(hidden)]
+pub struct Views {
+	#[doc(hidden)]
+	pub renderer: Renderer,
+	#[doc(hidden)]
+	pub state: FixtureState,
 }
 
 impl Views {
-	pub(super) fn new() -> Self {
+	#[doc(hidden)]
+	pub fn new() -> Self {
 		Self::with_studio(&[])
 	}
 
 	/// A renderer whose Studio holds `files` alone (their paths in its content folder), whatever is installed here.
-	pub(super) fn with_studio(files: &[(&str, Vec<u8>)]) -> Self {
+	#[doc(hidden)]
+	pub fn with_studio(files: &[(&str, Vec<u8>)]) -> Self {
 		let state = FixtureState::new("docs-light");
 		let content = state.path().join("content");
 		std::fs::create_dir_all(&content).unwrap();
@@ -34,25 +39,30 @@ impl Views {
 		Self { renderer: Renderer::new(gpu, assets).expect("a renderer"), state }
 	}
 
-	pub(super) fn draw(&self, scene: &Scene, view: &ViewRequest) -> Vec<[f32; 3]> {
+	#[doc(hidden)]
+	pub fn draw(&self, scene: &Scene, view: &ViewRequest) -> Vec<[f32; 3]> {
 		let (images, _) = self.renderer.render(scene, std::slice::from_ref(view)).expect("a render");
 		images[0].rgba.chunks(4).map(|pixel| [pixel[0] as f32, pixel[1] as f32, pixel[2] as f32]).collect()
 	}
 
 	/// The picture's middle pixel, 0 to 255.
-	pub(super) fn middle(&self, scene: &Scene, view: &ViewRequest) -> [f32; 3] {
+	#[doc(hidden)]
+	pub fn middle(&self, scene: &Scene, view: &ViewRequest) -> [f32; 3] {
 		self.draw(scene, view)[((view.height / 2) * view.width + view.width / 2) as usize]
 	}
 }
 
-pub(super) fn view(eye: Vec3, target: Vec3) -> ViewRequest {
+#[doc(hidden)]
+pub fn view(eye: Vec3, target: Vec3) -> ViewRequest {
 	ViewRequest { width: 64, height: 64, camera: CameraSpec::LookAt { eye: eye.to_array(), target: target.to_array(), fov: 40.0 }, background: Background::Color([0.0, 0.0, 0.0]), bloom: false, ..Default::default() }
 }
 
-pub(super) const UP: Vec3 = Vec3::new(0.0, 40.0, 1.0);
+#[doc(hidden)]
+pub const UP: Vec3 = Vec3::new(0.0, 40.0, 1.0);
 
 /// A Lighting without any light but what `properties` and `children` give it.
-pub(super) fn lighting(properties: &[(&'static str, Variant)], children: Vec<InstanceBuilder>) -> InstanceBuilder {
+#[doc(hidden)]
+pub fn lighting(properties: &[(&'static str, Variant)], children: Vec<InstanceBuilder>) -> InstanceBuilder {
 	let dark: [(&'static str, Variant); 7] = [
 		("LightingStyle", Enum::from_u32(0).into()),
 		("PrioritizeLightingQuality", true.into()),
@@ -66,7 +76,8 @@ pub(super) fn lighting(properties: &[(&'static str, Variant)], children: Vec<Ins
 }
 
 /// `parts` under a [`lighting`].
-pub(super) fn scene(parts: &[PartSpec], properties: &[(&'static str, Variant)], children: Vec<InstanceBuilder>) -> Scene {
+#[doc(hidden)]
+pub fn scene(parts: &[PartSpec], properties: &[(&'static str, Variant)], children: Vec<InstanceBuilder>) -> Scene {
 	let mut model = ModelBuilder::new("Docs");
 	for part in parts {
 		model.part(part);
@@ -76,18 +87,21 @@ pub(super) fn scene(parts: &[PartSpec], properties: &[(&'static str, Variant)], 
 	crate::scene::extract::extract(&model.into_document())
 }
 
-pub(super) fn grey(level: f32) -> Variant {
+#[doc(hidden)]
+pub fn grey(level: f32) -> Variant {
 	Color3::new(level, level, level).into()
 }
 
 /// A slab whose top is at the origin's height, drawn whole by a [`view`] of the origin.
-pub(super) fn slab(color: [u8; 3]) -> PartSpec {
+#[doc(hidden)]
+pub fn slab(color: [u8; 3]) -> PartSpec {
 	PartSpec { name: "Slab".into(), cframe: Affine3A::from_translation(Vec3::new(0.0, -2.0, 0.0)), size: Vec3::new(80.0, 4.0, 80.0), color, cast_shadow: false, ..Default::default() }
 }
 
 /// A Sky without sun, moon or stars whose six images are each one colour: Bk, Dn, Ft, Lf, Rt, Up (they look along +Z, -Y,
 /// -Z, +X, -X and +Y: environment::roblox_sky_direction).
-pub(super) fn skybox(views: &Views, colors: [[u8; 3]; 6]) -> InstanceBuilder {
+#[doc(hidden)]
+pub fn skybox(views: &Views, colors: [[u8; 3]; 6]) -> InstanceBuilder {
 	const FACES: [&str; 6] = ["SkyboxBk", "SkyboxDn", "SkyboxFt", "SkyboxLf", "SkyboxRt", "SkyboxUp"];
 	let mut sky = InstanceBuilder::new("Sky").with_property("CelestialBodiesShown", false);
 	for (name, color) in FACES.into_iter().zip(colors) {
@@ -97,7 +111,8 @@ pub(super) fn skybox(views: &Views, colors: [[u8; 3]; 6]) -> InstanceBuilder {
 }
 
 /// The address of an image of one colour.
-pub(super) fn plain_image(views: &Views, [r, g, b]: [u8; 3]) -> String {
+#[doc(hidden)]
+pub fn plain_image(views: &Views, [r, g, b]: [u8; 3]) -> String {
 	let name = format!("plain-{r}-{g}-{b}.png");
 	let path = views.state.path().join(&name);
 	if !path.exists() {
@@ -150,7 +165,8 @@ fn outdoor_ambient_is_at_least_ambient() {
 }
 
 /// The level of a flat block's top and of its underside at `time`, the sun or the moon overhead.
-pub(super) fn top_and_bottom(views: &Views, time: f32, properties: &[(&'static str, Variant)]) -> [[f32; 3]; 2] {
+#[doc(hidden)]
+pub fn top_and_bottom(views: &Views, time: f32, properties: &[(&'static str, Variant)]) -> [[f32; 3]; 2] {
 	let mut all = vec![("ClockTime", Variant::from(time)), ("GeographicLatitude", 23.5f32.into()), ("Brightness", (if time == 12.0 { 1.0f32 } else { 4.0 }).into())];
 	all.extend(properties.iter().cloned());
 	let scene = scene(&[PartSpec { cframe: Affine3A::IDENTITY, ..slab([200; 3]) }], &all, vec![]);
@@ -267,7 +283,8 @@ fn fog_starts_at_fog_start_and_is_opaque_at_fog_end() {
 }
 
 /// The share of a surface's own light that reaches the camera through an Atmosphere: the light between the two [`boards`].
-pub(super) fn through_atmosphere(views: &Views, distance: f32, properties: &[(&'static str, f32)]) -> f32 {
+#[doc(hidden)]
+pub fn through_atmosphere(views: &Views, distance: f32, properties: &[(&'static str, f32)]) -> f32 {
 	let atmosphere = InstanceBuilder::new("Atmosphere").with_properties(properties.iter().map(|&(name, value)| (name, Variant::from(value))));
 	let difference = |children: Vec<InstanceBuilder>| {
 		let mut scene = scene(&boards(distance), &[("Ambient", grey(0.5))], children);

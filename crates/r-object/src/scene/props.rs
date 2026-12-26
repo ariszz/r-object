@@ -22,7 +22,8 @@ pub fn get<'a>(instance: &'a Instance, name: &str) -> Option<&'a Variant> {
 /// A class's default for a property, remembered per thread: the database's walk up the superclasses
 /// took 0.6 us a lookup, a part's extraction a few (a 5,000-part map's MeshParts lack
 /// MaterialVariantSerialized, its Parts a dozen properties).
-pub(crate) fn default(class: rbx_dom_weak::Ustr, name: rbx_dom_weak::Ustr) -> Option<&'static Variant> {
+#[doc(hidden)]
+pub fn default(class: rbx_dom_weak::Ustr, name: rbx_dom_weak::Ustr) -> Option<&'static Variant> {
 	thread_local! {
 		static DEFAULTS: std::cell::RefCell<std::collections::HashMap<(rbx_dom_weak::Ustr, rbx_dom_weak::Ustr), Option<&'static Variant>>> = Default::default();
 	}
@@ -180,7 +181,8 @@ pub(super) fn color_or_brick(instance: &Instance, name: &str, brick: &str) -> Ve
 	color(instance, name, fallback)
 }
 
-pub(super) fn part_color(instance: &Instance) -> Vec3 {
+#[doc(hidden)]
+pub fn part_color(instance: &Instance) -> Vec3 {
 	color_or_brick(instance, "Color", "BrickColor")
 }
 

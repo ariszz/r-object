@@ -8,12 +8,14 @@ use glam::{Affine3A, IVec3, Mat4, Vec2, Vec3, Vec4};
 /// (crate::quality::Quality::back_light_radius; the `cluster` station: a ball's far side follows a part of any
 /// material, transparency or kind 68 studs off in its 128 x 64 x 128-stud cell, not one across X = 128 or Y = 64, and a
 /// bar whose middle is in the cell while it reaches past it).
-pub(super) const CLUSTER_CELL: Vec3 = Vec3::new(128.0, 64.0, 128.0);
+#[doc(hidden)]
+pub const CLUSTER_CELL: Vec3 = Vec3::new(128.0, 64.0, 128.0);
 
 /// Each part's cluster box, from the parts' middles and boxes (`(middle, low, high)`, in order): the box round the box of
 /// every part whose middle shares its cell ([`CLUSTER_CELL`]). A part whose middle or box is not finite stands alone, as
 /// wide as the world.
-pub(super) fn cluster_boxes(parts: &[(Vec3, Vec3, Vec3)]) -> Vec<(Vec3, Vec3)> {
+#[doc(hidden)]
+pub fn cluster_boxes(parts: &[(Vec3, Vec3, Vec3)]) -> Vec<(Vec3, Vec3)> {
 	let cells: Vec<Option<IVec3>> =
 		parts.iter().map(|&(middle, low, high)| (middle.is_finite() && low.is_finite() && high.is_finite()).then(|| (middle / CLUSTER_CELL).floor().as_ivec3())).collect();
 	let mut clusters: std::collections::HashMap<IVec3, (Vec3, Vec3)> = std::collections::HashMap::new();
@@ -27,7 +29,8 @@ pub(super) fn cluster_boxes(parts: &[(Vec3, Vec3, Vec3)]) -> Vec<(Vec3, Vec3)> {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub(super) struct Bounds {
+#[doc(hidden)]
+pub struct Bounds {
 	center: Vec3,
 	extent: Vec3,
 }
@@ -81,7 +84,8 @@ impl Bounds {
 /// An orthonormal oriented bounding box enclosing `world * [low, high]` without axis-realignment bloat,
 /// using a Gram-Schmidt basis derived from `world`'s columns (falling back to world axes on degenerate transforms).
 #[derive(Clone, Copy)]
-pub(super) struct OrientedBounds {
+#[doc(hidden)]
+pub struct OrientedBounds {
 	center: Vec3,
 	axes: [Vec3; 3],
 	extent: Vec3,
@@ -170,7 +174,8 @@ pub fn hollow_in((middle, radius): (Vec3, f32), world: Affine3A) -> (Vec3, f32) 
 	(centre, if placed.is_finite() && placed > 0.0 { placed } else { 0.0 })
 }
 
-pub(super) struct Frustum {
+#[doc(hidden)]
+pub struct Frustum {
 	planes: [Vec4; 6],
 }
 

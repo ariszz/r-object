@@ -11,7 +11,6 @@ use super::super::load::Document;
 use super::super::{Geometry, Part, Scene};
 use super::*;
 
-#[path = "terrain_own_tests.rs"]
 mod own;
 
 pub(in crate::scene) const GRASS: u8 = 2;

@@ -17,17 +17,11 @@ use crate::scene::build::{ModelBuilder, cframe};
 use crate::scene::playback::{Action, Emit, Motion, MotionKey, Playback};
 use crate::scene::props;
 
-pub(super) const ROOT: &str = "VfxAttack";
+#[doc(hidden)]
+pub use r_object_calibrate_scenes::studio::calibrate::attacks::in_calibrate_scenes;
+pub(crate) use in_calibrate_scenes::find;
 
-/// The first instance at a dotted path from the DOM's root.
-pub(super) fn find(dom: &WeakDom, path: &str) -> Result<Ref> {
-	let mut current = dom.root_ref();
-	for segment in crate::scene::load::split_path(path)? {
-		let instance = dom.get_by_ref(current).context("broken DOM")?;
-		current = instance.children().iter().copied().find(|&child| dom.get_by_ref(child).is_some_and(|child| child.name == segment)).with_context(|| format!("no {segment:?} in {path}"))?;
-	}
-	Ok(current)
-}
+pub(super) const ROOT: &str = "VfxAttack";
 
 pub(super) fn descendants(dom: &WeakDom, referent: Ref) -> Vec<Ref> {
 	let mut list = Vec::new();

@@ -17,7 +17,8 @@ struct Run<'b> {
 
 /// The draws of one pipeline in a pass: [`Runs::draw`] each in order, then [`Runs::finish`]. A new
 /// `Runs` after every `set_pipeline` or other change of the pass's state.
-pub(super) struct Runs<'b> {
+#[doc(hidden)]
+pub struct Runs<'b> {
 	/// The bind group slot the materials go to
 	slot: u32,
 	pending: Option<Run<'b>>,

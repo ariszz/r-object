@@ -7,10 +7,10 @@
 use super::*;
 use crate::render::fixture_state::cached_file;
 
-const FIXTURE: &[u8] = include_bytes!("../../../fixtures/sound-log/events.json");
+const FIXTURE: &[u8] = include_bytes!("../../../../fixtures/sound-log/events.json");
 /// The log's tones (ffmpeg's lavfi sine, 440 Hz at 1/8, Ogg Vorbis): 2 s and 0.5 s at 44.1 kHz, mono
-const TWO: &[u8] = include_bytes!("../../../fixtures/sounds/two_44k_mono.ogg");
-const HALF: &[u8] = include_bytes!("../../../fixtures/sounds/half_44k_mono.ogg");
+const TWO: &[u8] = include_bytes!("../../../../fixtures/sounds/two_44k_mono.ogg");
+const HALF: &[u8] = include_bytes!("../../../../fixtures/sounds/half_44k_mono.ogg");
 const TWO_ID: &str = "rbxassetid://9100000007";
 const HALF_ID: &str = "rbxassetid://9100000006";
 
@@ -288,10 +288,10 @@ fn an_mp3_decodes_to_every_frame_a_client_plays() {
 	};
 	for (name, bytes, rate, channels, frames, silent) in [
 		// (12 frames after an Info frame: 13 x 1,152, where ffmpeg's own trims give the 12,345 encoded)
-		("lame_cbr_44k_stereo", &include_bytes!("../../../fixtures/sounds/lame_cbr_44k_stereo.mp3")[..], 44_100, 2, 14_976, 1_152),
-		("vbri_44k_stereo", &include_bytes!("../../../fixtures/sounds/vbri_44k_stereo.mp3")[..], 44_100, 2, 14_976, 1_152),
-		("lame_vbr_44k_mono", &include_bytes!("../../../fixtures/sounds/lame_vbr_44k_mono.mp3")[..], 44_100, 1, 51_840, 0),
-		("noxing_cbr_22k_mono", &include_bytes!("../../../fixtures/sounds/noxing_cbr_22k_mono.mp3")[..], 22_050, 1, 9_216, 0),
+		("lame_cbr_44k_stereo", &include_bytes!("../../../../fixtures/sounds/lame_cbr_44k_stereo.mp3")[..], 44_100, 2, 14_976, 1_152),
+		("vbri_44k_stereo", &include_bytes!("../../../../fixtures/sounds/vbri_44k_stereo.mp3")[..], 44_100, 2, 14_976, 1_152),
+		("lame_vbr_44k_mono", &include_bytes!("../../../../fixtures/sounds/lame_vbr_44k_mono.mp3")[..], 44_100, 1, 51_840, 0),
+		("noxing_cbr_22k_mono", &include_bytes!("../../../../fixtures/sounds/noxing_cbr_22k_mono.mp3")[..], 22_050, 1, 9_216, 0),
 	] {
 		let source = decode(&ffmpeg, bytes).unwrap();
 		assert_eq!((source.rate, source.channels, source.frames()), (rate, channels, frames), "{name}");
@@ -300,8 +300,8 @@ fn an_mp3_decodes_to_every_frame_a_client_plays() {
 	// a tone after 1 s of silence starts where a client's PlaybackLoudness heard it (1.05136 s and 1.02501 s): 1,105
 	// frames late (LAME's delay and the decoder's lag), 2,257 behind an Info frame
 	for (name, bytes, late) in [
-		("onset_info_44k_mono", &include_bytes!("../../../fixtures/sounds/onset_info_44k_mono.mp3")[..], 2_257),
-		("onset_xing_44k_mono", &include_bytes!("../../../fixtures/sounds/onset_xing_44k_mono.mp3")[..], 1_105),
+		("onset_info_44k_mono", &include_bytes!("../../../../fixtures/sounds/onset_info_44k_mono.mp3")[..], 2_257),
+		("onset_xing_44k_mono", &include_bytes!("../../../../fixtures/sounds/onset_xing_44k_mono.mp3")[..], 1_105),
 	] {
 		let source = decode(&ffmpeg, bytes).unwrap();
 		let first = source.samples.iter().position(|sample| sample.abs() > 0.05).unwrap();
@@ -534,8 +534,8 @@ fn partial_window_decode_is_bit_identical_to_whole_decode() {
 		eprintln!("skipped: no ffmpeg");
 		return;
 	};
-	let onset_info = &include_bytes!("../../../fixtures/sounds/onset_info_44k_mono.mp3")[..];
-	let stereo_mp3 = &include_bytes!("../../../fixtures/sounds/lame_cbr_44k_stereo.mp3")[..];
+	let onset_info = &include_bytes!("../../../../fixtures/sounds/onset_info_44k_mono.mp3")[..];
+	let stereo_mp3 = &include_bytes!("../../../../fixtures/sounds/lame_cbr_44k_stereo.mp3")[..];
 	for (name, bytes, windows) in [
 		("two_44k_mono.ogg", TWO, vec![(0, 8_000), (20_000, 32_000), (80_000, 88_200)]),
 		("onset_info_44k_mono.mp3", onset_info, vec![(0, 500), (0, 2_500), (500, 2_500), (44_000, 50_000), (85_000, 91_008)]),
@@ -563,15 +563,15 @@ fn source_cache_reuses_decodes_bounds_memory_and_releases_on_relief() {
 	let a1 = cache.get_or_decode(&ffmpeg, TWO, None).unwrap();
 	let a2 = cache.get_or_decode(&ffmpeg, TWO, Some((1000, 5000))).unwrap();
 	assert!(Arc::ptr_eq(&a1, &a2), "whole cached entry serves any sub-window without re-decoding");
-	assert_eq!(cache.len(), 1);
+	assert_eq!(cache.entry_count(), 1);
 	drop((a1, a2));
 	// Adding HALF pushes total past 400 KB: TWO (LRU idle) is evicted.
 	let b = cache.get_or_decode(&ffmpeg, HALF, None).unwrap();
 	assert!(cache.bytes() <= 400_000, "cache stays within budget: {}", cache.bytes());
-	assert_eq!(cache.len(), 1);
+	assert_eq!(cache.entry_count(), 1);
 	drop(b);
 	let freed = cache.release_all();
-	assert!(freed > 0 && cache.len() == 0 && cache.bytes() == 0);
+	assert!(freed > 0 && cache.entry_count() == 0 && cache.bytes() == 0);
 }
 
 #[test]
@@ -587,7 +587,7 @@ fn memory_admission_estimate_counts_heard_assets() {
 	assert_eq!(estimate_bytes(&empty_log, &clip, VideoFormat::Mp4, false), 0);
 }
 
-const SPATIAL: &[u8] = include_bytes!("../../../fixtures/sound-log/spatial/events.json");
+const SPATIAL: &[u8] = include_bytes!("../../../../fixtures/sound-log/spatial/events.json");
 
 fn spatial_fixture() -> Log {
 	let file: LogFile = serde_json::from_slice(SPATIAL).unwrap();
