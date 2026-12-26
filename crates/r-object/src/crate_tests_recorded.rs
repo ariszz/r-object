@@ -100,6 +100,8 @@ pub mod render {
     #[cfg(test)]
     mod recorded_decals_tests;
     #[cfg(test)]
+    mod recorded_editable_image_tests;
+    #[cfg(test)]
     mod recorded_effects_tests;
     #[cfg(test)]
     mod recorded_faces;

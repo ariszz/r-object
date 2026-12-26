@@ -19,17 +19,16 @@
 		let editable = "file:///C:/state/editable-images/a/normal.png";
 		let image = local_image(editable, &bytes, TextureUse::Normal, true).unwrap();
 		assert_eq!(image.format, r_object_image::PixelFormat::Rgba8);
-		assert_eq!(image.levels.len(), 4, "box mips down to 1 x 1");
-		for level in &image.levels {
-			assert_eq!(&level[..4], &[200, 128, 64, 255], "every level keeps the stored texel");
-		}
+		assert_eq!(image.levels.len(), 1, "an EditableImage has no smaller levels");
+		assert_eq!(&image.levels[0][..4], &[200, 128, 64, 255], "the stored texel");
 		// neither DXT5nm nor BC5 (TEX_NORMAL_RG): the shader reads z from blue
 		assert!(!image.dxt5nm);
 		// any other local file stays a BC5 normal map, and the two are kept under different names
 		let other = "file:///C:/models/normal.png";
 		assert_eq!(local_image(other, &bytes, TextureUse::Normal, true).unwrap().format, r_object_image::PixelFormat::Bc5);
 		assert_ne!(local_name(editable, &bytes, TextureUse::Normal, true), local_name(other, &bytes, TextureUse::Normal, true));
-		assert_eq!(local_name(editable, &bytes, TextureUse::Color, true), local_name(other, &bytes, TextureUse::Color, true));
+		// (as a colour map too, where one has mips and the other none)
+		assert_ne!(local_name(editable, &bytes, TextureUse::Color, true), local_name(other, &bytes, TextureUse::Color, true));
 	}
 
 	/// The decoded local image, without its [`super::super::texels::Made`].

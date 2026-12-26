@@ -83,21 +83,22 @@ pub fn is_editable_image_uri(uri: &str) -> bool {
 
 /// An EditableImage drawn as a normal map keeps its blue channel as the normal's z: a Roblox client lights such a map
 /// by (2 x - 1, 2 y - 1, 2 blue - 1) normalised, whatever its blue (0.747, fixtures/sky-reflections.luau "normal-z":
-/// blue 255 to 0 under x 200, 128 and 60), where a BC5 map keeps x and y alone and the shader rebuilds z from them. It stays RGBA8 with box mips of its stored values.
+/// blue 255 to 0 under x 200, 128 and 60), where a BC5 map keeps x and y alone and the shader rebuilds z from them. It stays RGBA8.
 #[doc(hidden)]
 pub fn keeps_blue(uri: &str, usage: TextureUse) -> bool {
 	usage == TextureUse::Normal && is_editable_image_uri(uri)
 }
 
-/// A local image file's texture: its bytes decoded, with its mips and block compression.
+/// A local image file's texture: its bytes decoded, with its mips and block compression. An EditableImage has no mips, as in
+/// Studio, so a fine pattern stays one seen small (render::recorded_editable_image_tests).
 #[doc(hidden)]
 pub fn local_texture(uri: &str, bytes: &[u8], usage: TextureUse, supports_bc: bool) -> Result<Made> {
 	let mut image = r_object_image::decode(bytes).map_err(|error| anyhow::anyhow!("{uri}: {error}"))?;
 	if image.format == r_object_image::PixelFormat::Rgba8 && image.levels.len() <= 1 {
 		let blue = keeps_blue(uri, usage);
 		match usage {
+			_ if is_editable_image_uri(uri) => {}
 			TextureUse::Color => r_object_image::generate_mips_client(&mut image),
-			TextureUse::Normal if blue => r_object_image::generate_mips(&mut image),
 			TextureUse::Normal => normal_mips(&mut image),
 			TextureUse::Data | TextureUse::Scalar => r_object_image::generate_mips(&mut image),
 		}

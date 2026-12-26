@@ -88,12 +88,12 @@ pub fn name(key: &str, usage: TextureUse, bc: bool) -> String {
 	format!("{}.tex", &hash.to_hex()[..32])
 }
 
-/// The file name a local file with `bytes` drawn as `usage` is kept under, keyed by its content (and apart when it
-/// keeps its blue, [`keeps_blue`]: a file kept before as a BC5 normal map never stands in for it).
+/// The file name a local file with `bytes` drawn as `usage` is kept under, keyed by its content (an EditableImage's apart: it has no
+/// mips and keeps a normal map's blue, so another file of the same bytes never stands in for it).
 #[doc(hidden)]
 pub fn local_name(uri: &str, bytes: &[u8], usage: TextureUse, bc: bool) -> String {
 	let content = blake3::hash(bytes).to_hex();
-	let kind = if super::texels::keeps_blue(uri, usage) { "local:v1:blue" } else { "local:v1" };
+	let kind = if super::texels::is_editable_image_uri(uri) { "local:v1:editable" } else { "local:v1" };
 	name(&format!("{kind}\n{content}"), usage, bc)
 }
 
