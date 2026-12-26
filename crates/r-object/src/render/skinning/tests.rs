@@ -201,6 +201,59 @@
 		);
 	}
 
+	/// Clips' frames ask for their characters' posed meshes on rayon's threads (each clip's producer; a
+	/// service draws several clips at once). A pose met before is kept, made once: the thread making it
+	/// must not take on another clip's part that waits for it (skinned on the pool, the first rounds hung).
+	/// On a pool of the test's own, so a hang leaves the other tests theirs.
+	#[test]
+	fn clips_posing_one_large_mesh_share_its_kept_copies() {
+		use rayon::prelude::*;
+		use std::sync::Arc;
+
+		let state = FixtureState::new("posed-mesh-clips");
+		let renderer = state.renderer();
+		// a mesh large enough to be skinned on the pool
+		let uri = "rbxassetid://1";
+		let count = 1 << 14;
+		let vertices = (0..count).map(|index| vertex([index as f32 / count as f32, 1.0, 0.0], [0.0, 1.0, 0.0])).collect();
+		renderer.skins.sources.insert_cached(crate::render::content_key(uri), chain(vertices, vec![[1, 0, 0, 0]; count], vec![[1.0, 0.0, 0.0, 0.0]; count]));
+		let bind = Arc::new(crate::render::resources::GpuMesh::upload(&renderer.gpu, "bind", &crate::render::geometry::block()));
+		// one part in four poses, each met once before
+		let mut model = crate::scene::build::ModelBuilder::new("Rig");
+		model.part(&crate::scene::build::PartSpec { name: "Body".into(), class: "MeshPart", size: Vec3::ONE, ..Default::default() });
+		let body = crate::scene::extract::extract(&model.into_document()).parts[0].clone();
+		let poses: Vec<_> = (1..=4)
+			.map(|lift| {
+				let mut part = (*body).clone();
+				part.geometry = crate::scene::Geometry::MeshPart { mesh: uri.into(), initial_size: Vec3::ONE, fidelity: 0 };
+				part.skeleton = Some(Arc::new(skeleton(&[("Root", part.cframe), ("Tip", part.cframe * Affine3A::from_translation(Vec3::Y * (1.0 + lift as f32)))])));
+				part
+			})
+			.collect();
+		let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+		let (sender, receiver) = std::sync::mpsc::channel();
+		let rounds = 200;
+		std::thread::spawn(move || {
+			let lift = |part: &crate::scene::Part| (renderer.skinned(part, (bind.clone(), Affine3A::IDENTITY, false), None).0.drawn.0.y - 1.0).round() as usize;
+			// how far the poses lifted the mesh in all, and the copies made so far
+			let mut lifts: usize = poses.iter().map(lift).sum();
+			for _ in 0..rounds {
+				let _ = sender.send((lifts, renderer.skins.totals()[0]));
+				// the kept copies made again each round, asked for by several clips' producers at once
+				renderer.skins.posed.shrink_to(0);
+				lifts = std::thread::scope(|scope| {
+					let clips: Vec<_> = (0..8).map(|_| scope.spawn(|| pool.install(|| poses.par_iter().map(lift).sum::<usize>()))).collect();
+					clips.into_iter().map(|clip| clip.join().unwrap_or(0)).sum()
+				});
+			}
+			let _ = sender.send((lifts, renderer.skins.totals()[0]));
+		});
+		for round in 0..=rounds {
+			let drawn = receiver.recv_timeout(std::time::Duration::from_secs(60)).unwrap_or_else(|error| panic!("round {round}: {error}, the clips waited on each other for a posed mesh"));
+			assert_eq!(drawn, (if round == 0 { 10 } else { 80 }, 4 * (round + 1)), "round {round}: every clip's poses, each made once");
+		}
+	}
+
 	#[test]
 	fn skin_live_pose_into_matches_skin_with_bounds_and_skips_unchanged() {
 		let part = Affine3A::from_rotation_translation(Quat::from_rotation_y(0.45), Vec3::new(3.0, -2.0, 5.0));
@@ -220,7 +273,7 @@
 		let skel = skeleton(&[("Root", part), ("Tip", tip)]);
 		let matrices = bone_matrices(&source.bones, &skel, &part, mesh_scale);
 		let origin = part.inverse().translation;
-		let (expected_verts, expected_drawn) = super::skin_with_bounds(&source, &matrices, mesh_scale, origin);
+		let (expected_verts, expected_drawn) = super::skin_with_bounds(&source, &matrices, mesh_scale, origin, true);
 
 		let mut out = vec![bytemuck::Zeroable::zeroed(); source.vertices.len()];
 		let first = super::skin_live_pose_into(&source, &skel, &part, &local, None, false, &mut out);

@@ -681,17 +681,18 @@ fn skin_slice_from_bind_with_bounds(
 
 /// Linear blend skinning in the part's space of the vertices LOD0 draws (the rest keep their bind
 /// pose), stored back in mesh space, computing the posed LOD0 bounds in the same pass (avoiding a
-/// second scan over the vertex buffer).
+/// second scan over the vertex buffer). `allow_par`: a large mesh on the thread pool, never for a copy
+/// other threads wait for (a cache's initialiser).
 #[doc(hidden)]
-pub fn skin_with_bounds(source: &SkinSource, matrices: &[Affine3A], mesh_scale: MeshScale, origin: Vec3A) -> (Vec<Vertex>, Option<(Vec3, Vec3)>) {
+pub fn skin_with_bounds(source: &SkinSource, matrices: &[Affine3A], mesh_scale: MeshScale, origin: Vec3A, allow_par: bool) -> (Vec<Vertex>, Option<(Vec3, Vec3)>) {
 	let mut vertices = source.vertices.clone();
 	let mut folded = Vec::with_capacity(matrices.len());
-	let drawn = skin_slice_with_bounds(source, matrices, mesh_scale, origin, true, &mut folded, &mut vertices);
+	let drawn = skin_slice_with_bounds(source, matrices, mesh_scale, origin, allow_par, &mut folded, &mut vertices);
 	(vertices, drawn)
 }
 
 #[doc(hidden)]
 pub fn skin(source: &SkinSource, matrices: &[Affine3A], mesh_scale: MeshScale, origin: Vec3A) -> Vec<Vertex> {
-	skin_with_bounds(source, matrices, mesh_scale, origin).0
+	skin_with_bounds(source, matrices, mesh_scale, origin, true).0
 }
 

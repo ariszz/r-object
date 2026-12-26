@@ -1731,6 +1731,7 @@ dependencies = [
  "r-object-scene",
  "r-object-test-kit",
  "r-object-video",
+ "rayon",
  "rbx_binary",
  "rbx_dom_weak",
  "serde",

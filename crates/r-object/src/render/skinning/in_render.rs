@@ -103,7 +103,11 @@ impl Renderer {
 		let key = format!("{stamped}#{hash:016x}");
 		let pose = |pooled: bool| {
 			let start = std::time::Instant::now();
-			let (vertices, drawn) = skin_with_bounds(&source, &matrices, mesh_scale, origin);
+			// A kept copy (not `pooled`) is made while other parts wait for it, so on this thread alone. A
+			// worker waiting for its own par_iter can run its pool's queued work meanwhile, here another
+			// clip's part, which may ask for the copy this thread is making or for one whose maker does
+			// the same: two clips of a character standing still hung so.
+			let (vertices, drawn) = skin_with_bounds(&source, &matrices, mesh_scale, origin, pooled);
 			let skinned = start.elapsed();
 			let bytes: &[u8] = bytemuck::cast_slice(&vertices);
 			let (vertex_buffer, guard) = if pooled {
@@ -170,7 +174,7 @@ impl Renderer {
 			return part.mesh.clone();
 		}
 		let start = std::time::Instant::now();
-		let (vertices, drawn) = skin_with_bounds(source, matrices, mesh_scale, origin);
+		let (vertices, drawn) = skin_with_bounds(source, matrices, mesh_scale, origin, true);
 		let skinned = start.elapsed();
 		let bytes: &[u8] = bytemuck::cast_slice(&vertices);
 		let existing = stable

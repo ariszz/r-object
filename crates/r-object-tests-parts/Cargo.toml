@@ -28,6 +28,7 @@ glam = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 parking_lot = { workspace = true }
+rayon = { workspace = true }
 png = { workspace = true }
 rbx_binary = { workspace = true }
 rbx_dom_weak = { workspace = true }
