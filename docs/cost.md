@@ -48,6 +48,9 @@ A playback with its own `frames` always keeps them. Before the first listed time
 updates still run, including prewarm. Repeated times sample one update more than once.
 With `--every-frame`, a list longer than 7,200 entries returns an error so no update is silently dropped.
 
+The timeline can reuse the previous frame's instance paths and numbered IDs when the tree is unchanged.
+It still evaluates visibility, lights, effects and cost on every frame.
+
 ## Output files
 
 Each run prints a summary covering per-view pass breakdowns (`Opaque`, `Transparent`, `Particles`, `UI`, `Sky`, `Cloud`, `GenericPostProcess`, plus character `Shadows` and the screen GUIs' `UI2D` listed separately outside totals), culling stats, draw-call categories, heaviest batches, and ranked optimization gains (weighted at 1 draw call = 20,000 triangles).

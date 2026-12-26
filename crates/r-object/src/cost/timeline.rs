@@ -645,6 +645,7 @@ pub fn run(
 	let mut resolved = owned_playback.resolve_at(document, times[0] as f32)?;
 	let mut mesh_cache: HashMap<String, Result<Arc<MeshStats>, String>> = HashMap::new();
 	let mut mem_collector = options.memory.then(MemoryCollector::default);
+	let mut frame_paths = None;
 	let mut inst_acc: BTreeMap<String, InstAcc> = BTreeMap::new();
 	let mut frames = Vec::with_capacity(times.len());
 	let mut technology = options.technology.unwrap_or(5);
@@ -705,8 +706,7 @@ pub fn run(
 			}
 			let frame_name = format!("frame-{frame_idx:04}");
 			let view_cost = analysis.view(&frame_name, &camera, aspect, options);
-			let owners = Owners::new(document, &scene, &analysis, lent_lighting);
-			let ids = InstanceIds::new(document);
+			let (owners, ids) = Owners::for_frame(document, &scene, &analysis, lent_lighting, &mut frame_paths);
 			let counted = if options.pixels {
 				let req = crate::render::ViewRequest {
 					width: analysis_w,
@@ -727,7 +727,7 @@ pub fn run(
 			} else {
 				None
 			};
-			let view_work = attribute::view(&scene, &analysis, &owners, &ids, &view_cost, &camera, counted.as_ref(), &preset, &quality);
+			let view_work = attribute::view(&scene, &analysis, &owners, ids, &view_cost, &camera, counted.as_ref(), &preset, &quality);
 			let total = view_work.total.rounded();
 
 			frames.push(FrameCost {
@@ -835,6 +835,7 @@ pub fn run(
 		step?;
 	}
 
+	drop(frame_paths);
 	let memory = mem_collector.map(|collector| {
 		let loaded_meshes: HashMap<String, Arc<MeshStats>> = mesh_cache.into_iter().filter_map(|(k, v)| v.ok().map(|s| (k, s))).collect();
 		collector.finish(&loaded_meshes, &renderer.assets)

@@ -13,6 +13,7 @@
 //! - The sky, clouds, the Atmosphere and post effects: charged to their instances in Lighting.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use rbx_dom_weak::types::Ref;
 use serde::Serialize;
@@ -209,12 +210,71 @@ impl Work {
 	}
 }
 
+/// The document in file order. The first instance at a repeated path owns that path.
+fn file_order(document: &Document) -> Vec<Ref> {
+	let dom = &document.dom;
+	let mut stack = vec![dom.root_ref()];
+	let mut order = Vec::new();
+	while let Some(referent) = stack.pop() {
+		let Some(instance) = dom.get_by_ref(referent) else { continue };
+		if referent != dom.root_ref() {
+			order.push(referent);
+		}
+		stack.extend(instance.children().iter().rev().copied());
+	}
+	order
+}
+
+/// Scene paths have no occurrence numbers. Keep all the lights at each path in file order, even those off at this moment.
+struct ScenePaths {
+	first: Arc<HashMap<String, Ref>>,
+	lights: Vec<(Ref, String)>,
+}
+
+impl ScenePaths {
+	fn new(document: &Document, order: &[Ref]) -> Self {
+		let mut first = HashMap::new();
+		let mut lights = Vec::new();
+		for &referent in order {
+			let path = document.path_of(referent);
+			if document.dom.get_by_ref(referent).is_some_and(|instance| matches!(instance.class.as_str(), "PointLight" | "SpotLight" | "SurfaceLight")) {
+				lights.push((referent, path.clone()));
+			}
+			first.entry(path).or_insert(referent);
+		}
+		Self { first: Arc::new(first), lights }
+	}
+}
+
+/// The last frame's scene paths and numbered instance ids. Check the tree as it stands after playback.
+/// Siblings can trade places without changing parents, and a child can change parents without changing walk order.
+pub(super) struct FramePaths {
+	order: Vec<Ref>,
+	paths: ScenePaths,
+	ids: InstanceIds,
+}
+
+impl FramePaths {
+	fn matches(&self, document: &Document, order: &[Ref]) -> bool {
+		let dom = &document.dom;
+		self.order.as_slice() == order && order.iter().all(|&referent| {
+			let Some(node) = dom.get_by_ref(referent) else { return false };
+			let Some((parent, class, name)) = self.ids.info(referent) else { return false };
+			let holder = if node.parent() == dom.root_ref() { Ref::none() } else { node.parent() };
+			*parent == holder
+				&& class.as_str() == node.class.as_str()
+				&& name == &node.name
+				&& self.ids.uid(referent) == dom.get_unique_id(referent).map(|id| id.to_string()).as_deref()
+		})
+	}
+}
+
 /// Which instance each thing that costs belongs to.
 pub struct Owners {
 	/// Per scene part: its instance.
 	parts: Vec<Ref>,
 	/// Instances by the path the scene names them by (the first of a repeated path, in file order).
-	by_path: HashMap<String, Ref>,
+	by_path: Arc<HashMap<String, Ref>>,
 	/// Per light in the scene: its instance.
 	lights: Vec<Ref>,
 	/// Per analysis item of an emitter, beam or trail: its instance.
@@ -228,28 +288,29 @@ pub struct Owners {
 impl Owners {
 	/// `lent`: the scene draws another file's Lighting (`--lighting-from`), not the document's.
 	pub fn new(document: &Document, scene: &Scene, analysis: &Analysis, lent: bool) -> Self {
-		let dom = &document.dom;
-		let mut by_path: HashMap<String, Ref> = HashMap::new();
-		let mut stack = vec![dom.root_ref()];
-		let mut order = Vec::new();
-		while let Some(referent) = stack.pop() {
-			let Some(instance) = dom.get_by_ref(referent) else { continue };
-			if referent != dom.root_ref() {
-				order.push(referent);
-			}
-			stack.extend(instance.children().iter().rev().copied());
+		Self::with_paths(document, scene, analysis, lent, &ScenePaths::new(document, &file_order(document)))
+	}
+
+	/// Only paths carry over. The scene, its effects, enabled lights and their settings all belong to this frame.
+	pub(super) fn for_frame<'a>(document: &Document, scene: &Scene, analysis: &Analysis, lent: bool, last: &'a mut Option<FramePaths>) -> (Self, &'a InstanceIds) {
+		let order = file_order(document);
+		// With the file's own Clouds the choice of owner below visits the map in hash order. Keep building it afresh there.
+		if last.as_ref().is_some_and(|frame| (!lent && scene.environment.clouds.is_some()) || !frame.matches(document, &order)) {
+			*last = None;
 		}
+		let frame = last.get_or_insert_with(|| FramePaths { paths: ScenePaths::new(document, &order), order, ids: InstanceIds::new(document) });
+		(Self::with_paths(document, scene, analysis, lent, &frame.paths), &frame.ids)
+	}
+
+	fn with_paths(document: &Document, scene: &Scene, analysis: &Analysis, lent: bool, paths: &ScenePaths) -> Self {
+		let dom = &document.dom;
+		let by_path = Arc::clone(&paths.first);
 		// the enabled lights at each path (the scene reads enabled lights only: scene::extract::read_light)
-		let mut lights_by_path: HashMap<String, Vec<Ref>> = HashMap::new();
-		for referent in order {
-			let path = document.path_of(referent);
-			if let Some(instance) = dom.get_by_ref(referent)
-				&& matches!(instance.class.as_str(), "PointLight" | "SpotLight" | "SurfaceLight")
-				&& props::bool(instance, "Enabled", true)
-			{
-				lights_by_path.entry(path.clone()).or_default().push(referent);
+		let mut lights_by_path: HashMap<&str, Vec<Ref>> = HashMap::new();
+		for (referent, path) in &paths.lights {
+			if dom.get_by_ref(*referent).is_some_and(|instance| props::bool(instance, "Enabled", true)) {
+				lights_by_path.entry(path.as_str()).or_default().push(*referent);
 			}
-			by_path.entry(path).or_insert(referent);
 		}
 		// an instance by a scene path: a legacy effect's (`Torch.Fire#flame`) is its instance's
 		let by_scene_path = |path: &str| by_path.get(path.split('#').next().unwrap_or(path)).copied();
@@ -276,7 +337,7 @@ impl Owners {
 		let mut lights = vec![Ref::none(); scene.lights.len()];
 		let mut taken: std::collections::HashSet<Ref> = std::collections::HashSet::new();
 		for (index, light) in scene.lights.iter().enumerate() {
-			let Some(candidates) = lights_by_path.get(&light.path) else { continue };
+			let Some(candidates) = lights_by_path.get(light.path.as_str()) else { continue };
 			let same = |referent: &&Ref| {
 				dom.get_by_ref(**referent).is_some_and(|instance| {
 					(props::f32(instance, "Brightness", 1.0) - light.brightness).abs() < 1e-4 && (props::f32(instance, "Range", 8.0) - light.range).abs() < 1e-4 && props::bool(instance, "Shadows", false) == light.shadows
@@ -474,7 +535,7 @@ pub fn view(scene: &Scene, analysis: &Analysis, owners: &Owners, ids: &InstanceI
 	let profile = prices::Profile::for_preset(preset);
 	let mut by_instance = HashMap::new();
 	let mut total = Work::empty_for(&profile);
-	let key_of = |referent: &Ref| ids.id(*referent).unwrap_or(SHARED).to_string();
+	let key_of = |referent: &Ref| ids.id(*referent).unwrap_or(SHARED);
 	let mut keys: Vec<Ref> = work.keys().chain(units.keys()).copied().collect();
 	keys.sort_by_key(key_of);
 	keys.dedup();
@@ -612,6 +673,66 @@ mod tests {
 	use super::*;
 	use crate::scene::build::{ModelBuilder, PartSpec};
 	use rbx_dom_weak::InstanceBuilder;
+
+	#[test]
+	fn frame_paths_follow_parents_sibling_order_and_live_lights() {
+		let mut model = ModelBuilder::new("Map");
+		let holder = model.part(&PartSpec { name: "A.B".into(), ..Default::default() });
+		let light = |class, on: bool| InstanceBuilder::new(class).with_name("Lamp").with_property("Enabled", on);
+		let a = model.child(holder, light("PointLight", true));
+		let b = model.child(holder, light("SpotLight", false));
+		let root = model.model;
+		let mut document = model.into_document();
+		let playback: crate::scene::Playback = serde_json::from_value(serde_json::json!({
+			"actions": [
+				{"at": 1, "target": "Map", "class": "PointLight", "set": {"Enabled": false}},
+				{"at": 1, "target": "Map", "class": "SpotLight", "set": {"Enabled": true}},
+				{"at": 2, "target": "Map", "class": "SpotLight", "parent": "Map"},
+				{"at": 3, "target": "Map", "class": "SpotLight", "parent": ""}
+			]
+		})).unwrap();
+		let mut last = None;
+		let mut frame = |document: &mut Document, time| {
+			let undo = playback.resolve_at(document, time).unwrap().apply_state(document).unwrap();
+			let scene = crate::scene::extract::extract(document);
+			let meshes = crate::cost::meshes::Meshes { stats: HashMap::new(), missing: Vec::new() };
+			let analysis = Analysis::new_with_meshes(&scene, document, crate::cost::undrawn(&scene, document), meshes, &Default::default(), &HashMap::new());
+			let (owners, ids) = Owners::for_frame(document, &scene, &analysis, true, &mut last);
+			let cold = Owners::new(document, &scene, &analysis, true);
+			let fresh = InstanceIds::new(document);
+			assert_eq!(owners.by_path, cold.by_path);
+			assert_eq!(owners.lights, cold.lights);
+			assert_eq!(ids.all().count(), fresh.all().count());
+			for (referent, id) in fresh.all() {
+				assert_eq!(ids.id(referent), Some(id));
+				assert_eq!(ids.info(referent), fresh.info(referent));
+				assert_eq!(ids.uid(referent), fresh.uid(referent));
+			}
+			let id = ids.id(b).map(str::to_string);
+			undo.restore(document);
+			(owners, id)
+		};
+		let path = r#"Map["A.B"].Lamp"#;
+		let (first, id) = frame(&mut document, 0.0);
+		assert_eq!(first.by_path[path], a);
+		assert_eq!(id.as_deref(), Some(r#"Map["A.B"].Lamp[2]"#));
+		let (switched, _) = frame(&mut document, 1.0);
+		assert!(Arc::ptr_eq(&first.by_path, &switched.by_path));
+		assert_eq!((first.light(0), switched.light(0)), (a, b));
+		// Moving the last child up one level leaves the same walk order.
+		assert_eq!(frame(&mut document, 2.0).1.as_deref(), Some("Map.Lamp"));
+		assert_eq!(frame(&mut document, 3.0).1, None);
+		let (again, _) = frame(&mut document, 0.0);
+		assert_eq!(again.light(0), a);
+		// Same parents, opposite occurrence numbers and first owner.
+		document.dom.transfer_within(a, root);
+		document.dom.transfer_within(a, holder);
+		let (reversed, id) = frame(&mut document, 0.0);
+		assert_eq!(reversed.by_path[path], b);
+		assert_eq!(id.as_deref(), Some(r#"Map["A.B"].Lamp[1]"#));
+		document.dom.get_by_ref_mut(holder).unwrap().name = "Renamed".into();
+		assert_eq!(frame(&mut document, 0.0).1.as_deref(), Some("Map.Renamed.Lamp[1]"));
+	}
 
 	#[test]
 	fn tree_order_uses_id_tiebreak_when_calibrated_and_gpu_units_when_uncalibrated() {
