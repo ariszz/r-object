@@ -174,8 +174,11 @@ enum Step {
 }
 
 #[cfg(test)]
+type StepHook = Box<dyn FnMut(Step)>;
+
+#[cfg(test)]
 thread_local! {
-	static AT_STEP: std::cell::RefCell<Option<Box<dyn FnMut(Step)>>> = const { std::cell::RefCell::new(None) };
+	static AT_STEP: std::cell::RefCell<Option<StepHook>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]

@@ -9518,13 +9518,7 @@ impl Renderer {
 				counts: [synced.draw_count, synced.draw_count.div_ceil(256), synced.bucket_stride, cascade_mask],
 			};
 			indirect_scene.encode_cull_cached(&self.gpu, &mut encoder, self.indirect_pipelines.cull(), synced, &cull_uniforms, &profile);
-			if let Some(cached) = cached_sun {
-				Some(cached)
-			} else if let Some(plan) = sun_plan {
-				Some(self.render_sun_shadows_indirect(prepared, &sun_cascades, groups, lease, &profile, &mut encoder, &mut publish, kept_frame.as_ref(), *plan, synced, indirect_scene, mega_vb, mega_ib, cutout_bindless_bg))
-			} else {
-				None
-			}
+			cached_sun.or_else(|| sun_plan.map(|plan| self.render_sun_shadows_indirect(prepared, &sun_cascades, groups, lease, &profile, &mut encoder, &mut publish, kept_frame.as_ref(), *plan, synced, indirect_scene, mega_vb, mega_ib, cutout_bindless_bg)))
 		} else {
 			(!sun_cascades.is_empty()).then(|| self.render_sun_shadows(prepared, &sun_cascades, groups, lease, &profile, shadow_encoder.as_mut().expect("shadow encoder"), &mut publish, kept_frame.as_ref()))
 		};

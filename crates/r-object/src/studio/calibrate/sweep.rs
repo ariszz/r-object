@@ -1065,14 +1065,12 @@ pub fn run(renderer: &Renderer, spec: &Spec, out: &Path) -> Result<()> {
 /// from the model, playback, camera and lighting it was played with.
 fn rerender(fresh: &dyn Fn() -> Result<Renderer>, spec: &Spec, out: &Path, only: &[String]) -> Result<()> {
 	let mut drawing: Option<Renderer> = None;
-	let mut drawn = 0;
-	for (name, directory) in played_batches(out, only)? {
+	for (drawn, (name, directory)) in played_batches(out, only)?.into_iter().enumerate() {
 		if drawn % BATCHES_PER_RENDERER == 0 {
 			// the old one's GPU memory goes before the new one takes any
 			drop(drawing.take());
 			drawing = Some(fresh()?);
 		}
-		drawn += 1;
 		let renderer = drawing.as_ref().context("vfx-sweep: no renderer")?;
 		let started = Instant::now();
 		match played(spec, &directory).and_then(|batch| run_batch(renderer, None, spec, &batch, &directory)) {
