@@ -1,2 +1,0 @@
-r-object render r-object-saved.luau --mount "ReplicatedStorage/Saved=saved.rbxm" --offline --no-service --size 2734x1236@1 --time 1 --camera '{"mode":"lookAt","eye":[0,5000,0],"target":[0,5000,-10],"fov":70}' --out saved
-r-object render copies.luau --offline --no-service --size 2734x1236@1 --time 1 --camera '{"mode":"lookAt","eye":[0,5000,0],"target":[0,5000,-10],"fov":70}' --out copies
