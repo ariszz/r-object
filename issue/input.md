@@ -1,0 +1,1 @@
+[scene.luau](https://github.com/ariszz/r-object/blob/8cb97484e1730067de583465b5eb4523cbe79ce4/body-colors/scene.luau), the same file for Studio and r-object. The [folder](https://github.com/ariszz/r-object/tree/8cb97484e1730067de583465b5eb4523cbe79ce4/body-colors) also has the camera script for Studio, the full pictures and a README.

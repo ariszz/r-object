@@ -1,0 +1,1 @@
+r-object render scene.luau --offline --no-service --size 2734x1242 --time 1 --set Lighting.LightingStyle=1 --set Lighting.PrioritizeLightingQuality=true --camera '{"mode":"lookAt","eye":[0,506,30],"target":[0,502.6,0],"fov":24}' --out out
