@@ -593,15 +593,6 @@ fn materials_soft_2022_material_neon_lightingstyle_soft_2022_materials() {
 	]);
 }
 
-/// Decides "Material.Wood, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast and
-/// texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_2022_material_wood_lightingstyle_soft_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.Wood, LightingStyle Soft (2022 materials)");
-}
-
 /// Decides "Material.WoodPlanks, LightingStyle Soft (2022 materials)". Points: top, back left; top, back right; top, front
 /// left; top, front right; front, left; front, right. Recording:
 /// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
@@ -615,78 +606,6 @@ fn materials_soft_2022_material_woodplanks_lightingstyle_soft_2022_materials() {
 		([1410, 598], [63.6875, 94.1875, 117.75]),
 		([1470, 598], [57.4375, 87.25, 116.125]),
 	]);
-}
-
-/// Decides "Material.Marble, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast and
-/// texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_2022_material_marble_lightingstyle_soft_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.Marble, LightingStyle Soft (2022 materials)");
-}
-
-/// Decides "Material.Basalt, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast and
-/// texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_2022_material_basalt_lightingstyle_soft_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.Basalt, LightingStyle Soft (2022 materials)");
-}
-
-/// Decides "Material.Slate, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast and
-/// texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_2022_material_slate_lightingstyle_soft_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.Slate, LightingStyle Soft (2022 materials)");
-}
-
-/// Decides "Material.CrackedLava, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast
-/// and texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_2022_material_crackedlava_lightingstyle_soft_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.CrackedLava, LightingStyle Soft (2022 materials)");
-}
-
-/// Decides "Material.Concrete, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast and
-/// texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_2022_material_concrete_lightingstyle_soft_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.Concrete, LightingStyle Soft (2022 materials)");
-}
-
-/// Decides "Material.Limestone, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast and
-/// texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_2022_material_limestone_lightingstyle_soft_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.Limestone, LightingStyle Soft (2022 materials)");
-}
-
-/// Decides "Material.Granite, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast and
-/// texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_2022_material_granite_lightingstyle_soft_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.Granite, LightingStyle Soft (2022 materials)");
-}
-
-/// Decides "Material.Pavement, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast and
-/// texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_2022_material_pavement_lightingstyle_soft_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.Pavement, LightingStyle Soft (2022 materials)");
 }
 
 /// Decides "Material.Brick, LightingStyle Soft (2022 materials)". Points: top, back left; top, back right; top, front left;
@@ -705,42 +624,6 @@ fn materials_soft_2022_material_brick_lightingstyle_soft_2022_materials() {
 	]);
 }
 
-/// Decides "Material.Pebble, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast and
-/// texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_2022_material_pebble_lightingstyle_soft_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.Pebble, LightingStyle Soft (2022 materials)");
-}
-
-/// Decides "Material.Cobblestone, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast
-/// and texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_2022_material_cobblestone_lightingstyle_soft_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.Cobblestone, LightingStyle Soft (2022 materials)");
-}
-
-/// Decides "Material.Rock, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast and
-/// texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_2022_material_rock_lightingstyle_soft_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.Rock, LightingStyle Soft (2022 materials)");
-}
-
-/// Decides "Material.Sandstone, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast and
-/// texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_2022_material_sandstone_lightingstyle_soft_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.Sandstone, LightingStyle Soft (2022 materials)");
-}
-
 /// Decides "Material.CorrodedMetal, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast
 /// and texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
 /// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
@@ -748,24 +631,6 @@ fn materials_soft_2022_material_sandstone_lightingstyle_soft_2022_materials() {
 #[ignore = "undecided: Studio's own takes differ"]
 fn materials_soft_2022_material_corrodedmetal_lightingstyle_soft_2022_materials() {
 	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.CorrodedMetal, LightingStyle Soft (2022 materials)");
-}
-
-/// Decides "Material.DiamondPlate, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast
-/// and texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: can't be told from the lit face with noise (top)"]
-fn materials_soft_2022_material_diamondplate_lightingstyle_soft_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.DiamondPlate, LightingStyle Soft (2022 materials)");
-}
-
-/// Decides "Material.Foil, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast and
-/// texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_2022_material_foil_lightingstyle_soft_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.Foil, LightingStyle Soft (2022 materials)");
 }
 
 /// Decides "Material.Metal, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast and
@@ -777,33 +642,6 @@ fn materials_soft_2022_material_metal_lightingstyle_soft_2022_materials() {
 	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.Metal, LightingStyle Soft (2022 materials)");
 }
 
-/// Decides "Material.Grass, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast and
-/// texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_2022_material_grass_lightingstyle_soft_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.Grass, LightingStyle Soft (2022 materials)");
-}
-
-/// Decides "Material.LeafyGrass, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast
-/// and texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_2022_material_leafygrass_lightingstyle_soft_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.LeafyGrass, LightingStyle Soft (2022 materials)");
-}
-
-/// Decides "Material.Sand, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast and
-/// texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_2022_material_sand_lightingstyle_soft_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.Sand, LightingStyle Soft (2022 materials)");
-}
-
 /// Decides "Material.Fabric, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast and
 /// texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
 /// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
@@ -811,15 +649,6 @@ fn materials_soft_2022_material_sand_lightingstyle_soft_2022_materials() {
 #[ignore = "known failing: its top's steps across is 0.9 too high"]
 fn materials_soft_2022_material_fabric_lightingstyle_soft_2022_materials() {
 	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.Fabric, LightingStyle Soft (2022 materials)");
-}
-
-/// Decides "Material.Snow, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast and
-/// texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_2022_material_snow_lightingstyle_soft_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.Snow, LightingStyle Soft (2022 materials)");
 }
 
 /// Decides "Material.Mud, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast and
@@ -831,48 +660,12 @@ fn materials_soft_2022_material_mud_lightingstyle_soft_2022_materials() {
 	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.Mud, LightingStyle Soft (2022 materials)");
 }
 
-/// Decides "Material.Ground, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast and
-/// texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_2022_material_ground_lightingstyle_soft_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.Ground, LightingStyle Soft (2022 materials)");
-}
-
-/// Decides "Material.Asphalt, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast and
-/// texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: can't be told from noise (top)"]
-fn materials_soft_2022_material_asphalt_lightingstyle_soft_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.Asphalt, LightingStyle Soft (2022 materials)");
-}
-
 /// Decides "Material.Salt, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast and
 /// texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
 /// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
 #[test]
 fn materials_soft_2022_material_salt_lightingstyle_soft_2022_materials() {
 	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.Salt, LightingStyle Soft (2022 materials)");
-}
-
-/// Decides "Material.Ice, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast and
-/// texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_2022_material_ice_lightingstyle_soft_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.Ice, LightingStyle Soft (2022 materials)");
-}
-
-/// Decides "Material.Glacier, LightingStyle Soft (2022 materials)". Compares the statistics of its faces (mean, contrast and
-/// texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-2022/2026-12-17-221822-f95843. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_2022_material_glacier_lightingstyle_soft_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_2022, "audit-materials-soft-2022 | Material.Glacier, LightingStyle Soft (2022 materials)");
 }
 
 /// Decides "Material.Glass, LightingStyle Soft (2022 materials)". Points: top, back left; top, back right; top, front left;
@@ -1084,15 +877,6 @@ fn materials_soft_pre_2022_material_wood_lightingstyle_soft_pre_2022_materials()
 	shows_faces(&MATERIALS_SOFT_PRE_2022, "audit-materials-soft-pre-2022 | Material.Wood, LightingStyle Soft (pre-2022 materials)");
 }
 
-/// Decides "Material.WoodPlanks, LightingStyle Soft (pre-2022 materials)". Compares the statistics of its faces (mean,
-/// contrast and texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-pre-2022/2026-12-17-222643-653a9f. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_pre_2022_material_woodplanks_lightingstyle_soft_pre_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_PRE_2022, "audit-materials-soft-pre-2022 | Material.WoodPlanks, LightingStyle Soft (pre-2022 materials)");
-}
-
 /// Decides "Material.Marble, LightingStyle Soft (pre-2022 materials)". Compares the statistics of its faces (mean, contrast
 /// and texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
 /// 3d-surface/audit-materials-soft-pre-2022/2026-12-17-222643-653a9f. Needs Roblox's default sky from an install.
@@ -1102,42 +886,6 @@ fn materials_soft_pre_2022_material_marble_lightingstyle_soft_pre_2022_materials
 	shows_faces(&MATERIALS_SOFT_PRE_2022, "audit-materials-soft-pre-2022 | Material.Marble, LightingStyle Soft (pre-2022 materials)");
 }
 
-/// Decides "Material.Basalt, LightingStyle Soft (pre-2022 materials)". Compares the statistics of its faces (mean, contrast
-/// and texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-pre-2022/2026-12-17-222643-653a9f. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_pre_2022_material_basalt_lightingstyle_soft_pre_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_PRE_2022, "audit-materials-soft-pre-2022 | Material.Basalt, LightingStyle Soft (pre-2022 materials)");
-}
-
-/// Decides "Material.Slate, LightingStyle Soft (pre-2022 materials)". Compares the statistics of its faces (mean, contrast and
-/// texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-pre-2022/2026-12-17-222643-653a9f. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_pre_2022_material_slate_lightingstyle_soft_pre_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_PRE_2022, "audit-materials-soft-pre-2022 | Material.Slate, LightingStyle Soft (pre-2022 materials)");
-}
-
-/// Decides "Material.CrackedLava, LightingStyle Soft (pre-2022 materials)". Compares the statistics of its faces (mean,
-/// contrast and texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-pre-2022/2026-12-17-222643-653a9f. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_pre_2022_material_crackedlava_lightingstyle_soft_pre_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_PRE_2022, "audit-materials-soft-pre-2022 | Material.CrackedLava, LightingStyle Soft (pre-2022 materials)");
-}
-
-/// Decides "Material.Concrete, LightingStyle Soft (pre-2022 materials)". Compares the statistics of its faces (mean, contrast
-/// and texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-pre-2022/2026-12-17-222643-653a9f. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_pre_2022_material_concrete_lightingstyle_soft_pre_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_PRE_2022, "audit-materials-soft-pre-2022 | Material.Concrete, LightingStyle Soft (pre-2022 materials)");
-}
-
 /// Decides "Material.Limestone, LightingStyle Soft (pre-2022 materials)". Compares the statistics of its faces (mean, contrast
 /// and texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
 /// 3d-surface/audit-materials-soft-pre-2022/2026-12-17-222643-653a9f. Needs Roblox's default sky from an install.
@@ -1145,15 +893,6 @@ fn materials_soft_pre_2022_material_concrete_lightingstyle_soft_pre_2022_materia
 #[ignore = "known failing: Studio draws Limestone without the 2022 materials otherwise than with them (its top 177 of 255 in red, against 187 with them, and another grain), where r-object draws its 2022 maps in both, as Roblox staff wrote of the formerly terrain-only materials: \"Note there are only 2022 versions of these\" (https://devforum.roblox.com/t/1786221); no allowed source gives the other look"]
 fn materials_soft_pre_2022_material_limestone_lightingstyle_soft_pre_2022_materials() {
 	shows_faces(&MATERIALS_SOFT_PRE_2022, "audit-materials-soft-pre-2022 | Material.Limestone, LightingStyle Soft (pre-2022 materials)");
-}
-
-/// Decides "Material.Granite, LightingStyle Soft (pre-2022 materials)". Compares the statistics of its faces (mean, contrast
-/// and texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-pre-2022/2026-12-17-222643-653a9f. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_pre_2022_material_granite_lightingstyle_soft_pre_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_PRE_2022, "audit-materials-soft-pre-2022 | Material.Granite, LightingStyle Soft (pre-2022 materials)");
 }
 
 /// Decides "Material.Pavement, LightingStyle Soft (pre-2022 materials)". Compares the statistics of its faces (mean, contrast
@@ -1183,15 +922,6 @@ fn materials_soft_pre_2022_material_pebble_lightingstyle_soft_pre_2022_materials
 	shows_faces(&MATERIALS_SOFT_PRE_2022, "audit-materials-soft-pre-2022 | Material.Pebble, LightingStyle Soft (pre-2022 materials)");
 }
 
-/// Decides "Material.Cobblestone, LightingStyle Soft (pre-2022 materials)". Compares the statistics of its faces (mean,
-/// contrast and texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-pre-2022/2026-12-17-222643-653a9f. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_pre_2022_material_cobblestone_lightingstyle_soft_pre_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_PRE_2022, "audit-materials-soft-pre-2022 | Material.Cobblestone, LightingStyle Soft (pre-2022 materials)");
-}
-
 /// Decides "Material.Rock, LightingStyle Soft (pre-2022 materials)". Compares the statistics of its faces (mean, contrast and
 /// texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
 /// 3d-surface/audit-materials-soft-pre-2022/2026-12-17-222643-653a9f. Needs Roblox's default sky from an install.
@@ -1210,15 +940,6 @@ fn materials_soft_pre_2022_material_sandstone_lightingstyle_soft_pre_2022_materi
 	shows_faces(&MATERIALS_SOFT_PRE_2022, "audit-materials-soft-pre-2022 | Material.Sandstone, LightingStyle Soft (pre-2022 materials)");
 }
 
-/// Decides "Material.CorrodedMetal, LightingStyle Soft (pre-2022 materials)". Compares the statistics of its faces (mean,
-/// contrast and texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-pre-2022/2026-12-17-222643-653a9f. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_pre_2022_material_corrodedmetal_lightingstyle_soft_pre_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_PRE_2022, "audit-materials-soft-pre-2022 | Material.CorrodedMetal, LightingStyle Soft (pre-2022 materials)");
-}
-
 /// Decides "Material.DiamondPlate, LightingStyle Soft (pre-2022 materials)". Compares the statistics of its faces (mean,
 /// contrast and texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
 /// 3d-surface/audit-materials-soft-pre-2022/2026-12-17-222643-653a9f. Needs Roblox's default sky from an install.
@@ -1226,15 +947,6 @@ fn materials_soft_pre_2022_material_corrodedmetal_lightingstyle_soft_pre_2022_ma
 #[ignore = "known failing: its top's steps along is 13.5 too high"]
 fn materials_soft_pre_2022_material_diamondplate_lightingstyle_soft_pre_2022_materials() {
 	shows_faces(&MATERIALS_SOFT_PRE_2022, "audit-materials-soft-pre-2022 | Material.DiamondPlate, LightingStyle Soft (pre-2022 materials)");
-}
-
-/// Decides "Material.Foil, LightingStyle Soft (pre-2022 materials)". Compares the statistics of its faces (mean, contrast and
-/// texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-pre-2022/2026-12-17-222643-653a9f. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_pre_2022_material_foil_lightingstyle_soft_pre_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_PRE_2022, "audit-materials-soft-pre-2022 | Material.Foil, LightingStyle Soft (pre-2022 materials)");
 }
 
 /// Decides "Material.Metal, LightingStyle Soft (pre-2022 materials)". Compares the statistics of its faces (mean, contrast and
@@ -1262,24 +974,6 @@ fn materials_soft_pre_2022_material_grass_lightingstyle_soft_pre_2022_materials(
 #[ignore = "known failing: Studio draws LeafyGrass without the 2022 materials otherwise than with them (its top 88 of 255 in red, against 141 with them, and another grain), where r-object draws its 2022 maps in both, as Roblox staff wrote of the formerly terrain-only materials: \"Note there are only 2022 versions of these\" (https://devforum.roblox.com/t/1786221); no allowed source gives the other look"]
 fn materials_soft_pre_2022_material_leafygrass_lightingstyle_soft_pre_2022_materials() {
 	shows_faces(&MATERIALS_SOFT_PRE_2022, "audit-materials-soft-pre-2022 | Material.LeafyGrass, LightingStyle Soft (pre-2022 materials)");
-}
-
-/// Decides "Material.Sand, LightingStyle Soft (pre-2022 materials)". Compares the statistics of its faces (mean, contrast and
-/// texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-pre-2022/2026-12-17-222643-653a9f. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_pre_2022_material_sand_lightingstyle_soft_pre_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_PRE_2022, "audit-materials-soft-pre-2022 | Material.Sand, LightingStyle Soft (pre-2022 materials)");
-}
-
-/// Decides "Material.Fabric, LightingStyle Soft (pre-2022 materials)". Compares the statistics of its faces (mean, contrast
-/// and texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-pre-2022/2026-12-17-222643-653a9f. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_pre_2022_material_fabric_lightingstyle_soft_pre_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_PRE_2022, "audit-materials-soft-pre-2022 | Material.Fabric, LightingStyle Soft (pre-2022 materials)");
 }
 
 /// Decides "Material.Snow, LightingStyle Soft (pre-2022 materials)". Compares the statistics of its faces (mean, contrast and
@@ -1333,15 +1027,6 @@ fn materials_soft_pre_2022_material_salt_lightingstyle_soft_pre_2022_materials()
 #[test]
 fn materials_soft_pre_2022_material_ice_lightingstyle_soft_pre_2022_materials() {
 	shows_faces(&MATERIALS_SOFT_PRE_2022, "audit-materials-soft-pre-2022 | Material.Ice, LightingStyle Soft (pre-2022 materials)");
-}
-
-/// Decides "Material.Glacier, LightingStyle Soft (pre-2022 materials)". Compares the statistics of its faces (mean, contrast
-/// and texture measures; recorded_faces.rs), as Studio places this material's texture anew each build. Recording:
-/// 3d-surface/audit-materials-soft-pre-2022/2026-12-17-222643-653a9f. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_soft_pre_2022_material_glacier_lightingstyle_soft_pre_2022_materials() {
-	shows_faces(&MATERIALS_SOFT_PRE_2022, "audit-materials-soft-pre-2022 | Material.Glacier, LightingStyle Soft (pre-2022 materials)");
 }
 
 /// Decides "Material.Glass, LightingStyle Soft (pre-2022 materials)". Points: top, back left; top, back right; top, front
@@ -1497,18 +1182,6 @@ fn materials_soft_pre_2022_material_rubber_lightingstyle_soft_pre_2022_materials
 	]);
 }
 
-static MATERIALS_REALISTIC_2022_LARGE_1: Shot = Shot::installed("audit-materials-realistic-2022-large-1", [0.0, 33.29, 39.673], [0.0, 0.0, 0.0], 50.0);
-
-/// Decides "Material.CorrodedMetal, LightingStyle Realistic (2022 materials)". Compares the statistics of its faces (mean,
-/// contrast and texture measures; recorded_faces.rs), as Studio places this material's texture anew each build, on a block 16
-/// studs a side, where its own scene's 4 stud block could not decide it. Recording:
-/// 3d-surface/audit-materials-realistic-2022-large-1/2026-12-18-034530-a51e57. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_realistic_2022_large_1_material_corrodedmetal_lightingstyle_realistic_2022_materials() {
-	shows_faces(&MATERIALS_REALISTIC_2022_LARGE_1, "audit-materials-realistic-2022-large-1 | Material.CorrodedMetal, LightingStyle Realistic (2022 materials)");
-}
-
 static MATERIALS_REALISTIC_2022_LARGE_2: Shot = Shot::installed("audit-materials-realistic-2022-large-2", [0.0, 33.29, 39.673], [0.0, 0.0, 0.0], 50.0);
 
 /// Decides "Material.Glass, LightingStyle Realistic (2022 materials)". Points: top, back left; top, back right; top, front
@@ -1551,16 +1224,6 @@ fn materials_realistic_pre_2022_large_1_material_asphalt_lightingstyle_realistic
 	shows_faces(&MATERIALS_REALISTIC_PRE_2022_LARGE_1, "audit-materials-realistic-pre-2022-large-1 | Material.Asphalt, LightingStyle Realistic (pre-2022 materials)");
 }
 
-/// Decides "Material.Basalt, LightingStyle Realistic (pre-2022 materials)". Compares the statistics of its faces (mean,
-/// contrast and texture measures; recorded_faces.rs), as Studio places this material's texture anew each build, on a block 16
-/// studs a side, where its own scene's 4 stud block could not decide it. Recording:
-/// 3d-surface/audit-materials-realistic-pre-2022-large-1/2026-12-18-061935-38a77a. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: can't be told from noise (top)"]
-fn materials_realistic_pre_2022_large_1_material_basalt_lightingstyle_realistic_pre_2022_materials() {
-	shows_faces(&MATERIALS_REALISTIC_PRE_2022_LARGE_1, "audit-materials-realistic-pre-2022-large-1 | Material.Basalt, LightingStyle Realistic (pre-2022 materials)");
-}
-
 /// Decides "Material.Brick, LightingStyle Realistic (pre-2022 materials)". Compares the statistics of its faces (mean,
 /// contrast and texture measures; recorded_faces.rs), as Studio places this material's texture anew each build, on a block 16
 /// studs a side, where its own scene's 4 stud block could not decide it. Recording:
@@ -1572,26 +1235,6 @@ fn materials_realistic_pre_2022_large_1_material_brick_lightingstyle_realistic_p
 }
 
 static MATERIALS_REALISTIC_PRE_2022_LARGE_2: Shot = Shot::installed("audit-materials-realistic-pre-2022-large-2", [0.0, 33.29, 39.673], [0.0, 0.0, 0.0], 50.0);
-
-/// Decides "Material.CrackedLava, LightingStyle Realistic (pre-2022 materials)". Compares the statistics of its faces (mean,
-/// contrast and texture measures; recorded_faces.rs), as Studio places this material's texture anew each build, on a block 16
-/// studs a side, where its own scene's 4 stud block could not decide it. Recording:
-/// 3d-surface/audit-materials-realistic-pre-2022-large-2/2026-12-18-062121-3d04be. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_realistic_pre_2022_large_2_material_crackedlava_lightingstyle_realistic_pre_2022_materials() {
-	shows_faces(&MATERIALS_REALISTIC_PRE_2022_LARGE_2, "audit-materials-realistic-pre-2022-large-2 | Material.CrackedLava, LightingStyle Realistic (pre-2022 materials)");
-}
-
-/// Decides "Material.Glacier, LightingStyle Realistic (pre-2022 materials)". Compares the statistics of its faces (mean,
-/// contrast and texture measures; recorded_faces.rs), as Studio places this material's texture anew each build, on a block 16
-/// studs a side, where its own scene's 4 stud block could not decide it. Recording:
-/// 3d-surface/audit-materials-realistic-pre-2022-large-2/2026-12-18-062121-3d04be. Needs Roblox's default sky from an install.
-#[test]
-#[ignore = "undecided: Studio's own takes differ"]
-fn materials_realistic_pre_2022_large_2_material_glacier_lightingstyle_realistic_pre_2022_materials() {
-	shows_faces(&MATERIALS_REALISTIC_PRE_2022_LARGE_2, "audit-materials-realistic-pre-2022-large-2 | Material.Glacier, LightingStyle Realistic (pre-2022 materials)");
-}
 
 /// Decides "Material.Granite, LightingStyle Realistic (pre-2022 materials)". Compares the statistics of its faces (mean,
 /// contrast and texture measures; recorded_faces.rs), as Studio places this material's texture anew each build, on a block 16

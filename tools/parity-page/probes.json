@@ -61,6 +61,7 @@
 				"Material.Cobblestone, LightingStyle Realistic (2022 materials)": "materials/Cobblestone",
 				"Material.Rock, LightingStyle Realistic (2022 materials)": "materials/Rock",
 				"Material.Sandstone, LightingStyle Realistic (2022 materials)": "materials/Sandstone",
+				"Material.CorrodedMetal, LightingStyle Realistic (2022 materials)": "materials/CorrodedMetal",
 				"Material.Grass, LightingStyle Realistic (2022 materials)": "materials/Grass",
 				"Material.Sand, LightingStyle Realistic (2022 materials)": "materials/Sand",
 				"Material.Snow, LightingStyle Realistic (2022 materials)": "materials/Snow",
@@ -121,13 +122,16 @@
 			"board": {
 				"Material.Wood, LightingStyle Realistic (pre-2022 materials)": "materials-legacy/Wood",
 				"Material.WoodPlanks, LightingStyle Realistic (pre-2022 materials)": "materials-legacy/WoodPlanks",
+				"Material.Basalt, LightingStyle Realistic (pre-2022 materials)": "materials-soft/Basalt-old-set",
+				"Material.CrackedLava, LightingStyle Realistic (pre-2022 materials)": "materials-soft/CrackedLava-old-set",
 				"Material.Concrete, LightingStyle Realistic (pre-2022 materials)": "materials-legacy/Concrete",
 				"Material.Pebble, LightingStyle Realistic (pre-2022 materials)": "materials-legacy/Pebble",
 				"Material.Cobblestone, LightingStyle Realistic (pre-2022 materials)": "materials-legacy/Cobblestone",
 				"Material.CorrodedMetal, LightingStyle Realistic (pre-2022 materials)": "materials-legacy/CorrodedMetal",
 				"Material.Foil, LightingStyle Realistic (pre-2022 materials)": "materials-legacy/Foil",
 				"Material.Sand, LightingStyle Realistic (pre-2022 materials)": "materials-legacy/Sand",
-				"Material.Fabric, LightingStyle Realistic (pre-2022 materials)": "materials-legacy/Fabric"
+				"Material.Fabric, LightingStyle Realistic (pre-2022 materials)": "materials-legacy/Fabric",
+				"Material.Glacier, LightingStyle Realistic (pre-2022 materials)": "materials-soft/Glacier-old-set"
 			}
 		},
 		{
@@ -177,7 +181,32 @@
 				"Material.Leather, LightingStyle Soft (2022 materials)",
 				"Material.Plaster, LightingStyle Soft (2022 materials)",
 				"Material.Rubber, LightingStyle Soft (2022 materials)"
-			]
+			],
+			"board": {
+				"Material.Wood, LightingStyle Soft (2022 materials)": "materials-soft/Wood-soft",
+				"Material.Marble, LightingStyle Soft (2022 materials)": "materials-soft/Marble-soft",
+				"Material.Basalt, LightingStyle Soft (2022 materials)": "materials-soft/Basalt-soft",
+				"Material.Slate, LightingStyle Soft (2022 materials)": "materials-soft/Slate-soft",
+				"Material.CrackedLava, LightingStyle Soft (2022 materials)": "materials-soft/CrackedLava-soft",
+				"Material.Concrete, LightingStyle Soft (2022 materials)": "materials-soft/Concrete-soft",
+				"Material.Limestone, LightingStyle Soft (2022 materials)": "materials-soft/Limestone-soft",
+				"Material.Granite, LightingStyle Soft (2022 materials)": "materials-soft/Granite-soft",
+				"Material.Pavement, LightingStyle Soft (2022 materials)": "materials-soft/Pavement-soft",
+				"Material.Pebble, LightingStyle Soft (2022 materials)": "materials-soft/Pebble-soft",
+				"Material.Cobblestone, LightingStyle Soft (2022 materials)": "materials-soft/Cobblestone-soft",
+				"Material.Rock, LightingStyle Soft (2022 materials)": "materials-soft/Rock-soft",
+				"Material.Sandstone, LightingStyle Soft (2022 materials)": "materials-soft/Sandstone-soft",
+				"Material.DiamondPlate, LightingStyle Soft (2022 materials)": "materials-soft/DiamondPlate-soft",
+				"Material.Foil, LightingStyle Soft (2022 materials)": "materials-soft/Foil-soft",
+				"Material.Grass, LightingStyle Soft (2022 materials)": "materials-soft/Grass-soft",
+				"Material.LeafyGrass, LightingStyle Soft (2022 materials)": "materials-soft/LeafyGrass-soft",
+				"Material.Sand, LightingStyle Soft (2022 materials)": "materials-soft/Sand-soft",
+				"Material.Snow, LightingStyle Soft (2022 materials)": "materials-soft/Snow-soft",
+				"Material.Ground, LightingStyle Soft (2022 materials)": "materials-soft/Ground-soft",
+				"Material.Asphalt, LightingStyle Soft (2022 materials)": "materials-soft/Asphalt-soft",
+				"Material.Ice, LightingStyle Soft (2022 materials)": "materials-soft/Ice-soft",
+				"Material.Glacier, LightingStyle Soft (2022 materials)": "materials-soft/Glacier-soft"
+			}
 		},
 		{
 			"probe": "3d-surface/audit-materials-soft-pre-2022",
@@ -226,7 +255,21 @@
 				"Material.Leather, LightingStyle Soft (pre-2022 materials)",
 				"Material.Plaster, LightingStyle Soft (pre-2022 materials)",
 				"Material.Rubber, LightingStyle Soft (pre-2022 materials)"
-			]
+			],
+			"board": {
+				"Material.WoodPlanks, LightingStyle Soft (pre-2022 materials)": "materials-soft/WoodPlanks-soft-old-set",
+				"Material.Basalt, LightingStyle Soft (pre-2022 materials)": "materials-soft/Basalt-soft-old-set",
+				"Material.Slate, LightingStyle Soft (pre-2022 materials)": "materials-soft/Slate-soft-old-set",
+				"Material.CrackedLava, LightingStyle Soft (pre-2022 materials)": "materials-soft/CrackedLava-soft-old-set",
+				"Material.Concrete, LightingStyle Soft (pre-2022 materials)": "materials-soft/Concrete-soft-old-set",
+				"Material.Granite, LightingStyle Soft (pre-2022 materials)": "materials-soft/Granite-soft-old-set",
+				"Material.Cobblestone, LightingStyle Soft (pre-2022 materials)": "materials-soft/Cobblestone-soft-old-set",
+				"Material.CorrodedMetal, LightingStyle Soft (pre-2022 materials)": "materials-soft/CorrodedMetal-soft-old-set",
+				"Material.Foil, LightingStyle Soft (pre-2022 materials)": "materials-soft/Foil-soft-old-set",
+				"Material.Sand, LightingStyle Soft (pre-2022 materials)": "materials-soft/Sand-soft-old-set",
+				"Material.Fabric, LightingStyle Soft (pre-2022 materials)": "materials-soft/Fabric-soft-old-set",
+				"Material.Glacier, LightingStyle Soft (pre-2022 materials)": "materials-soft/Glacier-soft-old-set"
+			}
 		},
 		{
 			"probe": "3d-surface/audit-reflectance",
