@@ -528,13 +528,13 @@ struct Entry<V> {
 }
 
 impl<V: Weighed> Entry<V> {
-	/// A stand-in ([`Weighed::stand_in`]): retried after [`FAILURE_TTL`], as a failure is.
+	/// A stand-in ([`Weighed::stand_in`]): retried after `failure_ttl` ([`FAILURE_TTL`]), as a failure is.
 	fn holds_stand_in(&self) -> bool {
 		matches!(self.cell.get(), Some(CellState::Cached(value)) if value.stand_in())
 	}
 
-	fn stale_stand_in(&self) -> bool {
-		self.holds_stand_in() && self.created.elapsed() > FAILURE_TTL
+	fn stale_stand_in(&self, failure_ttl: std::time::Duration) -> bool {
+		self.holds_stand_in() && self.created.elapsed() > failure_ttl
 	}
 }
 
@@ -552,6 +552,8 @@ pub struct Cache<K, V> {
 	offline: Mutex<HashMap<K, Entry<V>>>,
 	tick: AtomicU64,
 	budget: u64,
+	/// [`FAILURE_TTL`]
+	failure_ttl: std::time::Duration,
 	pub hits: AtomicU64,
 	pub misses: AtomicU64,
 	/// Failures let go of before [`FAILURE_TTL`] ([`Cache::shrink_to`]): their next request retries them
@@ -570,6 +572,7 @@ impl<K: Eq + Hash + Clone, V: Weighed> Cache<K, V> {
 			offline: Mutex::new(HashMap::new()),
 			tick: AtomicU64::new(0),
 			budget,
+			failure_ttl: crate::testing::kept_for(FAILURE_TTL),
 			hits: AtomicU64::new(0),
 			misses: AtomicU64::new(0),
 			dropped_failures: AtomicU64::new(0),
@@ -590,11 +593,11 @@ impl<K: Eq + Hash + Clone, V: Weighed> Cache<K, V> {
 		let now = std::time::Instant::now();
 		let mut first = {
 			let entries = self.entries.lock();
-			entries.values().filter(|entry| matches!(entry.cell.get(), Some(CellState::CachedErr(_))) || entry.holds_stand_in()).map(|entry| entry.created + FAILURE_TTL).filter(|retried| *retried > now).min()
+			entries.values().filter(|entry| matches!(entry.cell.get(), Some(CellState::CachedErr(_))) || entry.holds_stand_in()).map(|entry| entry.created + self.failure_ttl).filter(|retried| *retried > now).min()
 		};
 		if offline_view {
 			let offline = self.offline.lock();
-			let offline_first = offline.values().filter(|entry| matches!(entry.cell.get(), Some(CellState::CachedErr(_)))).map(|entry| entry.created + FAILURE_TTL).filter(|retried| *retried > now).min();
+			let offline_first = offline.values().filter(|entry| matches!(entry.cell.get(), Some(CellState::CachedErr(_)))).map(|entry| entry.created + self.failure_ttl).filter(|retried| *retried > now).min();
 			first = match (first, offline_first) {
 				(Some(a), Some(b)) => Some(a.min(b)),
 				(a, b) => a.or(b),
@@ -660,14 +663,14 @@ impl<K: Eq + Hash + Clone, V: Weighed> Cache<K, V> {
 				{
 					let mut entries = self.entries.lock();
 					if let Some(entry) = entries.get_mut(key) {
-						let stale = entry.stale_stand_in();
+						let stale = entry.stale_stand_in(self.failure_ttl);
 						match entry.cell.get() {
 							Some(CellState::Cached(value)) if !stale => {
 								entry.last_used = tick;
 								self.hits.fetch_add(1, Ordering::Relaxed);
 								return Ok(value.clone());
 							}
-							Some(CellState::CachedErr(error)) if entry.created.elapsed() <= FAILURE_TTL => {
+							Some(CellState::CachedErr(error)) if entry.created.elapsed() <= self.failure_ttl => {
 								entry.last_used = tick;
 								self.hits.fetch_add(1, Ordering::Relaxed);
 								return Err(anyhow!(error.clone()));
@@ -679,7 +682,7 @@ impl<K: Eq + Hash + Clone, V: Weighed> Cache<K, V> {
 				let cell = {
 					let mut offline = self.offline.lock();
 					match offline.get_mut(key) {
-						Some(entry) if !matches!(entry.cell.get(), Some(CellState::Uncached | CellState::UncachedErr)) && !(matches!(entry.cell.get(), Some(CellState::CachedErr(_))) && entry.created.elapsed() > FAILURE_TTL) => {
+						Some(entry) if !(matches!(entry.cell.get(), Some(CellState::Uncached | CellState::UncachedErr)) || matches!(entry.cell.get(), Some(CellState::CachedErr(_))) && entry.created.elapsed() > self.failure_ttl) => {
 							entry.last_used = tick;
 							entry.cell.clone()
 						}
@@ -787,7 +790,7 @@ impl<K: Eq + Hash + Clone, V: Weighed> Cache<K, V> {
 				let mut entries = self.entries.lock();
 				// a hit neither clones the key nor allocates while the lock is held
 				match entries.get_mut(key) {
-					Some(entry) if !matches!(entry.cell.get(), Some(CellState::Uncached | CellState::UncachedErr)) && !(matches!(entry.cell.get(), Some(CellState::CachedErr(_))) && entry.created.elapsed() > FAILURE_TTL) && !entry.stale_stand_in() => {
+					Some(entry) if !(matches!(entry.cell.get(), Some(CellState::Uncached | CellState::UncachedErr)) || entry.stale_stand_in(self.failure_ttl) || matches!(entry.cell.get(), Some(CellState::CachedErr(_))) && entry.created.elapsed() > self.failure_ttl) => {
 						entry.last_used = tick;
 						entry.cell.clone()
 					}
@@ -894,7 +897,7 @@ impl<K: Eq + Hash + Clone, V: Weighed> Cache<K, V> {
 	#[doc(hidden)]
 	pub fn failed(&self, key: &K) -> bool {
 		self.entries.lock().get(key).is_some_and(|entry| {
-			matches!(entry.cell.get(), Some(CellState::CachedErr(_))) && entry.created.elapsed() <= FAILURE_TTL
+			matches!(entry.cell.get(), Some(CellState::CachedErr(_))) && entry.created.elapsed() <= self.failure_ttl
 		})
 	}
 
@@ -913,12 +916,12 @@ impl<K: Eq + Hash + Clone, V: Weighed> Cache<K, V> {
 		let tick = self.tick.fetch_add(1, Ordering::Relaxed);
 		let mut entries = self.entries.lock();
 		let entry = entries.get_mut(key)?;
-		if entry.stale_stand_in() {
+		if entry.stale_stand_in(self.failure_ttl) {
 			return None;
 		}
 		let value = match entry.cell.get()? {
 			CellState::Cached(value) => Ok(value.clone()),
-			CellState::CachedErr(error) if failures && entry.created.elapsed() <= FAILURE_TTL => Err(anyhow!(error.clone())),
+			CellState::CachedErr(error) if failures && entry.created.elapsed() <= self.failure_ttl => Err(anyhow!(error.clone())),
 			_ => return None,
 		};
 		entry.last_used = tick;
@@ -984,8 +987,8 @@ impl<K: Eq + Hash + Clone, V: Weighed> Cache<K, V> {
 			let mut offline = self.offline.lock();
 			let mut dropped = 0u64;
 			offline.retain(|_, entry| match entry.cell.get() {
-				Some(CellState::CachedErr(_)) if budget == 0 || entry.created.elapsed() > FAILURE_TTL => {
-					if entry.created.elapsed() <= FAILURE_TTL {
+				Some(CellState::CachedErr(_)) if budget == 0 || entry.created.elapsed() > self.failure_ttl => {
+					if entry.created.elapsed() <= self.failure_ttl {
 						dropped += 1;
 					}
 					false
@@ -1064,7 +1067,7 @@ mod tests {
 		assert!(cache.get_or_load(&1, || Err(anyhow!("refused"))).is_err());
 		let (retried, dropped) = cache.failures_for(false);
 		let retried = retried.expect("the failure remembered");
-		assert!(retried >= before + FAILURE_TTL && retried <= std::time::Instant::now() + FAILURE_TTL);
+		assert!(retried >= before + cache.failure_ttl && retried <= std::time::Instant::now() + cache.failure_ttl);
 		assert_eq!(dropped, 0);
 		assert!(cache.get_or_load(&1, || panic!("retried while remembered")).is_err());
 		// past the budget, the least recently used go first: the failure, then the older blob
@@ -1077,7 +1080,7 @@ mod tests {
 
 	#[test]
 	fn nonblocking_lookups_never_join_a_load_and_retry_expired_failures() {
-		let cache: Cache<u32, Blob> = Cache::new(100);
+		let cache: Cache<u32, Blob> = Cache { failure_ttl: FAILURE_TTL, ..Cache::new(100) };
 		let result = cache.get_or_load(&1, || {
 			assert!(cache.ready(&1).is_none());
 			Err(anyhow!("refused"))

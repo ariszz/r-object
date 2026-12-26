@@ -277,8 +277,8 @@ pub struct Kept {
 
 impl Kept {
 	/// Whether it is still kept at `now` (with `dropped` failures let go of, when known).
-	fn live(&self, now: Instant, dropped: Option<u64>) -> bool {
-		now.duration_since(self.used) < KEPT_FOR && self.retry.is_none_or(|retry| dropped.map_or(now < retry.until, |dropped| retry.holds(now, dropped)))
+	fn live(&self, now: Instant, dropped: Option<u64>, kept_for: Duration) -> bool {
+		now.duration_since(self.used) < kept_for && self.retry.is_none_or(|retry| dropped.map_or(now < retry.until, |dropped| retry.holds(now, dropped)))
 	}
 }
 
@@ -294,11 +294,13 @@ pub struct Preparations {
 	/// Grids kept to be updated for a scene whose parts moved (`lightgrid::build_from`)
 	states: Mutex<Vec<KeptState>>,
 	budget: u64,
+	/// [`KEPT_FOR`]
+	kept_for: Duration,
 }
 
 impl Preparations {
 	pub fn new(budget: u64) -> Self {
-		Self { kept: Mutex::default(), seen: Mutex::default(), parts: Mutex::default(), grids: Mutex::default(), states: Mutex::default(), budget }
+		Self { kept: Mutex::default(), seen: Mutex::default(), parts: Mutex::default(), grids: Mutex::default(), states: Mutex::default(), budget, kept_for: crate::testing::kept_for(KEPT_FOR) }
 	}
 
 	/// Whether a scene with this key was prepared lately and not kept whole, as some of its parts were
@@ -308,7 +310,7 @@ impl Preparations {
 	/// on every frame from then on. A clip's frames, each a scene of its own, are not kept.
 	pub fn repeated(&self, key: &SceneKey) -> bool {
 		let mut seen = self.seen.lock();
-		seen.retain(|(_, at)| at.elapsed() < KEPT_FOR);
+		seen.retain(|(_, at)| at.elapsed() < self.kept_for);
 		if let Some(index) = seen.iter().position(|(hash, _)| *hash == key.hash) {
 			seen.swap_remove(index);
 			return true;
@@ -324,7 +326,7 @@ impl Preparations {
 	/// from it.
 	pub fn take_grid_state(&self, fillers: usize) -> Option<(super::lightgrid::GridState, Option<Arc<PreparedGrid>>)> {
 		let mut states = self.states.lock();
-		states.retain(|entry| entry.used.elapsed() < KEPT_FOR);
+		states.retain(|entry| entry.used.elapsed() < self.kept_for);
 		let index = states.iter().enumerate().filter(|(_, entry)| entry.state.fillers() == fillers).max_by_key(|(_, entry)| entry.used).map(|(index, _)| index)?;
 		let entry = states.swap_remove(index);
 		Some((entry.state, entry.drawn))
@@ -344,7 +346,7 @@ impl Preparations {
 			return;
 		}
 		let mut states = self.states.lock();
-		states.retain(|entry| entry.used.elapsed() < KEPT_FOR);
+		states.retain(|entry| entry.used.elapsed() < self.kept_for);
 		states.push(KeptState { state, drawn, used: Instant::now() });
 		let mut total: u64 = states.iter().map(KeptState::bytes).sum();
 		while total > self.budget || states.len() > KEPT_SCENES {
@@ -398,7 +400,7 @@ impl Preparations {
 				table.bytes -= old.bytes;
 			}
 		}
-		Self::expire_parts(&mut tables, now);
+		Self::expire_parts(&mut tables, now, self.kept_for);
 		let mut total: u64 = tables.iter().map(|table| table.bytes + table.context.len() as u64).sum();
 		if total > self.budget {
 			let mut ages: Vec<(Instant, usize, Box<[u8]>)> = tables.iter().enumerate().flat_map(|(index, table)| table.parts.iter().map(move |(key, kept)| (kept.used, index, key.clone()))).collect();
@@ -417,11 +419,11 @@ impl Preparations {
 		}
 	}
 
-	fn expire_parts(tables: &mut Vec<PartTable>, now: Instant) {
+	fn expire_parts(tables: &mut Vec<PartTable>, now: Instant, kept_for: Duration) {
 		for table in tables.iter_mut() {
 			let mut freed = 0;
 			table.parts.retain(|_, kept| {
-				let keep = now.duration_since(kept.used) < KEPT_FOR;
+				let keep = now.duration_since(kept.used) < kept_for;
 				if !keep {
 					freed += kept.bytes;
 				}
@@ -429,13 +431,13 @@ impl Preparations {
 			});
 			table.bytes -= freed;
 		}
-		tables.retain(|table| !table.parts.is_empty() && now.duration_since(table.used) < KEPT_FOR);
+		tables.retain(|table| !table.parts.is_empty() && now.duration_since(table.used) < kept_for);
 	}
 
 	/// The light grid kept for `key`.
 	pub fn grid(&self, key: &[u8]) -> Option<Arc<PreparedGrid>> {
 		let mut grids = self.grids.lock();
-		grids.retain(|entry| entry.used.elapsed() < KEPT_FOR);
+		grids.retain(|entry| entry.used.elapsed() < self.kept_for);
 		let entry = grids.iter_mut().find(|entry| entry.key == key)?;
 		entry.used = Instant::now();
 		Some(entry.grid.clone())
@@ -448,7 +450,7 @@ impl Preparations {
 			return false;
 		}
 		let mut grids = self.grids.lock();
-		grids.retain(|entry| entry.used.elapsed() < KEPT_FOR && entry.key != key);
+		grids.retain(|entry| entry.used.elapsed() < self.kept_for && entry.key != key);
 		grids.push(KeptGrid { key, grid, used: Instant::now() });
 		let mut total: u64 = grids.iter().map(|entry| entry.grid.bytes + entry.key.len() as u64).sum();
 		while total > self.budget || grids.len() > KEPT_SCENES {
@@ -465,7 +467,7 @@ impl Preparations {
 	pub fn get(&self, key: &SceneKey, dropped: u64, offline_view: bool) -> Option<Arc<PreparedGeometry>> {
 		let mut kept = self.kept.lock();
 		let now = Instant::now();
-		kept.retain(|entry| entry.live(now, (entry.offline_only == offline_view).then_some(dropped)));
+		kept.retain(|entry| entry.live(now, (entry.offline_only == offline_view).then_some(dropped), self.kept_for));
 		let entry = kept.iter_mut().find(|entry| entry.key.same(key) && (!entry.offline_only || offline_view))?;
 		entry.used = now;
 		Some(entry.geometry.clone())
@@ -483,7 +485,7 @@ impl Preparations {
 		let cost = |entry: &Kept| entry.geometry.kept_bytes() + entry.key.bytes();
 		let mut kept = self.kept.lock();
 		let now = Instant::now();
-		kept.retain(|entry| entry.live(now, None));
+		kept.retain(|entry| entry.live(now, None, self.kept_for));
 		if offline_only && kept.iter().any(|entry| entry.key.same(&key) && !entry.offline_only) {
 			return false;
 		}
@@ -501,11 +503,11 @@ impl Preparations {
 
 	pub fn trim(&self) {
 		let now = Instant::now();
-		self.kept.lock().retain(|entry| entry.live(now, None));
-		self.seen.lock().retain(|(_, at)| at.elapsed() < KEPT_FOR);
-		Self::expire_parts(&mut self.parts.lock(), Instant::now());
-		self.grids.lock().retain(|entry| entry.used.elapsed() < KEPT_FOR);
-		self.states.lock().retain(|entry| entry.used.elapsed() < KEPT_FOR);
+		self.kept.lock().retain(|entry| entry.live(now, None, self.kept_for));
+		self.seen.lock().retain(|(_, at)| at.elapsed() < self.kept_for);
+		Self::expire_parts(&mut self.parts.lock(), Instant::now(), self.kept_for);
+		self.grids.lock().retain(|entry| entry.used.elapsed() < self.kept_for);
+		self.states.lock().retain(|entry| entry.used.elapsed() < self.kept_for);
 	}
 
 	/// Lets go of every kept preparation, part, grid and grid state; returns their bytes.

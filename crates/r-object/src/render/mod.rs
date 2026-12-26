@@ -5363,7 +5363,7 @@ impl Renderer {
 					&& (keep_in_clip || clip.live_gpu)
 				{
 					let live_retry = (had_failures && retry.is_none() && !offline_view)
-						.then(|| (Instant::now() + resources::FAILURE_TTL, self.dropped_failures(offline_view)));
+						.then(|| (Instant::now() + crate::testing::kept_for(resources::FAILURE_TTL), self.dropped_failures(offline_view)));
 					let mut guard = clip.effects_fast.lock();
 					live_gpu::FastEffectBindings::merge_into(
 						&mut guard,

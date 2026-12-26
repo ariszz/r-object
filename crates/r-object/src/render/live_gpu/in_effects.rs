@@ -802,7 +802,7 @@ impl LiveGpuCache {
 		let any_organic = geometry.parts.iter().any(|p| p.organic);
 		let any_detail_lobe = !scene.materials.use_2022 && instances.iter().any(|inst| inst.lobe[2] > 0.0);
 		let any_missing = had_failures.iter().any(|&f| f);
-		let live_retry = (any_missing && retry.is_none() && !offline_view).then(|| (Instant::now() + resources::FAILURE_TTL, dropped_failures));
+		let live_retry = (any_missing && retry.is_none() && !offline_view).then(|| (Instant::now() + crate::testing::kept_for(resources::FAILURE_TTL), dropped_failures));
 		let bounds_cache = BoundsCache::from_scene(scene, &drawn);
 		let geometry = Arc::new(geometry);
 		let prev_highlight_parts: Vec<usize> = scene.highlights.iter().flat_map(|h| h.parts.iter().copied()).collect();

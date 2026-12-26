@@ -86,7 +86,9 @@
 			}
 			drop(lease);
 			assert_eq!(reuse.stats().0, 5, "what a render just gave back stays for the one after it");
-			drop(reuse.lease(&gpu));
+			// (a render's start looks at the time itself, however late this thread gets its turn: here it is a given one)
+			let given_back = reuse.textures.lock()[0].used;
+			reuse.evict(given_back + IN_USE_FOR - Duration::from_millis(1));
 			assert_eq!(reuse.stats().0, 5, "{kind:?}: a render right after it finds them");
 			std::thread::sleep(IN_USE_FOR + Duration::from_millis(50));
 			drop(reuse.lease(&gpu));
@@ -120,9 +122,10 @@
 		let reuse = Reuse::default();
 		drop(reuse.lease(&gpu).texture(&target(32)));
 		assert_eq!(reuse.stats().0, 1);
-		reuse.evict(Instant::now() + KEPT_FOR - Duration::from_secs(1));
+		let given_back = reuse.textures.lock()[0].used;
+		reuse.evict(given_back + KEPT_FOR - Duration::from_secs(1));
 		assert_eq!(reuse.stats().0, 1, "kept a while");
-		reuse.evict(Instant::now() + KEPT_FOR + Duration::from_secs(1));
+		reuse.evict(given_back + KEPT_FOR + Duration::from_secs(1));
 		assert_eq!(reuse.stats().0, 0);
 	}
 

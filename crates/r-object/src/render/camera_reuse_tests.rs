@@ -37,9 +37,8 @@
 		crate::scene::extract::extract(&model.into_document())
 	}
 
-	/// A renderer that has drawn a plain floor. A process's first render does work once for every renderer
-	/// after it (4 s on a desktop's software adapter), which the tests below would count against the 30 s
-	/// their renders must follow each other within.
+	/// A renderer that has drawn a plain floor: a process's first render does work once for every renderer
+	/// after it (4 s on a desktop's software adapter).
 	fn warmed(state: &std::path::Path) -> Renderer {
 		warmed_on(crate::render::test_gpu(), state)
 	}

@@ -93,7 +93,8 @@ pub struct Kept<K, T> {
 	item: T,
 	bytes: u64,
 	/// When it was last given back.
-	used: Instant,
+	#[doc(hidden)]
+	pub used: Instant,
 }
 
 /// What renders gave back, for later ones.

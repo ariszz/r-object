@@ -1036,7 +1036,7 @@ impl Renderer {
 				let after = self.failures(offline_view);
 				let before = prepared::Failures { retried: None, dropped: dropped_before };
 				cache.retry = prepared::Retry::of(before, after);
-				cache.live_retry = (cache.retry.is_none() && !offline_view).then(|| (Instant::now() + resources::FAILURE_TTL, after.dropped));
+				cache.live_retry = (cache.retry.is_none() && !offline_view).then(|| (Instant::now() + crate::testing::kept_for(resources::FAILURE_TTL), after.dropped));
 			}
 			// (a live frame draws what fit: ClipKept::live)
 			if !clip.room_degrades

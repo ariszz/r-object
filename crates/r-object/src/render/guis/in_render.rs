@@ -577,7 +577,7 @@ impl Renderer {
 		// recent failures are not tried again
 		{
 			let mut failures = self.gui_failures.keys.lock();
-			failures.retain(|_, (when, _)| when.elapsed() < FAILURE_TTL);
+			failures.retain(|_, (when, _)| when.elapsed() < crate::testing::kept_for(FAILURE_TTL));
 			left.retain(|(_, key, gui, _, _)| match failures.get(key) {
 				Some((_, reason)) => {
 					warnings.push(format!("{}: not drawn ({reason})", gui.path));

@@ -41,8 +41,8 @@ struct Kept {
 }
 
 impl Kept {
-	fn live(&self) -> bool {
-		self.used.elapsed() < KEPT_FOR && self.geometry.strong_count() > 0
+	fn live(&self, kept_for: Duration) -> bool {
+		self.used.elapsed() < kept_for && self.geometry.strong_count() > 0
 	}
 
 	/// Its texture to the pool, unless a frame still holds it (then it goes when that is done).
@@ -66,26 +66,28 @@ pub struct Shadows {
 	kept: Mutex<Vec<Kept>>,
 	seen: Mutex<Vec<Seen>>,
 	budget: u64,
+	/// [`KEPT_FOR`]
+	kept_for: Duration,
 }
 
 impl Shadows {
 	pub fn new(budget: u64) -> Self {
-		Self { kept: Mutex::default(), seen: Mutex::default(), budget }
+		Self { kept: Mutex::default(), seen: Mutex::default(), budget, kept_for: crate::testing::kept_for(KEPT_FOR) }
 	}
 
 	/// The maps kept for `key`: the caller holds them until its frame is submitted.
 	pub fn get(&self, geometry: &Arc<PreparedGeometry>, key: &[u8], reuse: &Reuse) -> Option<Arc<Maps>> {
 		let mut kept = self.kept.lock();
-		Self::expire(&mut kept, reuse);
+		Self::expire(&mut kept, reuse, self.kept_for);
 		let entry = kept.iter_mut().find(|entry| entry.key == key && Weak::ptr_eq(&entry.geometry, &Arc::downgrade(geometry)))?;
 		entry.used = Instant::now();
 		Some(entry.maps.clone())
 	}
 
-	fn expire(kept: &mut Vec<Kept>, reuse: &Reuse) {
+	fn expire(kept: &mut Vec<Kept>, reuse: &Reuse, kept_for: Duration) {
 		let mut index = 0;
 		while index < kept.len() {
-			if kept[index].live() {
+			if kept[index].live(kept_for) {
 				index += 1;
 			} else {
 				kept.swap_remove(index).let_go(reuse);
@@ -98,7 +100,7 @@ impl Shadows {
 	pub fn repeated(&self, geometry: &Arc<PreparedGeometry>, key: &[u8]) -> bool {
 		let geometry = Arc::downgrade(geometry);
 		let mut seen = self.seen.lock();
-		seen.retain(|entry| entry.used.elapsed() < KEPT_FOR && entry.geometry.strong_count() > 0);
+		seen.retain(|entry| entry.used.elapsed() < self.kept_for && entry.geometry.strong_count() > 0);
 		if let Some(entry) = seen.iter_mut().find(|entry| entry.key == key && Weak::ptr_eq(&entry.geometry, &geometry)) {
 			entry.used = Instant::now();
 			return true;
@@ -118,7 +120,7 @@ impl Shadows {
 		}
 		let geometry = Arc::downgrade(geometry);
 		let mut kept = self.kept.lock();
-		Self::expire(&mut kept, reuse);
+		Self::expire(&mut kept, reuse, self.kept_for);
 		if let Some(index) = kept.iter().position(|entry| entry.key == key && Weak::ptr_eq(&entry.geometry, &geometry)) {
 			kept.swap_remove(index).let_go(reuse);
 		}
@@ -134,8 +136,8 @@ impl Shadows {
 	}
 
 	pub fn trim(&self, reuse: &Reuse) {
-		Self::expire(&mut self.kept.lock(), reuse);
-		self.seen.lock().retain(|entry| entry.used.elapsed() < KEPT_FOR && entry.geometry.strong_count() > 0);
+		Self::expire(&mut self.kept.lock(), reuse, self.kept_for);
+		self.seen.lock().retain(|entry| entry.used.elapsed() < self.kept_for && entry.geometry.strong_count() > 0);
 	}
 
 	/// Lets go of every kept map (not to the pool); returns their bytes.
