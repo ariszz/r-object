@@ -1401,7 +1401,7 @@ def even(rows, count, near, watched, named=None):
 
 # What the small check looks at besides: up to NAMED scenes that set what the changed code names (a property, a class, a material), if few scenes set it
 NAMED, RARE = 60, 0.15
-WORD = re.compile(r"\b[A-Z][a-z]+(?:[A-Z][A-Za-z0-9]*)+\b|\b[A-Z][a-z]{3,}\b")
+WORD = re.compile(r"\b[A-Z][a-z]+[A-Z][A-Za-z0-9]*\b|\b[A-Z][a-z]{3,}\b")
 
 
 def words_near(text, name, before=16, after=5):
