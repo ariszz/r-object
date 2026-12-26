@@ -21,7 +21,7 @@
 // from data/parity/installed.json, the record of a run on a PC that has one (installed.mjs, check-installed.mjs). --scored names the
 // folder such a run wrote its comparisons to (R_OBJECT_INSTALLED_RECORD), for check-installed.mjs.
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { boardCategory } from '../board/page.mjs';
 import { NEEDS, loadInstalled, withInstalled } from './installed.mjs';
@@ -435,7 +435,8 @@ export function readScored(dir) {
 		for (const line of readFileSync(join(dir, file), 'utf8').split(/\r?\n/).filter(Boolean)) {
 			const [path, at, result, worst] = line.split('\t');
 			if (!['pass', 'fail'].includes(result) || !Number.isFinite(Number(at)) || !Number.isFinite(Number(worst))) throw new Error(`collect: ${file}: not a comparison: ${line}`);
-			scored.push({ path: path.replaceAll('\\', '/'), line: Number(at), pass: result === 'pass', worst: Number(worst) });
+			// A test crate reaches its source through crates/r-object-tests-*/../r-object/src.
+			scored.push({ path: posix.normalize(path.replaceAll('\\', '/')), line: Number(at), pass: result === 'pass', worst: Number(worst) });
 		}
 	}
 	return scored;

@@ -125,6 +125,22 @@ test('without a comparison a passing test is not run, never a match; with one it
 	assert.deepEqual([crashed.ok, crashed.not_run, crashed.note], [false, undefined, undefined]);
 });
 
+test('a test crate records the comparison against the source it shares with r-object', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'r-object-scored-test-'));
+	try {
+		const path = PATH.replace('crates/', 'crates/r-object-tests-recorded/../');
+		const win = path.replaceAll('/', '\\');
+		writeFileSync(join(dir, 'scored-1.tsv'), `${path}\t${SUNLIT_A.line}\tpass\t0.125\n${win}\t${SUNLIT_B.line}\tfail\t7.500\n`);
+		const scored = readScored(dir);
+		const seen = installCase(named(SUNLIT_A), SUNLIT_A, 'ok', scored);
+		const off = installCase(named(SUNLIT_B), SUNLIT_B, 'ok', scored);
+		assert.deepEqual([seen.ok, seen.numbers], [true, { largest_difference: 0.125 }]);
+		assert.deepEqual([off.ok, off.numbers], [false, { largest_difference: 7.5 }]);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test('the comparisons a run wrote are read as written, and anything else is refused', () => {
 	const dir = mkdtempSync(join(tmpdir(), 'r-object-scored-test-'));
 	try {

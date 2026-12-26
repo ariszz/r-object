@@ -93,7 +93,7 @@ async function main(argv) {
 	const dir = mkdtempSync(join(tmpdir(), 'r-object-installed-'));
 	try {
 		// (a failing test is a result, so cargo's exit code decides nothing: each case's own line does)
-		const test = ['test', '--release', '--locked', '--no-fail-fast', '-p', 'r-object', '--lib', '--', ...modules().map((module) => `${module}::`)];
+		const test = ['test', '--release', '--locked', '--no-fail-fast', '--lib', '--', ...modules().map((module) => `${module}::`)];
 		const env = { ...process.env, R_OBJECT_REQUIRE_INSTALL: '1', R_OBJECT_INSTALLED_RECORD: join(dir, 'scored') };
 		const cargo = process.env.R_OBJECT_CARGO;
 		const ran = cargo ? spawnSync(`${cargo} ${test.map((a) => JSON.stringify(a)).join(' ')}`, { cwd: ROOT, encoding: 'utf8', shell: true, env, maxBuffer: 1 << 28 }) : spawnSync('cargo', test, { cwd: ROOT, encoding: 'utf8', env, maxBuffer: 1 << 28 });
