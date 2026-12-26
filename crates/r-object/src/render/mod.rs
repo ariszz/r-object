@@ -1213,6 +1213,29 @@ pub fn drawn_composited(part: &Part) -> bool {
 	rig == 0 || part.class == "MeshPart"
 }
 
+/// The material a character's classic Head, a Part under a SpecialMesh of MeshType Head or FileMesh, R15 or R6, is drawn as; None for
+/// any other part. Opaque, and at any Transparency under a FileMesh's TextureId, it shines as its own Material does without that
+/// Material's maps, as a textured FileMesh on a part alone does. Neon is lit there, as Plastic, and Glass neither bends nor tints what is
+/// behind it ([`materials::HEAD_GLASS`]). See-through without a texture it draws as SmoothPlastic in every Material, ForceField too, from
+/// Transparency 0.001 on. Studio 0.751.0.7511605, studio-public-api head-material: 43 materials at 0 on R15 and R6 heads and
+/// nine at 0.5, whole heads with the sun's highlight in view, two Edit sessions and a play test's client.
+/// Its Decals shine by the part's own Material either way ([`materials::decal_shine`]).
+fn classic_head_material(part: &Part) -> Option<u32> {
+	use crate::scene::extract::mesh_type::{FILE_MESH, HEAD};
+	let Geometry::Special { mesh_type: kind @ (FILE_MESH | HEAD), .. } = part.geometry else {
+		return None;
+	};
+	if part.body_part.is_none() || part.path.rsplit('.').next() != Some("Head") {
+		return None;
+	}
+	let shown = part.transparency <= 0.0 || (kind == FILE_MESH && part.texture.is_some());
+	Some(match part.material {
+		_ if !shown => materials::SMOOTH_PLASTIC,
+		materials::NEON => materials::PLASTIC,
+		material => material,
+	})
+}
+
 /// Where an R6 face's image lies on its head's own uv: [scale, scale, offset, offset]. The head is 116 x 112 texels of its
 /// character's composited texture (mesh.wgsl `R6_HEAD_TEXELS`) and the image is drawn over them from half a texel left of the first
 /// to one short of the last. Fitted on the scene board's R6-face-close (studio-automation sim-53d9d2c) by the face's 3,389 pixels:
@@ -6339,8 +6362,6 @@ impl Renderer {
 			// a SurfaceAppearance's map, a material's pack or a body part's composite
 			// (a ForceField's is neither its colour nor its coverage)
 			let part_texture = !forcefield && part.surface_appearance.is_none() && flags & TEX_COLOR != 0 && flags & (TEX_MATERIAL | TEX_ALPHA_OVERLAY | TEX_ALPHA_TRANSPARENCY | TEX_ALPHA_TINTMASK) == 0;
-			// In Studio Edit 0.751, both parts-neon rigs keep the skin and eyes of their Plastic
-			// counterparts while their limbs glow. Only switch after the face has loaded.
 			// A Neon MeshPart with a texture of its own does not glow either: it is lit, and shines, as a Plastic one with that
 			// texture, a texture that cannot be loaded included (issue 72, recorded with our own automation tool, studio-automation
 			// ro-issues-1223/neon and loose: in the dark it is black, and under a flat light it reads as SmoothPlastic with the image; under the
@@ -6348,10 +6369,11 @@ impl Renderer {
 			// and Plastic 164 / 158 / 131).
 			let own_texture_neon =
 				(part_texture || grey) && params.shading == materials::SHADING_NEON && part.class == "MeshPart" && matches!(part.geometry, Geometry::MeshPart { .. });
-			let (texture_material, params) = if own_texture_neon || (face.is_some() && part.material == materials::NEON) {
+			let head_material = classic_head_material(part);
+			let (texture_material, params) = if own_texture_neon {
 				(materials::PLASTIC, materials::params(materials::PLASTIC))
 			} else {
-				(part.material, params)
+				(head_material.unwrap_or(part.material), params)
 			};
 			// an R15 character's Head shows the stored colour at Transparency 0 as any part does, but its shadow is cut
 			// by the alpha there as past it (automation/rules/texture-alpha, a 0.751 client: a red Head's MeshPart under
@@ -6456,7 +6478,7 @@ impl Renderer {
 				model: model.to_cols_array_2d(),
 				normal_matrix: normal_matrix.to_cols_array_2d(),
 				color: [base.x, base.y, base.z, opacity],
-				params: [if part_texture { materials::own_texture_roughness(texture_material, params.roughness) } else { params.roughness }, params.metalness, reflectance, emissive],
+				params: [if part_texture || (head_material.is_some() && part.transparency <= 0.0) { materials::own_texture_roughness(texture_material, params.roughness) } else { params.roughness }, params.metalness, reflectance, emissive],
 				size: [drawn_size.x, drawn_size.y, drawn_size.z, studs_per_tile],
 				flags: [
 					if unlit && adorned.facing {
@@ -10053,14 +10075,17 @@ impl Renderer {
 		// as a lit gray; r-object drew them at 4-5 times that light)
 		// and so is Glass: it neither bends nor tints what is behind it, its Transparency and its mesh's vertex alpha
 		// fade it as Plastic's do (DrawItem::with_glass: the one thing of Glass it keeps is its place in the order)
+		let head_material = classic_head_material(part);
 		let shading_material = if matches!(part.material, materials::NEON | materials::GLASS) && part.surface_appearance.is_some() {
 			materials::PLASTIC
+		} else if let Some(material) = head_material {
+			material
 		} else if plain_file_mesh(part) {
 			materials::SMOOTH_PLASTIC
 		} else {
 			part.material
 		};
-		let params = materials::params(shading_material);
+		let params = if head_material == Some(materials::GLASS) { materials::HEAD_GLASS } else { materials::params(shading_material) };
 		let mut material = PartMaterial {
 			streaming: false,
 			key: MaterialKey::default(),

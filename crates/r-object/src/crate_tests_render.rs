@@ -157,6 +157,8 @@ pub mod render {
     #[cfg(test)]
     mod quality_tests;
     #[cfg(test)]
+    mod recorded_character_heads_tests;
+    #[cfg(test)]
     mod recorded_decal_material_tests;
     #[cfg(test)]
     mod recorded_decal_order_tests;

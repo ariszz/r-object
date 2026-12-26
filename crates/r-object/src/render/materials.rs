@@ -247,6 +247,9 @@ pub fn params(material: u32) -> MaterialParams {
 	}
 }
 
+/// Glass on a character's classic Head: lit as any solid surface, with the shine Glass gives a Decal ([`decal_shine`]).
+pub const HEAD_GLASS: MaterialParams = MaterialParams { shading: SHADING_STANDARD, roughness: decal_shine(1568, true).0, metalness: 0.0, emissive: 0.0, f0: F0 };
+
 /// The Organic pattern's noise frequency on MaterialVariants: noise uv per tile (organic-variant;
 /// notes/materials.md "Organic pattern").
 pub const VARIANT_ORGANIC_NOISE: f32 = 0.03;

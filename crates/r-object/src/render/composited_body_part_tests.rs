@@ -115,8 +115,8 @@
 			let (neon, draws) = render(rig, materials::NEON, true);
 			assert_eq!(neon, lit, "{rig:?}");
 			assert_eq!(draws, 1);
-			let (bare, _) = render(rig, materials::NEON, false);
-			assert!(bare.iter().all(|v| *v > *lit.iter().max().unwrap()));
+			// (without a face it is lit too: studio-public-api head-material)
+			assert_eq!(render(rig, materials::NEON, false).0, render(rig, materials::PLASTIC, false).0, "{rig:?} without a face");
 		}
 		assert_eq!(render(None, materials::NEON, true).1, 2);
 	}
@@ -192,9 +192,10 @@
 		}
 	}
 
-	// Hold the referent and view fixed. Check the glow around the mesh as well as its shading.
+	// Hold the referent and view fixed. Check for a glow around the mesh as well as its shading: a character's Neon head has none, with a
+	// face on it or without (studio-public-api head-material).
 	#[test]
-	fn a_live_neon_head_recovers_its_glow_when_the_face_stops_compositing() {
+	fn a_live_neon_head_stays_lit_when_the_face_stops_compositing() {
 		use crate::render::fixture_state::file_uri;
 
 		let (state, renderer) = offline_renderer("face-live-neon");
@@ -226,11 +227,11 @@
 			let lit = draw(rig, PLASTIC, 0.0, None, true, SHADING_STANDARD);
 			let face = draw(rig, NEON, 0.0, None, true, SHADING_STANDARD);
 			assert!(lit.iter().zip(&face).all(|(a, b)| a.abs_diff(*b) <= 1));
-			let bare = draw(rig, NEON, 1.0, None, true, SHADING_NEON);
-			let off = draw(rig, NEON, 1.0, None, false, SHADING_NEON);
-			assert!(bare.chunks_exact(4).zip(off.chunks_exact(4)).any(|(on, off)| off[0] == 0 && on[0] > 2), "missing halo on {rig:?}");
+			let bare = draw(rig, NEON, 1.0, None, true, SHADING_STANDARD);
+			let off = draw(rig, NEON, 1.0, None, false, SHADING_STANDARD);
+			assert!(bare.chunks_exact(4).zip(off.chunks_exact(4)).all(|(on, off)| off[0] != 0 || on[0] <= 2), "a halo on {rig:?}");
 			draw(rig, NEON, 0.0, None, true, SHADING_STANDARD);
-			draw(rig, NEON, 0.0, Some(file_uri(&image)), true, SHADING_NEON);
+			draw(rig, NEON, 0.0, Some(file_uri(&image)), true, SHADING_STANDARD);
 			draw(rig, NEON, 0.0, None, true, SHADING_STANDARD);
 			draw(None, NEON, 0.0, None, true, SHADING_NEON);
 			let restored = draw(rig, NEON, 0.0, None, true, SHADING_STANDARD);

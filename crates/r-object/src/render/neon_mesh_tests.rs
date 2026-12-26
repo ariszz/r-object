@@ -231,7 +231,7 @@ fn a_file_mesh_or_head_shows_no_material() {
 		}
 	}
 	assert_eq!(drawn(5, forcefield, None), smooth);
-	assert_eq!(drawn(0, forcefield, None), forcefield);
+	assert_eq!(drawn(0, forcefield, None), smooth, "a ForceField Head (studio-public-api head-material, two sessions)");
 	assert_eq!(drawn(5, forcefield, Some(&map)), forcefield);
 	assert_eq!(drawn(5, materials::NEON, Some(&map)), materials::PLASTIC, "a textured Neon FileMesh is lit");
 	assert_eq!(drawn(5, metal, Some(&map)), metal);
