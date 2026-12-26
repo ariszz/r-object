@@ -135,6 +135,8 @@ pub mod render {
         #[allow(unused_imports)]
         pub(crate) use r_object_test_kit::render::recorded_pictures::Picture;
     }
+    #[cfg(test)]
+    mod recorded_stray_particles_tests;
     pub mod skinning {
         #[cfg(test)]
         pub use r_object_effects::render::skinning::*;

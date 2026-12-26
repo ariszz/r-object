@@ -18,6 +18,7 @@ use super::nonfinite;
 use super::load::Document;
 use super::trails::TrailPoint;
 use super::{Scene, props};
+use crate::render::particles::in_scene::{LONGEST_LIFE, expired};
 
 #[doc(hidden)]
 pub use r_object_scene::scene::playback::in_scene;
@@ -1755,12 +1756,12 @@ impl Timeline {
 		(index > 0).then(|| self.clears[index - 1])
 	}
 
-	/// Whether a Rate particle born in `frame` outlives a Clear in the frame `cleared`: one of a later frame does, and one of the
-	/// same frame while the emitter is on at its end. A client 0.751 emitter at one particle a frame went on at one a frame from
-	/// its Clear, and showed one more after it was switched off; switched off and cleared in one frame, in either order and from
-	/// any of the frame's events, it showed none.
-	fn outlives(&self, frame: f32, cleared: f32) -> bool {
-		frame > cleared || frame == cleared && self.enabled_at(frame)
+	/// What the step of a frame that switches an emitter off goes by besides the particles it had: the last Clear, and whether an
+	/// Emit of that frame waits for it.
+	fn calls_at(&self, frame: f32) -> (f32, bool) {
+		let end = self.emits.partition_point(|burst| burst.at <= frame + 1e-6);
+		let waits = self.emits[..end].iter().rev().take_while(|burst| burst.at > frame - 1e-6).any(|burst| burst.count > 0);
+		(self.last_clear(frame).unwrap_or(f32::NEG_INFINITY), waits)
 	}
 
 	fn cleared_between(&self, previous: f32, frame: f32) -> bool {
@@ -2043,6 +2044,14 @@ fn set_on(action: &Action, document: &Document, targets: Vec<Ref>, reach: Option
 	}
 }
 
+/// The frame a recording's clear at `time` belongs to when it notes that something left the world: r-engine writes that clear
+/// 0.00001 s after the frame's time rounded to five decimals, so up to one and a half of them after the frame, and an f32 holds
+/// both only to its own step there (0.00003 s after four minutes).
+fn left_in(grid: &[f32], time: f32) -> Option<f32> {
+	let frame = *grid[..grid.partition_point(|&frame| frame <= time)].last()?;
+	(time - frame <= 1.5e-5 + (time.next_up() - time)).then_some(frame)
+}
+
 /// What an action does to the effects at or under its target: their switches, TimeScales, bursts and clears (to those
 /// of `reach` only when it is given: [`reached`]).
 fn effect_events(action: &Action, document: &Document, paths: &Paths<'_>, grid: &[f32], sink: &mut TimelineSink<'_>, reach: Option<&[Ref]>) -> Result<()> {
@@ -2132,6 +2141,7 @@ fn effect_events(action: &Action, document: &Document, paths: &Paths<'_>, grid: 
 				}
 			}
 			if action.clear {
+				let at = left_in(grid, action.at).unwrap_or(at);
 				// what the frame's earlier actions emitted is among the "existing particles that have been emitted" and goes with
 				// the rest; what this action or a later one of the frame emits stays (the burst itself is kept, so later ones are unchanged)
 				for burst in timeline.emits[..emitted_before].iter_mut().filter(|burst| (burst.at - at).abs() < 1e-6) {
@@ -2523,6 +2533,10 @@ struct RateScan {
 	previous: Option<f32>,
 	stream: u64,
 	live: std::collections::VecDeque<RateBirth>,
+	/// The latest birth, an Emit's or Rate's, dead or cleared since too: its frame and its moment by the particle and the spawning clock.
+	newest: Option<(f32, f32, f32)>,
+	/// Where the last frame switched the emitter off, the calls its step went by: one that comes later for that frame can change them.
+	stopped: Option<(f32, bool)>,
 	capped: bool,
 }
 
@@ -2532,7 +2546,7 @@ impl RateScan {
 		Self {
 			mask: None,
 			burst_rates: Vec::new(), time, rate, longest, index: 0, accumulated: 0.0, deferred: 0.0, on: false,
-			previous: None, stream: 0, live: std::collections::VecDeque::new(), capped: false,
+			previous: None, stream: 0, live: std::collections::VecDeque::new(), newest: None, stopped: None, capped: false,
 		}
 	}
 
@@ -2542,7 +2556,7 @@ impl RateScan {
 	/// substeps taken.
 	#[allow(clippy::too_many_arguments)]
 	fn step(&mut self, frames: &[f32], timeline: &Timeline, start: f32, now: f32, cleared: f32, longest: f32, rate: f64, monotonic: bool, mut direct: impl FnMut(f32, f32, f32, u64)) -> u64 {
-		while self.live.front().is_some_and(|birth| !timeline.outlives(birth.frame, cleared) || (now - birth.pt).max(0.0) > longest) {
+		while self.live.front().is_some_and(|birth| birth.frame < cleared || (now - birth.pt).max(0.0) > longest) {
 			self.live.pop_front();
 		}
 		self.capped = false;
@@ -2553,9 +2567,22 @@ impl RateScan {
 		while index < frame_count {
 			let frame = frames[index];
 			while self.burst_rates.len() < timeline.emits.len() && timeline.emits[self.burst_rates.len()].at <= frame + 1e-6 {
+				let burst = &timeline.emits[self.burst_rates.len()];
+				if burst.count > 0 {
+					self.newest = Some((burst.at, timeline.particle_time(start, burst.at), timeline.spawn_time(start, burst.at)));
+				}
 				self.burst_rates.push(self.stream);
 			}
 			let enabled = timeline.enabled_at(frame);
+			// The frame an emitter is switched off in still counts its Rate, but only while it holds a particle: a client 0.751 steps
+			// no emitter that is off and empty. So one switched off and cleared in one frame, in either order, shows none, and one that
+			// also emits after its Clear shows that frame's Rate too (render::recorded_stray_particles_tests). Of a Lifetime
+			// that is a range or changes, the longest counts.
+			self.stopped = (self.on && !enabled).then(|| timeline.calls_at(frame));
+			let steps = self.stopped.is_none_or(|(cleared, _)| {
+				let (now, spawn_now) = (timeline.particle_time(start, frame), timeline.spawn_time(start, frame));
+				self.newest.is_some_and(|(at, born, spawned)| at >= cleared && !expired((now - born).max(0.0), (spawn_now - spawned).max(0.0), longest.min(LONGEST_LIFE)))
+			});
 			// Contiguous disabled span: neither `on` nor `enabled` produces births or mutates
 			// accumulator state; jump straight to the next enable event while keeping the exact
 			// `previous` frame needed for its `deferred` head start.
@@ -2580,7 +2607,7 @@ impl RateScan {
 			}
 			substeps += 1;
 			let mut frame_spawn = None;
-			if self.on && let Some(prev) = self.previous {
+			if self.on && steps && let Some(prev) = self.previous {
 				let prev_s = previous_spawn.unwrap_or_else(|| timeline.spawn_time(start, prev));
 				let cur_s = timeline.spawn_time(start, frame);
 				frame_spawn = Some(cur_s);
@@ -2593,7 +2620,8 @@ impl RateScan {
 					while self.accumulated > 1.0 + RATE_WHOLE {
 						self.accumulated -= 1.0;
 						self.stream += 1;
-						if timeline.outlives(frame, cleared) && age <= longest {
+						self.newest = Some((frame, pt, cur_s));
+						if frame >= cleared && age <= longest {
 							if monotonic && !self.capped {
 								if self.live.len() < 8192 {
 									self.live.push_back(RateBirth { frame, pt, cur_s, stream: self.stream });
@@ -4601,7 +4629,7 @@ impl Resolved<'_> {
 						&& scan.index <= self.frames.len()
 						// A switch on the last frame affects the next step. A newly
 						// arrived burst must precede Rate births on its own frame.
-						&& scan.previous.is_none_or(|frame| timeline.enabled_at(frame) == scan.on)
+						&& scan.previous.is_none_or(|frame| timeline.enabled_at(frame) == scan.on && scan.stopped.is_none_or(|calls| calls == timeline.calls_at(frame)))
 						&& scan.live.back().is_none_or(|last| {
 							timeline.emits.get(scan.burst_rates.len()).is_none_or(|burst| burst.at > last.frame + 1e-6)
 						})
@@ -4729,7 +4757,7 @@ impl Resolved<'_> {
 
 	/// The longest life a particle still out may have: a changed Lifetime leaves those emitted before as they are.
 	fn longest_born(&self, emitter: &super::particles::ParticleEmitter, referent: Ref) -> f32 {
-		if emitter.mount.is_none() && self.channel(referent, "Lifetime").is_some() { crate::render::particles::LONGEST_LIFE } else { emitter.lifetime.0.max(emitter.lifetime.1) }
+		if emitter.mount.is_none() && self.channel(referent, "Lifetime").is_some() { LONGEST_LIFE } else { emitter.lifetime.0.max(emitter.lifetime.1) }
 	}
 
 	/// What the particles of `emitter` were emitted with, where Lifetime, Speed, Rotation, RotSpeed or what [`Launch`] holds changed while
@@ -4749,7 +4777,7 @@ impl Resolved<'_> {
 			return None;
 		}
 		// (a burst's births stay when they are gone)
-		let out = |birth: &&Birth| emitter.age(birth) <= crate::render::particles::LONGEST_LIFE;
+		let out = |birth: &&Birth| emitter.age(birth) <= LONGEST_LIFE;
 		let oldest = emitter.births.as_ref()?.iter().filter(out).map(|birth| birth.at).reduce(f32::min)?;
 		// the moments any of them may have changed: a set's own, and each frame of a tween
 		let mut moments = vec![f32::NEG_INFINITY];

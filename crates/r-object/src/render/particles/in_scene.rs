@@ -14,6 +14,21 @@ pub const PARTICLE_RADIANCE: f32 = 1.935;
 #[doc(hidden)]
 pub const LONGEST_LIFE: f32 = 20.0;
 
+/// Seconds within which a particle's age counts as reaching its Lifetime ([`expired`]): f32 frame times
+/// land a few microseconds either side of a whole frame, and a client's 0.0667 s Lifetime ends at 4 frames
+/// (66.667 ms), as if it counted in coarser steps (whole milliseconds would do).
+const AGE_EDGE: f32 = 1e-4;
+
+/// Seconds within which a frozen particle's spawning-clock age still counts as within its Lifetime
+/// ([`expired`]).
+const LIFE_EDGE: f32 = 1e-5;
+
+/// Whether a particle of this `lifetime` is gone, at its `age` in particle time and by the spawning clock (`lived`).
+#[doc(hidden)]
+pub fn expired(age: f32, lived: f32, lifetime: f32) -> bool {
+	lifetime <= 0.0 || age >= lifetime - AGE_EDGE || lived > lifetime + LIFE_EDGE
+}
+
 /// The face normals of `Enum.NormalId`.
 #[doc(hidden)]
 pub const NORMALS: [Vec3; 6] = [Vec3::X, Vec3::Y, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Y, Vec3::NEG_Z];

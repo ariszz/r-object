@@ -88,15 +88,6 @@ fn xorshift32(mut x: u32) -> u32 {
 	x
 }
 
-/// Seconds within which a particle's age counts as reaching its Lifetime ([`particle`]): f32 frame times
-/// land a few microseconds either side of a whole frame, and a client's 0.0667 s Lifetime ends at 4 frames
-/// (66.667 ms), as if it counted in coarser steps (whole milliseconds would do).
-const AGE_EDGE: f32 = 1e-4;
-
-/// Seconds within which a frozen particle's spawning-clock age still counts as within its Lifetime
-/// ([`particle`]).
-const LIFE_EDGE: f32 = 1e-5;
-
 /// How far past a whole frame an unblended OneShot, Loop or PingPong flipbook's position must be to show
 /// that frame: a Roblox client shows the frame before at a whole one (render::particles::flipbook). The frame it starts
 /// at shows from the start: "each particle begins at a random frame" (FlipbookStartRandom), the last one as often as the first.
@@ -610,7 +601,7 @@ pub fn flipbook(emitter: &ParticleEmitter, age: f32, lifetime: f32, index: u64, 
 /// A Roblox client draws a particle while its age is under its Lifetime, an age on it gone: on its exact
 /// 60-frames-a-second clock running Rate 60 emitters of 2.4, 3, 4.5, 6 and 7.5 frames' Lifetime draw ages
 /// 0-2, 0-2, 0-4, 0-5 and 0-7, and one of 0.0667 s (0.03 ms over 4 frames) ages 0-3, so an age within
-/// [`AGE_EDGE`] of the Lifetime counts as on it (`fixtures/playback-timing.luau` "alive"; r-object drew the
+/// [`in_scene::expired`]'s edge of the Lifetime counts as on it (`fixtures/playback-timing.luau` "alive"; r-object drew the
 /// whole-frame ones a frame longer where f32 frame times came out at or under the Lifetime). Frozen, the
 /// freezing frame's step counts for dying, not ageing, and a spawning clock exactly at the Lifetime keeps
 /// the particle: sheets of 3 and 6 frames' Lifetime frozen 3 and 6 frames after their emission still
@@ -1051,7 +1042,7 @@ impl CachedBirth {
 	#[inline]
 	fn eval(&self, emitter: &ParticleEmitter, sim: &EmitterSim, age: f32, lived: f32) -> Option<Particle> {
 		let lifetime = self.lifetime;
-		if lifetime <= 0.0 || age >= lifetime - AGE_EDGE || lived > lifetime + LIFE_EDGE {
+		if in_scene::expired(age, lived, lifetime) {
 			return None;
 		}
 		let (position, velocity) = sim.motion_with_terminal(self.start, self.init_vel, self.acceleration, self.terminal, emitter.wind, age);
@@ -1360,7 +1351,7 @@ fn pull(emitter: &ParticleEmitter, frame: &glam::Affine3A) -> Vec3 {
 fn particle_with(emitter: &ParticleEmitter, sim: &EmitterSim, sample: SpawnSample<'_>, rng: &mut Rng) -> Option<Particle> {
 	let SpawnSample { frame, size, inherited, age, lived, index, with } = sample;
 	let lifetime = rng.range(with.lifetime).min(LONGEST_LIFE);
-	if lifetime <= 0.0 || age >= lifetime - AGE_EDGE || lived > lifetime + LIFE_EDGE {
+	if in_scene::expired(age, lived, lifetime) {
 		return None;
 	}
 	let speed = rng.range(with.speed);

@@ -2309,6 +2309,56 @@
 		}
 	}
 
+	/// A live scene has drawn the frame that switches an emitter off when a Clear or an Emit of that same frame comes: it goes on as if
+	/// it had known, to the particles' own random numbers after the emitter is on again.
+	#[test]
+	fn a_clear_or_emit_that_comes_after_the_switch_off_was_drawn_counts_in_its_frame() {
+		use crate::scene::build::{ModelBuilder, PartSpec};
+		use rbx_dom_weak::InstanceBuilder;
+
+		let act = |at: f32, enabled: Option<bool>, clear: bool, emit: Option<u32>| Action { at, target: "Fx.Arm.Dust".into(), enabled, clear, emit: emit.map(Emit::Count), ..Default::default() };
+		let read = |r: &Resolved<'_>, document: &Document| {
+			let mut scene = crate::scene::extract::extract(document);
+			r.apply_history(document, &mut scene);
+			scene.particles[0].births.as_ref().unwrap().iter().map(|birth| (birth.at, birth.stream, birth.index)).collect::<Vec<_>>()
+		};
+		// (drawn with these, those that come late, how many frames the last picture's particles come from)
+		let (off, on) = (|| act(0.02, Some(false), false, None), || act(0.03, Some(true), false, None));
+		let cases = [
+			(vec![off(), act(0.02, None, true, None)], vec![act(0.02, None, false, Some(1))], 1),
+			(vec![off(), act(0.02, None, true, None)], vec![act(0.02, None, false, Some(1)), on()], 2),
+			(vec![off()], vec![act(0.02, None, true, None), on()], 1),
+			(vec![off(), act(0.02, None, false, Some(1))], vec![act(0.02, None, true, None), on()], 1),
+		];
+		for (case, (drawn, late, frames)) in cases.into_iter().enumerate() {
+			for fast in [false, true] {
+				let mut model = ModelBuilder::new("Fx");
+				let arm = model.part(&PartSpec { name: "Arm".into(), ..Default::default() });
+				model.child(arm, InstanceBuilder::new("ParticleEmitter").with_name("Dust").with_property("Rate", 250.0f32));
+				let mut document = model.into_document();
+				let mut playback = Playback { frames: Some(vec![0.0, 0.01, 0.02]), actions: drawn.clone(), ..Default::default() };
+				let (mut live, mut overlay) = LiveState::new_in_place(&playback, &mut document, 0.02, true, fast).unwrap();
+				read(live.resolved(), &document);
+				playback.frames.as_mut().unwrap().extend([0.03, 0.04]);
+				playback.actions.extend(late.iter().cloned());
+				overlay.switch_to_file(&mut document);
+				let grown = live.grow(&playback, &document, &[], &[], &[]).unwrap();
+				assert_eq!(grown.anew, None);
+				let fresh = playback.resolve_at(&document, 0.04).unwrap();
+				let undo = fresh.apply_state(&mut document).unwrap();
+				let expected = read(&fresh, &document);
+				undo.restore(&mut document);
+				let mut from: Vec<f32> = expected.iter().map(|birth| birth.0).collect();
+				from.sort_by(f32::total_cmp);
+				from.dedup();
+				assert_eq!(from.len(), frames, "case {case}: {expected:?}");
+				overlay.switch_to_applied(&mut document);
+				live.apply_single(&mut document, &mut overlay, &grown, &mut Changes::default()).unwrap();
+				assert_eq!(read(live.resolved(), &document), expected, "case {case}, fast={fast}");
+			}
+		}
+	}
+
 	#[test]
 	fn an_emit_or_switch_at_the_last_scanned_frame_precedes_the_next_rate_step() {
 		use crate::scene::build::{ModelBuilder, PartSpec};
