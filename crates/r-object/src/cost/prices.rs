@@ -228,6 +228,15 @@ impl Preset {
 		}
 	}
 
+	/// The desktop window can be resized. A phone preset has its own screen.
+	pub fn for_view(name: &str, width: u32, height: u32) -> Option<Self> {
+		let mut preset = Self::named(name)?;
+		if !preset.phone {
+			(preset.width, preset.height) = (width, height);
+		}
+		Some(preset)
+	}
+
 	/// No preset named: the run's own size and quality (400 particles/s rate cap, priced as phone
 	/// frame ms unless `--preset desktop` is explicitly requested).
 	pub fn custom(width: u32, height: u32, quality: u32) -> Self {

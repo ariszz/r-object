@@ -150,10 +150,10 @@ pub struct Setup<'a> {
 	pub lent_materials: bool,
 }
 
-/// The preset a run counts for: the named one, else the run's size and quality.
+/// The run's device, window and pixel sampling scale.
 pub fn preset_of(options: &CostOptions, (width, height): (u32, u32)) -> Result<Preset> {
 	let mut preset = match options.preset.as_deref() {
-		Some(name) => Preset::named(name).with_context(|| format!("--preset {name}: phone or desktop"))?,
+		Some(name) => Preset::for_view(name, width, height).with_context(|| format!("--preset {name}: phone or desktop"))?,
 		None => Preset::custom(width, height, options.quality()),
 	};
 	if let Some(scale) = options.pixel_scale {
@@ -871,6 +871,19 @@ mod tests {
 		let prop = model.part(&PartSpec { name: "Prop".into(), cframe: at(-8.0, -3.0, 6.0), size: Vec3::new(1.5, 1.5, 1.5), material: 800, ..Default::default() });
 		model.dom.transfer_within(prop, base);
 		model.into_document()
+	}
+
+	#[test]
+	fn the_desktop_prices_the_requested_window_at_the_requested_sampling_scale() {
+		let desktop = CostOptions { preset: Some("desktop".into()), ..Default::default() };
+		let wide = preset_of(&desktop, (1280, 720)).unwrap();
+		assert_eq!((wide.width, wide.height, wide.quality), (1280, 720, 21));
+		assert_eq!(wide.analysis_size(), (640, 360));
+		let portrait = preset_of(&CostOptions { pixel_scale: Some(1), ..desktop }, (540, 960)).unwrap();
+		assert_eq!(portrait.analysis_size(), (540, 960));
+		let phone = preset_of(&CostOptions { preset: Some("phone".into()), ..Default::default() }, (1280, 720)).unwrap();
+		assert_eq!((phone.width, phone.height, phone.quality), (2532, 1170, 2));
+		assert_eq!(phone.analysis_size(), (844, 390));
 	}
 
 	#[test]

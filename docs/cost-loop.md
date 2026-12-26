@@ -50,7 +50,7 @@ Note: `--grid STUDS` only generates top-down maps ([cost.md](cost.md)) and does 
 ## Target presets
 
 - `--preset phone`: 2532 x 1170 px (844 x 390 pt at 3x) at Studio edit graphics quality **2** (300-stud culling horizon; pass `--quality 4` for 450 studs with shadows and bloom still off).
-- `--preset desktop`: 1920 x 1080 px at graphics quality **21**.
+- `--preset desktop` defaults to 1920 x 1080 px at graphics quality **21**. Match the player's window with `--size`, for example `--preset desktop --size 1280x720`. The camera and pixel counts use that window for both still views and timelines.
 - Without `--preset`, `r-object` uses `--size` and `--quality` (or `--client-quality <1-10>`) and prices the frame with the calibrated phone model so baselines and the ranking of GPU-led findings change only when `--preset desktop` is requested. `analysis.json` records `quality.scale` (`"edit"` or `"client"`), `quality.clientLevel` (when client-scale), and `quality.viewDistance`.
 
 What Roblox renders at each graphics quality level under `Future` lighting (measured in Studio):

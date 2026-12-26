@@ -1504,8 +1504,8 @@ mod tests {
 		let views = vec![NamedView {
 			name: "render".into(),
 			view: crate::render::ViewRequest {
-				width: 1920,
-				height: 1080,
+				width: 1280,
+				height: 720,
 				camera: CameraSpec::LookAt { eye: [0.0, 8.0, 22.0], target: [0.0, 2.0, 0.0], fov: 70.0 },
 				..Default::default()
 			},
@@ -1519,6 +1519,8 @@ mod tests {
 		let tl_str = std::fs::read_to_string(out_desk.join("timeline.json")).unwrap();
 		let txt_str = std::fs::read_to_string(out_desk.join("analysis.txt")).unwrap();
 		let tl_val: serde_json::Value = serde_json::from_str(&tl_str).unwrap();
+		assert_eq!(tl_val["preset"]["width"], 1280);
+		assert_eq!(tl_val["preset"]["height"], 720);
 		assert!(tl_val.get("memory").is_none());
 		assert!(tl_val["summary"]["gpuMs"].is_null());
 		assert!(tl_val["frames"].as_array().unwrap().iter().all(|f| f["gpuMs"].is_null()));

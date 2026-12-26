@@ -207,7 +207,8 @@ struct CostArgs {
 	#[arg(long)]
 	json: bool,
 	/// The device to count for: phone (2532x1170, graphics quality 2: no sun shadows, a phone's particle
-	/// rate) or desktop (1920x1080, quality 21); sets --size and --quality (--quality still wins)
+	/// rate) or desktop (default 1920x1080, quality 21). --size sets the desktop window and --quality
+	/// overrides either preset's graphics quality
 	#[arg(long, value_parser = ["phone", "desktop"])]
 	preset: Option<String>,
 	/// Count no pixels (no layers render of each view): the cost loop attributes draws, triangles and
@@ -1936,7 +1937,7 @@ fn cost(mut args: CostArgs) -> Result<()> {
 		args.input = path.display().to_string();
 	}
 	let (mut width, mut height) = parse_size(&args.size)?;
-	let preset = args.preset.as_deref().and_then(r_object::cost::prices::Preset::named);
+	let preset = args.preset.as_deref().and_then(|name| r_object::cost::prices::Preset::for_view(name, width, height));
 	if let Some(preset) = &preset {
 		(width, height) = (preset.width, preset.height);
 	}
