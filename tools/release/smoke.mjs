@@ -136,17 +136,17 @@ function isRunning(pid) {
 /**
  * Asks the services to stop, then waits until their processes are gone. `service stop` only sends a
  * request, and a service deletes its record before it exits, so the PIDs are noted while records exist
- * and kept in `pids`.
+ * and kept in `pids`. `timeout` counts this process's own looks, 50 ms each: a busy PC that holds the
+ * services up holds this process up too.
  */
 export async function stopServices(state, run, { pids = new Set(), timeout = 30_000 } = {}) {
 	rememberServices(state, pids);
 	run(["service", "stop"]);
-	const deadline = Date.now() + timeout;
-	while (true) {
+	for (let waited = 0; ; waited += 50) {
 		rememberServices(state, pids);
 		const running = [...pids].filter(isRunning);
 		if (running.length === 0) return;
-		assert.ok(Date.now() < deadline, `service processes did not exit: ${running.join(", ")}`);
+		assert.ok(waited < timeout, `service processes did not exit: ${running.join(", ")}`);
 		await setTimeout(50);
 	}
 }
