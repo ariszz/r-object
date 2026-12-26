@@ -177,6 +177,8 @@ pub mod render {
     #[cfg(test)]
     pub use r_object_test_kit::render::recorded_scenes;
     #[cfg(test)]
+    mod recorded_vertex_color_tests;
+    #[cfg(test)]
     mod reflectance_tests;
     #[cfg(test)]
     mod scene_step_tests;

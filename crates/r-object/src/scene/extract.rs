@@ -1463,12 +1463,15 @@ fn read_part(document: &Document, referent: Ref, instance: &Instance, skeletons:
 				};
 				let mesh = if mesh_type == mesh_type::FILE_MESH { props::content(child, &["MeshContent", "MeshId"]) } else { None };
 				texture = props::content(child, &["TextureContent", "TextureId"]);
-				// VertexColor stops at 2 per channel (forcefield-specialmesh: an effect's (0.1, 0.9, 12)
-				// shows the blue of a VertexColor of 2, on ForceField and transparent Plastic alike)
+				// each channel counts squared (render's `linear`), above 1 and below 0 too: only a ForceField stops at 2, either way. The
+				// 1e4 is ours, as bright as can be in the least light: Studio looks the same from 256 to 3e38, and Glass in a ViewportFrame,
+				// which nothing else limits, still fits the half floats it is drawn in. One that is no finite number counts 0
+				// (render::recorded_vertex_color_tests)
 				// It "determines the hue change of the FileMesh.TextureId of a FileMesh" (reference/engine/classes/DataModelMesh): a
 				// BlockMesh and a CylinderMesh have no texture
 				if !matches!(child.class.as_str(), "BlockMesh" | "CylinderMesh") {
-					vertex_color = props::vec3(child, "VertexColor", Vec3::ONE).clamp(Vec3::ZERO, Vec3::splat(2.0));
+					let most = if props::enum_value(instance, "Material", 256) == FORCEFIELD { 2.0 } else { 1e4 };
+					vertex_color = props::vec3(child, "VertexColor", Vec3::ONE).to_array().map(|channel| if channel.is_finite() { channel.clamp(-most, most) } else { 0.0 }).into();
 				}
 				no_face_mesh = mesh_type == mesh_type::FILE_MESH && super::follow::has_tag(child, "NoFace");
 				part.geometry = Geometry::Special {
