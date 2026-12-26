@@ -5,7 +5,7 @@ members = ["crates/r-object", "crates/r-object-mesh", "crates/r-object-image", "
 default-members = ["crates/r-object", "crates/r-object-base", "crates/r-object-scene", "crates/r-object-playback", "crates/r-object-extract", "crates/r-object-calibrate-scenes", "crates/r-object-calibrate", "crates/r-object-draw", "crates/r-object-light", "crates/r-object-gui", "crates/r-object-effects", "crates/r-object-render", "crates/r-object-compare", "crates/r-object-cost", "crates/r-object-video", "crates/r-object-service", "crates/r-object-test-kit", "crates/r-object-tests-scene", "crates/r-object-tests-parts", "crates/r-object-tests-docs", "crates/r-object-tests-recorded", "crates/r-object-tests-render"]
 
 [workspace.package]
-version = "0.34.0"
+version = "0.35.0"
 edition = "2024"
 rust-version = "1.90"
 license = "GPL-2.0-or-later"

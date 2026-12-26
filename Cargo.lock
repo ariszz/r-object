@@ -1205,7 +1205,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "r-object"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -1256,7 +1256,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-archive"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "blake3",
  "crc32fast",
@@ -1271,7 +1271,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-assets"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "blake3",
  "flate2",
@@ -1289,7 +1289,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-base"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1310,7 +1310,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-calibrate"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "glam",
@@ -1328,7 +1328,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-calibrate-scenes"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "glam",
@@ -1344,7 +1344,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-compare"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1373,7 +1373,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-cost"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "glam",
@@ -1398,7 +1398,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-deps"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -1436,7 +1436,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-draw"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -1461,7 +1461,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-effects"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1487,7 +1487,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-extract"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "foldhash 0.2.0",
@@ -1506,7 +1506,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-gui"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "parking_lot",
@@ -1527,7 +1527,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-image"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "bcdec_rs",
  "flate2",
@@ -1539,7 +1539,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-light"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1559,7 +1559,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-mesh"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "draco-core",
  "lz4_flex",
@@ -1569,7 +1569,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-playback"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "foldhash 0.2.0",
@@ -1587,7 +1587,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-render"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -1613,7 +1613,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-scene"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "foldhash 0.2.0",
@@ -1636,7 +1636,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-service"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1660,7 +1660,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-test-kit"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "glam",
@@ -1685,7 +1685,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-tests-docs"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "glam",
  "png",
@@ -1708,7 +1708,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-tests-parts"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -1740,7 +1740,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-tests-recorded"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "glam",
  "png",
@@ -1757,7 +1757,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-tests-render"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -1783,7 +1783,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-tests-scene"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "glam",
  "png",
@@ -1810,7 +1810,7 @@ dependencies = [
 
 [[package]]
 name = "r-object-video"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "blake3",
