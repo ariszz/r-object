@@ -1987,7 +1987,8 @@ mod tests {
 				.with_property("Speed", NumberRange::new(0.0, 0.0)),
 		);
 		let mut doc = model.into_document();
-		let enable = Action { at: 0.25, target: "Fx.Anchor.Stream".into(), enabled: Some(true), ..Default::default() };
+		// In the list of consecutive frames the action waits for 0.25. On the ordinary grid it runs by 0.05.
+		let enable = Action { at: 0.05, target: "Fx.Anchor.Stream".into(), enabled: Some(true), ..Default::default() };
 		let pb = Playback { actions: vec![enable], ..Default::default() };
 		let camera = CameraSpec::LookAt { eye: [0.0, 0.0, 30.0], target: [0.0; 3], fov: 70.0 };
 		let views = vec![NamedView { name: "render".into(), view: crate::render::ViewRequest { width: 1280, height: 720, camera, ..Default::default() } }];
@@ -2002,7 +2003,9 @@ mod tests {
 		};
 		let drawn = particles(true, false);
 		assert_eq!(drawn, particles(false, true));
-		assert!(drawn[11] > 0 && particles(false, false)[11] > drawn[11], "ordinary samples keep the intervening 60 Hz updates");
+		assert_eq!(drawn[1], 0, "an emitter has no particles on its first enabled frame");
+		assert!(drawn[11] > 0, "subsequent updates emit particles");
+		assert!(particles(false, false)[1] > 0, "ordinary samples keep the intervening 60 Hz updates");
 		let _ = std::fs::remove_dir_all(&temp);
 	}
 
