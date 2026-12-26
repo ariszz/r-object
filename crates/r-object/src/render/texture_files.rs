@@ -305,7 +305,9 @@ impl Staging {
 				for (index, slice) in slices {
 					jobs.push((by_index[index].take().expect("one read per source"), batch[index].2, batch[index].1, slice));
 				}
-				jobs.into_par_iter().try_for_each(|(file, base, source, slice)| source.read_into(file, base, slice))
+				// Not on the shared pool: every worker there can be waiting for one of these files, held until
+				// their levels are in (another clip's effects load their textures on it together).
+				super::inner_pool().install(|| jobs.into_par_iter().try_for_each(|(file, base, source, slice)| source.read_into(file, base, slice)))
 			};
 			staging.unmap();
 			read?;

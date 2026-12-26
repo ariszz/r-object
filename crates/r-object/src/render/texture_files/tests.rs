@@ -96,6 +96,46 @@
 		assert_eq!(max_base(r_object_image::PixelFormat::Rgba8, 1024, 1024, 1), 0);
 	}
 
+	/// A clip's effects load their textures together on rayon's threads, each waiting for its file while
+	/// another clip's maps are read: that read must not need one of those threads.
+	#[test]
+	fn a_batch_is_read_while_every_worker_waits_for_a_file() {
+		let gpu = crate::render::test_gpu();
+		let fixture = FixtureState::new("texture-batch");
+		let mut image = r_object_image::Image::from_rgba8(16, 8, vec![90; 16 * 8 * 4]);
+		r_object_image::generate_mips(&mut image);
+		let kept = |name: &str| {
+			let path = fixture.path().join(name);
+			assert!(write(&path, &image, TextureUse::Data));
+			std::sync::Arc::new(open(&path, "test").unwrap())
+		};
+		let (awaited, maps) = (kept("awaited.tex"), [kept("a.tex"), kept("b.tex"), kept("c.tex")]);
+		let file = awaited.source().unwrap().lock();
+		let waiting = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+		rayon::spawn_broadcast({
+			let (awaited, waiting) = (awaited.clone(), waiting.clone());
+			move |_| {
+				waiting.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+				drop(awaited.source().unwrap().lock());
+			}
+		});
+		let started = std::time::Instant::now();
+		while waiting.load(std::sync::atomic::Ordering::SeqCst) < rayon::current_num_threads() {
+			assert!(started.elapsed().as_secs() < 60, "a worker is still busy with another test");
+			std::thread::sleep(std::time::Duration::from_millis(1));
+		}
+		std::thread::scope(|scope| {
+			let (sender, receiver) = std::sync::mpsc::channel();
+			let (gpu, maps) = (&gpu, &maps);
+			scope.spawn(move || sender.send(Staging::new().read(gpu, &maps.each_ref().map(|map| (map, 0)), &|_| Ok(()))));
+			let read = receiver.recv_timeout(std::time::Duration::from_secs(20));
+			// the workers go on, whatever came of it
+			drop(file);
+			read.expect("the batch waited for a worker").unwrap();
+		});
+		assert!(maps.iter().all(|map| map.held().is_some_and(|held| held.base == 0)));
+	}
+
 	#[test]
 	fn a_texture_kept_elsewhere_is_taken_whole_or_not_at_all() {
 		let fixture = FixtureState::new("texture-take");
