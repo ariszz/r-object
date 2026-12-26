@@ -4,7 +4,7 @@
 //! each scene and says how a point is read). The points were chosen on r-object's own pictures before the recordings. Written by a
 //! script from the recordings: change r-object, not a level.
 
-use super::recorded_scenes::Shot;
+use super::recorded_scenes::{Balls, Shot};
 
 static REFLECTANCE: Shot = Shot::installed("audit-reflectance", [0.0, 39.948, 47.608], [0.0, 0.0, 0.0], 50.0);
 
@@ -358,5 +358,205 @@ fn recorded_basepart_transparency_0_98_on_forcefield() {
 		([2153, 1012], [100.0625, 119.0, 149.4375]),
 		([1999, 1090], [101.0, 119.0, 149.625]),
 		([2123, 1090], [100.25, 119.0, 149.125]),
+	]);
+}
+
+/// The balls of Metal and Marble in [`REFLECTANCE`], each at Reflectance 0, 0.25, 0.5 and 1 in turn: where their middle is drawn and how large.
+/// Their areas were fixed from the camera before the recordings, whose takes have 96 pictures.
+static PATTERNED: Balls = Balls::new(96, &[
+	([1192, 715], 55),
+	([1357, 715], 55),
+	([1523, 715], 55),
+	([1688, 715], 55),
+	([1123, 1095], 71),
+	([1334, 1095], 71),
+	([1546, 1095], 70),
+	([1757, 1095], 70),
+]);
+
+/// Decides "BasePart.Reflectance 0 on Metal". About BasePart.Reflectance. One ball of a grid, six materials by
+/// Reflectance 0, 0.25, 0.5 and 1, under Roblox's default sky, its mean over 96 pictures with the pattern started anew.
+/// Recording: automation/3d-surface/audit-reflectance/2026-12-25-064831-89b188 and 2026-12-25-182156-83ece2
+/// (studio-automation), the mean of both. Needs Roblox's default sky from an install.
+#[test]
+fn recorded_basepart_reflectance_0_on_metal() {
+	REFLECTANCE.shows_over_patterns(&PATTERNED, 0, [
+		[121.014, 138.210, 153.813],
+		[77.451, 102.021, 123.507],
+		[74.806, 104.612, 125.319],
+		[76.252, 104.456, 124.807],
+	]);
+}
+
+/// Decides "BasePart.Reflectance 0.25 on Metal". About BasePart.Reflectance. One ball of a grid, six materials by
+/// Reflectance 0, 0.25, 0.5 and 1, under Roblox's default sky, its mean over 96 pictures with the pattern started anew.
+/// Recording: automation/3d-surface/audit-reflectance/2026-12-25-064831-89b188 and 2026-12-25-182156-83ece2
+/// (studio-automation), the mean of both. Needs Roblox's default sky from an install.
+#[test]
+fn recorded_basepart_reflectance_0_25_on_metal() {
+	REFLECTANCE.shows_over_patterns(&PATTERNED, 1, [
+		[123.254, 140.519, 155.645],
+		[78.416, 102.471, 123.948],
+		[75.237, 105.057, 125.763],
+		[76.556, 104.694, 124.878],
+	]);
+}
+
+/// Decides "BasePart.Reflectance 0.5 on Metal". About BasePart.Reflectance. One ball of a grid, six materials by
+/// Reflectance 0, 0.25, 0.5 and 1, under Roblox's default sky, its mean over 96 pictures with the pattern started anew.
+/// Recording: automation/3d-surface/audit-reflectance/2026-12-25-064831-89b188 and 2026-12-25-182156-83ece2
+/// (studio-automation), the mean of both. Needs Roblox's default sky from an install.
+#[test]
+fn recorded_basepart_reflectance_0_5_on_metal() {
+	REFLECTANCE.shows_over_patterns(&PATTERNED, 2, [
+		[124.858, 142.010, 156.848],
+		[79.151, 102.925, 124.378],
+		[75.321, 105.086, 125.845],
+		[77.017, 105.146, 125.207],
+	]);
+}
+
+/// Decides "BasePart.Reflectance 1 on Metal". About BasePart.Reflectance. One ball of a grid, six materials by
+/// Reflectance 0, 0.25, 0.5 and 1, under Roblox's default sky, its mean over 96 pictures with the pattern started anew.
+/// Recording: automation/3d-surface/audit-reflectance/2026-12-25-064831-89b188 and 2026-12-25-182156-83ece2
+/// (studio-automation), the mean of both. Needs Roblox's default sky from an install.
+#[test]
+fn recorded_basepart_reflectance_1_on_metal() {
+	REFLECTANCE.shows_over_patterns(&PATTERNED, 3, [
+		[126.851, 144.033, 158.458],
+		[80.337, 103.475, 124.897],
+		[75.512, 105.301, 126.103],
+		[77.488, 105.453, 125.300],
+	]);
+}
+
+/// Decides "BasePart.Reflectance 0 on Marble". About BasePart.Reflectance. One ball of a grid, six materials by
+/// Reflectance 0, 0.25, 0.5 and 1, under Roblox's default sky, its mean over 96 pictures with the pattern started anew.
+/// Recording: automation/3d-surface/audit-reflectance/2026-12-25-064831-89b188 and 2026-12-25-182156-83ece2
+/// (studio-automation), the mean of both. Needs Roblox's default sky from an install.
+#[test]
+fn recorded_basepart_reflectance_0_on_marble() {
+	REFLECTANCE.shows_over_patterns(&PATTERNED, 4, [
+		[142.361, 158.146, 173.310],
+		[107.907, 131.358, 151.898],
+		[94.462, 122.954, 144.732],
+		[80.963, 112.928, 136.663],
+	]);
+}
+
+/// Decides "BasePart.Reflectance 0.25 on Marble". About BasePart.Reflectance. One ball of a grid, six materials by
+/// Reflectance 0, 0.25, 0.5 and 1, under Roblox's default sky, its mean over 96 pictures with the pattern started anew.
+/// Recording: automation/3d-surface/audit-reflectance/2026-12-25-064831-89b188 and 2026-12-25-182156-83ece2
+/// (studio-automation), the mean of both. Needs Roblox's default sky from an install.
+#[test]
+fn recorded_basepart_reflectance_0_25_on_marble() {
+	REFLECTANCE.shows_over_patterns(&PATTERNED, 5, [
+		[144.675, 160.210, 174.923],
+		[111.848, 134.205, 154.225],
+		[96.915, 125.053, 146.427],
+		[81.910, 113.485, 137.077],
+	]);
+}
+
+/// Decides "BasePart.Reflectance 0.5 on Marble". About BasePart.Reflectance. One ball of a grid, six materials by
+/// Reflectance 0, 0.25, 0.5 and 1, under Roblox's default sky, its mean over 96 pictures with the pattern started anew.
+/// Recording: automation/3d-surface/audit-reflectance/2026-12-25-064831-89b188 and 2026-12-25-182156-83ece2
+/// (studio-automation), the mean of both. Needs Roblox's default sky from an install.
+#[test]
+fn recorded_basepart_reflectance_0_5_on_marble() {
+	REFLECTANCE.shows_over_patterns(&PATTERNED, 6, [
+		[146.277, 161.616, 176.017],
+		[115.417, 136.767, 156.298],
+		[98.818, 126.628, 147.655],
+		[83.255, 114.336, 137.719],
+	]);
+}
+
+/// Decides "BasePart.Reflectance 1 on Marble". About BasePart.Reflectance. One ball of a grid, six materials by
+/// Reflectance 0, 0.25, 0.5 and 1, under Roblox's default sky, its mean over 96 pictures with the pattern started anew.
+/// Recording: automation/3d-surface/audit-reflectance/2026-12-25-064831-89b188 and 2026-12-25-182156-83ece2
+/// (studio-automation), the mean of both. Needs Roblox's default sky from an install.
+#[test]
+fn recorded_basepart_reflectance_1_on_marble() {
+	REFLECTANCE.shows_over_patterns(&PATTERNED, 7, [
+		[147.899, 163.163, 177.222],
+		[119.945, 140.098, 158.990],
+		[100.425, 128.108, 148.839],
+		[85.115, 115.592, 138.676],
+	]);
+}
+
+/// Decides "BasePart.Transparency 0 on Glass". About BasePart.Transparency. One block of a grid, four materials by five
+/// transparencies, under Roblox's default sky. Points: middle; upper left; upper right; lower left; lower right.
+/// Recording: automation/3d-surface/audit-transparency/2026-12-25-064733-3d4355 and 2026-12-25-182255-2a6ca1
+/// (studio-automation), the first read. Needs Roblox's default sky from an install.
+#[test]
+fn recorded_basepart_transparency_0_on_glass() {
+	TRANSPARENCY.shows(&[
+		([948, 674], [42.0, 150.9375, 225.0]),
+		([886, 643], [41.25, 148.3125, 223.8125]),
+		([986, 647], [41.5625, 149.0, 225.0]),
+		([904, 711], [46.375, 172.625, 231.875]),
+		([1007, 717], [42.0, 153.875, 226.0]),
+	]);
+}
+
+/// Decides "BasePart.Transparency 0.25 on Glass". About BasePart.Transparency. One block of a grid, four materials by
+/// five transparencies, under Roblox's default sky. Points: middle; upper left; upper right; lower left; lower right.
+/// Recording: automation/3d-surface/audit-transparency/2026-12-25-064733-3d4355 and 2026-12-25-182255-2a6ca1
+/// (studio-automation), the first read. Needs Roblox's default sky from an install.
+#[test]
+fn recorded_basepart_transparency_0_25_on_glass() {
+	TRANSPARENCY.shows(&[
+		([1192, 682], [33.0, 90.3125, 160.0]),
+		([1142, 637], [31.4375, 86.5625, 155.9375]),
+		([1240, 643], [20.0, 69.0, 139.875]),
+		([1148, 711], [35.0, 104.5, 171.5]),
+		([1251, 711], [33.3125, 95.875, 164.4375]),
+	]);
+}
+
+/// Decides "BasePart.Transparency 0.5 on Glass". About BasePart.Transparency. One block of a grid, four materials by five
+/// transparencies, under Roblox's default sky. Points: middle; upper left; upper right; lower left; lower right.
+/// Recording: automation/3d-surface/audit-transparency/2026-12-25-064733-3d4355 and 2026-12-25-182255-2a6ca1
+/// (studio-automation), the first read. Needs Roblox's default sky from an install.
+#[test]
+fn recorded_basepart_transparency_0_5_on_glass() {
+	TRANSPARENCY.shows(&[
+		([1438, 684], [42.0, 92.0, 155.0625]),
+		([1384, 649], [37.8125, 85.8125, 149.0625]),
+		([1490, 645], [17.875, 55.0, 115.0]),
+		([1391, 717], [42.0, 93.0, 156.0]),
+		([1489, 717], [42.0, 91.6875, 155.0]),
+	]);
+}
+
+/// Decides "BasePart.Transparency 0.75 on Glass". About BasePart.Transparency. One block of a grid, four materials by
+/// five transparencies, under Roblox's default sky. Points: middle; upper left; upper right; lower left; lower right.
+/// Recording: automation/3d-surface/audit-transparency/2026-12-25-064733-3d4355 and 2026-12-25-182255-2a6ca1
+/// (studio-automation), the first read. Needs Roblox's default sky from an install.
+#[test]
+fn recorded_basepart_transparency_0_75_on_glass() {
+	TRANSPARENCY.shows(&[
+		([1688, 676], [74.8125, 107.0, 153.375]),
+		([1638, 643], [75.0, 107.625, 154.0]),
+		([1742, 643], [74.25, 107.0, 153.6875]),
+		([1635, 721], [75.0, 107.0625, 153.625]),
+		([1736, 715], [74.3125, 107.0, 153.375]),
+	]);
+}
+
+/// Decides "BasePart.Transparency 0.98 on Glass". About BasePart.Transparency. One block of a grid, four materials by
+/// five transparencies, under Roblox's default sky. Points: middle; upper left; upper right; lower left; lower right.
+/// Recording: automation/3d-surface/audit-transparency/2026-12-25-064733-3d4355 and 2026-12-25-182255-2a6ca1
+/// (studio-automation), the first read. Needs Roblox's default sky from an install.
+#[test]
+fn recorded_basepart_transparency_0_98_on_glass() {
+	TRANSPARENCY.shows(&[
+		([1930, 680], [99.0, 119.25, 152.0]),
+		([1894, 643], [99.0, 120.0, 152.0]),
+		([1994, 643], [99.0, 120.0, 152.0]),
+		([1879, 717], [99.0, 119.0, 151.4375]),
+		([1976, 717], [99.0, 119.0, 151.25]),
 	]);
 }

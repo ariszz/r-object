@@ -47,6 +47,9 @@ const MOMENTS: usize = 24;
 const LONG: usize = 144;
 const APART: f32 = 0.75;
 
+/// How much of a ball's drawn radius a level over patterns takes in ([`Shot::shows_over_patterns`])
+const TAKEN_IN: f64 = 0.85;
+
 /// The view Studio drew (a recording's manifest: view).
 #[doc(hidden)]
 pub const VIEW: (u32, u32) = (2880, 1620);
@@ -514,6 +517,37 @@ impl Shot {
 		});
 	}
 
+	/// For balls of a material whose pattern Roblox starts at a random place on each part as it is made (Foil, Glass, Marble, Metal): a level is the
+	/// mean over a quarter of the ball's disc (upper left, upper right, lower left, lower right) and over as many pictures as `balls` says, each with
+	/// every pattern started anew, in the recordings and here. The pictures are drawn once for all of `balls`.
+	#[doc(hidden)]
+	#[track_caller]
+	pub fn shows_over_patterns(&self, balls: &'static Balls, ball: usize, quarters: [[f32; 3]; 4]) {
+		self.held(|| {
+			let (levels, missing) = balls.levels.get_or_init(|| {
+				let (scene, request) = self.read();
+				let (mut sums, mut missing) = (vec![[[0.0f64; 3]; 4]; balls.at.len()], Vec::new());
+				for pattern in 0..balls.pictures {
+					let mut scene = scene.clone();
+					for part in &mut scene.parts {
+						let part = Arc::make_mut(part);
+						part.seed = started_anew(part.seed, pattern);
+					}
+					let (rgba, lacking) = self.render(&scene, request.clone(), pattern + 1 == balls.pictures);
+					for (sum, &(centre, radius)) in sums.iter_mut().zip(balls.at) {
+						for (sum, level) in sum.iter_mut().flatten().zip(quarters_of(&rgba, self.size.0 as usize, centre, radius).into_iter().flatten()) {
+							*sum += level;
+						}
+					}
+					missing = lacking;
+				}
+				(sums.into_iter().map(|sum| sum.map(|quarter| quarter.map(|channel| (channel / balls.pictures as f64) as f32))).collect(), missing)
+			});
+			let names = ["upper left", "upper right", "lower left", "lower right"];
+			(compared((0..4).map(|quarter| (names[quarter].to_owned(), levels[ball][quarter], quarters[quarter]))), missing.clone())
+		});
+	}
+
 	/// For Clouds, which stand elsewhere every minute and cover as much of the sky all the same: the mean of each band of rows over the pictures
 	/// from all of `places` (studs east and south of the camera's own), in the recordings and here.
 	#[track_caller]
@@ -539,6 +573,51 @@ impl Shot {
 			(compared(sums.iter().zip(bands).map(|(sum, (rows, studio))| (format!("rows {rows:?}"), mean(sum, rows), *studio))), missing)
 		});
 	}
+}
+
+/// The levels of each ball's four quarters, and the images r-object lacked.
+type Quarters = (Vec<[[f32; 3]; 4]>, Vec<String>);
+
+/// Balls on a scene's picture, each by its centre and drawn radius in pixels, over how many pictures a take of the recording read them, and what
+/// [`Shot::shows_over_patterns`] has read of them.
+#[doc(hidden)]
+pub struct Balls {
+	pictures: u64,
+	at: &'static [([usize; 2], usize)],
+	levels: OnceLock<Quarters>,
+}
+
+impl Balls {
+	#[doc(hidden)]
+	pub const fn new(pictures: u64, at: &'static [([usize; 2], usize)]) -> Self {
+		Self { pictures, at, levels: OnceLock::new() }
+	}
+}
+
+/// The means of a disc's four quarters. The centre's own column is right, its own row lower.
+fn quarters_of(rgba: &[u8], width: usize, [x, y]: [usize; 2], radius: usize) -> [[f64; 3]; 4] {
+	let (mut sums, mut counts) = ([[0.0f64; 3]; 4], [0u32; 4]);
+	let reach = (TAKEN_IN * radius as f64).powi(2);
+	for row in y - radius..=y + radius {
+		for column in x - radius..=x + radius {
+			if (column as f64 - x as f64).powi(2) + (row as f64 - y as f64).powi(2) > reach {
+				continue;
+			}
+			let quarter = usize::from(row >= y) * 2 + usize::from(column >= x);
+			let pixel = &rgba[(row * width + column) * 4..][..3];
+			sums[quarter] = std::array::from_fn(|channel| sums[quarter][channel] + f64::from(pixel[channel]));
+			counts[quarter] += 1;
+		}
+	}
+	std::array::from_fn(|quarter| sums[quarter].map(|sum| sum / f64::from(counts[quarter])))
+}
+
+/// Another seed for a part, as if it were made again (splitmix64)
+fn started_anew(seed: u64, time: u64) -> u64 {
+	let mut mixed = seed.wrapping_add((time + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+	mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+	mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+	mixed ^ (mixed >> 31)
 }
 
 /// Holds each level (where it was read, r-object's and Studio's) to [`MATCH`].
