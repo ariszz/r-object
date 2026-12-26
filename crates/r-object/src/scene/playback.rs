@@ -2830,6 +2830,22 @@ pub struct NaturalEnd {
 }
 
 impl Playback {
+	/// Supply the updates in a window that gives every frame drawn, unless the playback already gives them.
+	/// Before the window the usual grid still runs. Prewarm is added by `frame_times` at resolution.
+	#[doc(hidden)]
+	pub fn supply_frames(&mut self, times: &[f64]) {
+		let Some(&first) = times.first() else { return };
+		if self.frames.is_some() {
+			return;
+		}
+		let first = first as f32;
+		let mut frames = frame_times(None, first, 0.0);
+		frames.truncate(frames.partition_point(|&frame| frame < first - FRAME_SLACK));
+		frames.extend(times.iter().map(|&time| time as f32));
+		frames.dedup();
+		self.frames = Some(frames);
+	}
+
 	/// Reads a playback JSON file from disk.
 	pub fn load_file(path: &std::path::Path) -> Result<Self> {
 		let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;

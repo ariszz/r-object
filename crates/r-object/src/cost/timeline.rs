@@ -51,6 +51,9 @@ pub struct TimelineOptions {
 	/// Explicit list of sample moments in seconds (`--times`).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub times: Option<Vec<f32>>,
+	/// Each sample in `times` is an update. A playback with recorded frames keeps its own updates.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub every_frame: bool,
 	/// Moving camera sampled at each frame moment (`--camera-track`).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub camera_track: Option<Vec<CameraKey>>,
@@ -154,10 +157,16 @@ pub struct TimelineBudget {
 /// Validates that `options` and `tl` contain no unsupported single-frame/cost-loop flags and that
 /// explicit `--times` moments are finite, non-negative, and in non-decreasing order.
 pub fn validate_options(options: &CostOptions, tl: &TimelineOptions, view_count: usize) -> Result<()> {
+	if tl.every_frame && tl.times.is_none() {
+		bail!("--every-frame requires --times");
+	}
 	if (tl.duration.is_some() || tl.auto_duration) && tl.times.as_deref().is_some_and(|ts| !ts.is_empty()) {
 		bail!("--duration and --times cannot be combined; pass one or the other");
 	}
 	if let Some(ts) = &tl.times {
+		if tl.every_frame && ts.len() > MAX_TIMELINE_FRAMES {
+			bail!("--every-frame accepts at most {MAX_TIMELINE_FRAMES} moments");
+		}
 		if ts.is_empty() || ts.iter().any(|t| !t.is_finite() || *t < 0.0) {
 			bail!("--times must be a non-empty list of finite non-negative seconds");
 		}
@@ -514,6 +523,9 @@ pub fn run(
 	let mut owned_playback = playback.cloned().unwrap_or_default();
 	let natural_info = owned_playback.natural_end_info(document);
 	let (times, start, duration, fps_opt) = sample_times_with_info(tl, &natural_info);
+	if tl.every_frame {
+		owned_playback.supply_frames(&times);
+	}
 	let prewarm = if owned_playback.prewarm.is_finite() { round6(f64::from(owned_playback.prewarm.max(0.0))) } else { 0.0 };
 	let duration_source = if tl.times.as_deref().is_some_and(|ts| !ts.is_empty()) {
 		DurationSource {
@@ -1420,7 +1432,7 @@ mod tests {
 		let cf0 = look_at_cframe(Vec3::new(0.0, 8.0, 22.0), Vec3::new(0.0, 2.0, 0.0));
 		let cf1 = look_at_cframe(Vec3::new(5.0, 10.0, 18.0), Vec3::new(0.0, 2.0, 0.0));
 		let track = vec![CameraKey { at: 0.0, cframe: cf0, fov: 70.0 }, CameraKey { at: 0.3, cframe: cf1, fov: 70.0 }];
-		let tl_opts = TimelineOptions { start: 0.0, duration: Some(0.6), auto_duration: false, fps: 10.0, times: None, camera_track: Some(track.clone()), keep_default_camera: false, all_emitters_running: false };
+		let tl_opts = TimelineOptions { start: 0.0, duration: Some(0.6), auto_duration: false, fps: 10.0, times: None, every_frame: false, camera_track: Some(track.clone()), keep_default_camera: false, all_emitters_running: false };
 		let cost_opts = CostOptions { attribute: true, pixels: true, preset: Some("phone".into()), no_images: true, ..Default::default() };
 		let views = vec![NamedView { name: "render".into(), view: crate::render::ViewRequest { width: 2532, height: 1170, ..Default::default() } }];
 
@@ -1500,7 +1512,7 @@ mod tests {
 		let renderer = make_test_renderer(&temp.join("cache"));
 		let (mut doc, playback) = build_dynamic_scene();
 
-		let tl_opts = TimelineOptions { start: 0.0, duration: Some(0.3), auto_duration: false, fps: 10.0, times: None, camera_track: None, keep_default_camera: false, all_emitters_running: false };
+		let tl_opts = TimelineOptions { start: 0.0, duration: Some(0.3), auto_duration: false, fps: 10.0, times: None, every_frame: false, camera_track: None, keep_default_camera: false, all_emitters_running: false };
 		let views = vec![NamedView {
 			name: "render".into(),
 			view: crate::render::ViewRequest {
@@ -1582,7 +1594,7 @@ mod tests {
 		// Default: emitters out of the camera's view stand still; BehindStream starts from 0 at t=2.0.
 		let out_default = temp.join("default");
 		std::fs::create_dir_all(&out_default).unwrap();
-		let tl_default = TimelineOptions { start: 0.0, duration: Some(3.2), auto_duration: false, fps: 10.0, times: None, camera_track: Some(track.clone()), keep_default_camera: false, all_emitters_running: false };
+		let tl_default = TimelineOptions { start: 0.0, duration: Some(3.2), auto_duration: false, fps: 10.0, times: None, every_frame: false, camera_track: Some(track.clone()), keep_default_camera: false, all_emitters_running: false };
 		run(&renderer, &mut doc, None, &cost_opts, &tl_default, &views, None, None, &out_default, None, "offscreen.rbxmx", false, &|_| Ok(())).unwrap();
 		let j_def: serde_json::Value = serde_json::from_slice(&std::fs::read(out_default.join("timeline.json")).unwrap()).unwrap();
 		let t_def = std::fs::read_to_string(out_default.join("analysis.txt")).unwrap();
@@ -1640,6 +1652,7 @@ mod tests {
 			auto_duration: false,
 			fps: 10.0,
 			times: Some(vec![10.0, 10.5, 11.0, 11.5, 12.0, 12.5]),
+			every_frame: false,
 			camera_track: Some(stream_track),
 			keep_default_camera: false,
 			all_emitters_running: false,
@@ -1731,7 +1744,7 @@ mod tests {
 		// 1) --duration auto on endless + burst: reaches steady state, separates climb vs steady (~30 particles headline).
 		let out_auto = temp.join("auto");
 		std::fs::create_dir_all(&out_auto).unwrap();
-		let tl_auto = TimelineOptions { start: 0.0, duration: None, auto_duration: true, fps: 10.0, times: None, camera_track: None, keep_default_camera: false, all_emitters_running: false };
+		let tl_auto = TimelineOptions { start: 0.0, duration: None, auto_duration: true, fps: 10.0, times: None, every_frame: false, camera_track: None, keep_default_camera: false, all_emitters_running: false };
 		run(&renderer, &mut doc, Some(&pb_with_burst), &cost_opts, &tl_auto, &views, None, None, &out_auto, None, "looping.rbxmx", false, &|_| Ok(())).unwrap();
 		let j_auto: serde_json::Value = serde_json::from_slice(&std::fs::read(out_auto.join("timeline.json")).unwrap()).unwrap();
 		let t_auto = std::fs::read_to_string(out_auto.join("analysis.txt")).unwrap();
@@ -1754,7 +1767,7 @@ mod tests {
 		// 2) Short explicit --duration 1.0 (last sample t=0.9 < 1.5): steady state NOT reached + clear WARNING line.
 		let out_short = temp.join("short");
 		std::fs::create_dir_all(&out_short).unwrap();
-		let tl_short = TimelineOptions { start: 0.0, duration: Some(1.0), auto_duration: false, fps: 10.0, times: None, camera_track: None, keep_default_camera: false, all_emitters_running: false };
+		let tl_short = TimelineOptions { start: 0.0, duration: Some(1.0), auto_duration: false, fps: 10.0, times: None, every_frame: false, camera_track: None, keep_default_camera: false, all_emitters_running: false };
 		run(&renderer, &mut doc, None, &cost_opts, &tl_short, &views, None, None, &out_short, None, "looping.rbxmx", false, &|_| Ok(())).unwrap();
 		let j_short: serde_json::Value = serde_json::from_slice(&std::fs::read(out_short.join("timeline.json")).unwrap()).unwrap();
 		let t_short = std::fs::read_to_string(out_short.join("analysis.txt")).unwrap();
@@ -1770,7 +1783,7 @@ mod tests {
 		// 3) --start 1.5 --duration 1.0: skips climb completely, starts directly in steady state.
 		let out_start = temp.join("start_steady");
 		std::fs::create_dir_all(&out_start).unwrap();
-		let tl_start = TimelineOptions { start: 1.5, duration: Some(1.0), auto_duration: false, fps: 10.0, times: None, camera_track: None, keep_default_camera: false, all_emitters_running: false };
+		let tl_start = TimelineOptions { start: 1.5, duration: Some(1.0), auto_duration: false, fps: 10.0, times: None, every_frame: false, camera_track: None, keep_default_camera: false, all_emitters_running: false };
 		run(&renderer, &mut doc, None, &cost_opts, &tl_start, &views, None, None, &out_start, None, "looping.rbxmx", false, &|_| Ok(())).unwrap();
 		let j_start: serde_json::Value = serde_json::from_slice(&std::fs::read(out_start.join("timeline.json")).unwrap()).unwrap();
 		assert_eq!(j_start["looping"]["steadyStateReached"], true);
@@ -1822,7 +1835,7 @@ mod tests {
 				..Default::default()
 			},
 		}];
-		let tl_opts = TimelineOptions { start: 0.0, duration: None, auto_duration: true, fps: 10.0, times: None, camera_track: None, keep_default_camera: false, all_emitters_running: false };
+		let tl_opts = TimelineOptions { start: 0.0, duration: None, auto_duration: true, fps: 10.0, times: None, every_frame: false, camera_track: None, keep_default_camera: false, all_emitters_running: false };
 
 		// 1) Generous budget passes cleanly (over_budget == 0).
 		let out_pass = temp.join("pass");
@@ -1871,7 +1884,7 @@ mod tests {
 		// 4) Short duration before steady state labels budget mean check as climbMean.
 		let out_climb = temp.join("climb_mean");
 		std::fs::create_dir_all(&out_climb).unwrap();
-		let tl_short = TimelineOptions { start: 0.0, duration: Some(0.5), auto_duration: false, fps: 10.0, times: None, camera_track: None, keep_default_camera: false, all_emitters_running: false };
+		let tl_short = TimelineOptions { start: 0.0, duration: Some(0.5), auto_duration: false, fps: 10.0, times: None, every_frame: false, camera_track: None, keep_default_camera: false, all_emitters_running: false };
 		run(&renderer, &mut doc, None, &fail_opts, &tl_short, &views, None, None, &out_climb, None, "budget.rbxmx", false, &|_| Ok(())).unwrap();
 		let j_climb: serde_json::Value = serde_json::from_slice(&std::fs::read(out_climb.join("timeline.json")).unwrap()).unwrap();
 		let t_climb = std::fs::read_to_string(out_climb.join("analysis.txt")).unwrap();
@@ -1897,7 +1910,7 @@ mod tests {
 				..Default::default()
 			},
 		}];
-		let tl_opts = TimelineOptions { start: 0.0, duration: Some(0.5), auto_duration: false, fps: 10.0, times: None, camera_track: None, keep_default_camera: false, all_emitters_running: false };
+		let tl_opts = TimelineOptions { start: 0.0, duration: Some(0.5), auto_duration: false, fps: 10.0, times: None, every_frame: false, camera_track: None, keep_default_camera: false, all_emitters_running: false };
 
 		// --explain + --top honoured.
 		let out_a = temp.join("before");
@@ -1956,6 +1969,43 @@ mod tests {
 		let _ = std::fs::remove_dir_all(&temp);
 	}
 
+	/// Listing every frame must step the emitter just like supplying the same frames in the recording.
+	#[test]
+	fn every_frame_steps_rate_only_on_the_frames_given() {
+		let temp = std::env::temp_dir().join(format!("r-object-timeline-rate-{}", std::process::id()));
+		std::fs::create_dir_all(&temp).unwrap();
+		let renderer = make_test_renderer(&temp.join("cache"));
+		let mut model = ModelBuilder::new("Fx");
+		let anchor = model.part(&PartSpec { name: "Anchor".into(), transparency: 1.0, ..Default::default() });
+		model.child(
+			anchor,
+			InstanceBuilder::new("ParticleEmitter")
+				.with_name("Stream")
+				.with_property("Enabled", false)
+				.with_property("Rate", 40.0f32)
+				.with_property("Lifetime", NumberRange::new(20.0, 20.0))
+				.with_property("Speed", NumberRange::new(0.0, 0.0)),
+		);
+		let mut doc = model.into_document();
+		let enable = Action { at: 0.25, target: "Fx.Anchor.Stream".into(), enabled: Some(true), ..Default::default() };
+		let pb = Playback { actions: vec![enable], ..Default::default() };
+		let camera = CameraSpec::LookAt { eye: [0.0, 0.0, 30.0], target: [0.0; 3], fov: 70.0 };
+		let views = vec![NamedView { name: "render".into(), view: crate::render::ViewRequest { width: 1280, height: 720, camera, ..Default::default() } }];
+		let options = CostOptions { attribute: true, pixels: false, no_images: true, preset: Some("desktop".into()), ..Default::default() };
+		let times: Vec<_> = (0..=11).map(|i| i as f32 * 0.25).collect();
+		let mut particles = |every_frame, recorded| {
+			let pb = Playback { frames: if recorded { Some(times.clone()) } else { None }, ..pb.clone() };
+			let timeline = TimelineOptions { times: Some(times.clone()), every_frame, ..Default::default() };
+			run(&renderer, &mut doc, Some(&pb), &options, &timeline, &views, None, None, &temp, None, "test.rbxm", false, &|_| Ok(())).unwrap();
+			let told: serde_json::Value = serde_json::from_slice(&std::fs::read(temp.join("timeline.json")).unwrap()).unwrap();
+			told["frames"].as_array().unwrap().iter().map(|frame| frame["particles"].as_u64().unwrap()).collect::<Vec<_>>()
+		};
+		let drawn = particles(true, false);
+		assert_eq!(drawn, particles(false, true));
+		assert!(drawn[11] > 0 && particles(false, false)[11] > drawn[11], "ordinary samples keep the intervening 60 Hz updates");
+		let _ = std::fs::remove_dir_all(&temp);
+	}
+
 	#[test]
 	fn timeline_summary_figures_match_exact_formulas_in_json_and_text() {
 		// Part A: closed-form check of every MetricSummary field for uniform dt, explicit times, tie-breaking, and >100-frame top1PctMean.
@@ -2008,7 +2058,7 @@ mod tests {
 				..Default::default()
 			},
 		}];
-		let tl_opts = TimelineOptions { start: 0.0, duration: Some(0.6), auto_duration: false, fps: 10.0, times: None, camera_track: None, keep_default_camera: false, all_emitters_running: false };
+		let tl_opts = TimelineOptions { start: 0.0, duration: Some(0.6), auto_duration: false, fps: 10.0, times: None, every_frame: false, camera_track: None, keep_default_camera: false, all_emitters_running: false };
 		let cost_opts = CostOptions { attribute: true, pixels: true, preset: Some("phone".into()), no_images: true, ..Default::default() };
 		let out = temp.join("out");
 		std::fs::create_dir_all(&out).unwrap();
@@ -2150,6 +2200,12 @@ mod tests {
 	#[test]
 	fn timeline_refuses_out_of_order_times_and_names_missing_textures() {
 		let base = CostOptions::default();
+		let mut recorded = TimelineOptions { every_frame: true, ..Default::default() };
+		assert!(validate_options(&base, &recorded, 1).unwrap_err().to_string().contains("requires --times"));
+		recorded.times = Some(vec![0.0; MAX_TIMELINE_FRAMES + 1]);
+		assert!(validate_options(&base, &recorded, 1).unwrap_err().to_string().contains("at most"));
+		recorded.times = Some(vec![0.0; MAX_TIMELINE_FRAMES]);
+		assert!(validate_options(&base, &recorded, 1).is_ok());
 		let bad = TimelineOptions { times: Some(vec![2.0, 0.5, 1.0]), ..Default::default() };
 		let err = validate_options(&base, &bad, 1).expect_err("out-of-order --times must be refused");
 		assert!(err.to_string().contains("non-decreasing order"), "got: {err}");

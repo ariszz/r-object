@@ -3378,6 +3378,21 @@
 		assert!(total_substeps > 0 && total_substeps < 200, "disabled spans must be fast-skipped (got {total_substeps} substeps)");
 	}
 
+	#[test]
+	fn a_window_of_drawn_frames_keeps_the_past_and_defers_to_a_recording() {
+		let mut playback = Playback { prewarm: 0.1, ..Default::default() };
+		playback.supply_frames(&[0.03333, 0.03333, 0.2]);
+		let expected = [0.0f32, 1.0 / 60.0, 0.03333, 0.2];
+		assert_eq!(playback.frames.as_deref(), Some(expected.as_slice()));
+		let warmed = frame_times(playback.frames.as_deref(), 0.2, playback.prewarm);
+		assert_eq!(warmed[0], -0.1);
+		assert_eq!(&warmed[6..], &expected);
+		assert_eq!(update_before(playback.frames.as_deref(), 0.1), 0.03333);
+		assert_eq!(quantize(&warmed, 0.1), 0.2);
+		playback.supply_frames(&[0.0, 0.1]);
+		assert_eq!(playback.frames.as_deref(), Some(expected.as_slice()));
+	}
+
 	/// `frame_times` sorts unsorted user-provided `Playback::frames` and drops non-finite values so
 	/// downstream binary searches (`quantize`, `partition_point`) never see unsorted timestamps.
 	#[test]

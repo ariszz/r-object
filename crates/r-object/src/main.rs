@@ -275,6 +275,9 @@ struct CostArgs {
 	/// writes timeline.json and analysis.txt
 	#[arg(long, value_name = "T1,T2,...|FILE")]
 	times: Option<String>,
+	/// Use the moments of --times as world updates when the playback gives no frames of its own
+	#[arg(long, requires = "times")]
+	every_frame: bool,
 	/// With --duration or --times: moving camera track JSON (list of {"at", "cframe", "fov"} keys)
 	#[arg(long, value_name = "FILE")]
 	camera_track: Option<PathBuf>,
@@ -2071,6 +2074,7 @@ fn cost(mut args: CostArgs) -> Result<()> {
 			auto_duration,
 			fps,
 			times,
+			every_frame: args.every_frame,
 			camera_track,
 			keep_default_camera: args.keep_default_camera,
 			all_emitters_running: args.all_emitters_running,
@@ -2689,6 +2693,9 @@ mod tests {
 
 	#[test]
 	fn cost_timeline_cli_flag_validation_honours_or_refuses_every_flag() {
+		assert!(parse_cost(&["--times", "0,0.2", "--every-frame"]).every_frame);
+		assert!(!parse_cost(&["--times", "0,0.2"]).every_frame);
+		assert!(Cli::try_parse_from(["r-object", "cost", "fx.rbxmx", "--every-frame"]).is_err());
 		// Supported timeline flags pass validation.
 		for ok in [
 			&["--duration", "1"][..],
