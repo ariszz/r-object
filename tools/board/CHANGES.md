@@ -2,6 +2,21 @@
 
 Changes to how the scene board is recorded and judged, newest first. Each entry gives the scores before and after.
 
+## 2026-12-26: 38 scenes of materials under Soft lighting
+
+The board grows by 38 scenes, from 3,957 to 3,995. None of the 38 matches yet, so the share goes from 21.78 % to 21.58 % with the same 862 matches. 862 match,
+2,661 differ, 472 not measured. No other scene moves: it is the same r-object (f441afcc), and the rules and limits are the same.
+
+- **What they are:** one 3-stud block of a material on a SmoothPlastic floor, as in the materials group. 23 have LightingStyle Soft and the 2022 textures, 12 have
+  Soft and the older textures (Use2022Materials off), and 3 are Basalt, CrackedLava and Glacier with the older textures under the board's usual light. None
+  repeats a scene the board had.
+- **How they were recorded:** each scene in two sessions of one simulator build, the block made anew 12 times in each, so its texture's place varies. The
+  recordings also serve r-object's documentation tests.
+- **What fails.** On the material itself 33 of the 38 fit Roblox's recordings. The other five are DiamondPlate-soft (its brightness or colour) and, with the older
+  textures, Basalt-old-set, Basalt-soft-old-set, Concrete-soft-old-set and Slate-soft-old-set (their detail). All 38 miss on the floor beside the block: the soft
+  shading next to it and the edge of its shadow are off, most by 1 to 3 levels of 255 and none by more than 7, on 0.3 % of the picture. The materials scenes with
+  the same block under the usual light miss there too.
+
 ## 2026-12-26: drawn again on r-object f441afcc
 
 757 match, 2,739 differ, 461 not measured → 862 match, 2,623 differ, 472 not measured. The share goes from 19.13 % to 21.78 % (862 of 3,957).
