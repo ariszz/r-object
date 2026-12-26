@@ -20,18 +20,18 @@ Studio 0.751.0.7511605, unmodified, a new empty place, graphics quality level 21
 r-object at the same size and camera, `--set Lighting.LightingStyle=1 --set Lighting.PrioritizeLightingQuality=true`, with r-engine at 75df4382:
 
 - `*-main.png`: main at a576b222
-- `*-this-change.png`: with the change
+- `*-this-change.png`: with the change, in a build that has seven other changes merged in, each a PR of its own
 
 Pixels more than 60 of 255 away from Studio's:
 
 | scene | main | this change | Studio's two sessions |
 | --- | --- | --- | --- |
-| `types` | 9,032 | 58 | 0 |
-| `types-far` | 9,042 | 72 |  |
-| `scales` | 23,342 | 10 | 0 |
-| `looks` | 8,948 | 7,990 | 3,215 |
-| `cylinder` | 4,046 | 52 | 0 |
+| `types` | 9,032 | 53 | 0 |
+| `types-far` | 9,042 | 68 |  |
+| `scales` | 23,342 | 8 | 0 |
+| `looks` | 8,948 | 7,720 | 3,215 |
+| `cylinder` | 4,046 | 46 | 0 |
 
-In `looks` most of it is the placement of the organic materials, which changes between two sessions of Studio too. One material gets worse there: `CorrodedMetal` at `Reflectance` 0.5 goes from about 3,800 such pixels to 5,400. r-object draws that as a mirror, on a plain part as well, and these shapes now do the same. `variant.luau` has no pictures of r-object: a script may not set a `MaterialVariant`'s maps there.
+In `looks` most of it is the placement of the organic materials, which changes between two sessions of Studio too. One material gets worse there: `CorrodedMetal` at `Reflectance` 0.5 goes from about 3,800 such pixels to 5,800. r-object draws that as a mirror, on a plain part as well, and these shapes now do the same. `variant.luau` has no pictures of r-object: a script may not set a `MaterialVariant`'s maps there.
 
 The pictures are cropped to the scene.

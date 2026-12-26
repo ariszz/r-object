@@ -18,17 +18,17 @@ Studio 0.751.0.7511605, unmodified, a new empty place, graphics quality level 21
 r-object with the same camera, at 3418 x 1546 and scaled down (bilinear) to the captures' 2734 x 1236, `--set Lighting.LightingStyle=1 --set Lighting.PrioritizeLightingQuality=true`, with r-engine at 75df4382:
 
 - `*-main.png`: main at a576b222
-- `*-this-change.png`: with the change
+- `*-this-change.png`: with the change, in a build that has seven other changes merged in, each a PR of its own
 
 Pixels of Studio's picture (Edit mode, take 1; for `cards-far` the client's) that are more than 60 of 255 away, in at least one channel, from every pixel of r-object's within 2 px of them:
 
 | scene | main | this change |
 | --- | --- | --- |
-| `cards` | 150,742 | 5,936 |
-| `edges` | 189,111 | 19,685 |
-| `columns` | 146,527 | 1,542 |
-| `cards-far` | 150,828 | 5,687 |
-| `vertex-alpha` | 236,487 | 72,508 |
+| `cards` | 150,742 | 5,296 |
+| `edges` | 189,111 | 19,656 |
+| `columns` | 146,527 | 1,564 |
+| `cards-far` | 150,828 | 5,025 |
+| `vertex-alpha` | 236,487 | 72,512 |
 
 The screen's scale is 1.25 here: Studio draws its view at 3418 x 1546, and the capture is that picture scaled down. The renders were made the same way.
 
