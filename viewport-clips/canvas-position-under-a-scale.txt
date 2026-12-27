@@ -1,0 +1,17 @@
+Studio 0.751.0.7511605, a new empty place, a screen scale of 1.25. Edit mode and a play test's client print the same:
+
+UIScale 1, a ViewportFrame of 300 in a ScrollingFrame of 200, CanvasPosition set to 0: reads 0, moves the frame by 0, canvas 310, window 188 x 200
+UIScale 1, a ViewportFrame of 300 in a ScrollingFrame of 200, CanvasPosition set to 40: reads 40, moves the frame by -40, canvas 310, window 188 x 200
+UIScale 1, a ViewportFrame of 190 in a ScrollingFrame of 200, CanvasPosition set to 0: reads 0, moves the frame by 0, canvas 200, window 200 x 200
+UIScale 1, a ViewportFrame of 191 in a ScrollingFrame of 200, CanvasPosition set to 0: reads 0, moves the frame by 0, canvas 201, window 188 x 200
+UIScale 1, a ViewportFrame of 191 in a ScrollingFrame of 200, CanvasPosition set to 40: reads 1, moves the frame by -0.800003, canvas 201, window 188 x 200
+UIScale 0.5, a ViewportFrame of 300 in a ScrollingFrame of 200, CanvasPosition set to 0: reads 0, moves the frame by 0, canvas 155, window 94 x 100
+UIScale 0.5, a ViewportFrame of 300 in a ScrollingFrame of 200, CanvasPosition set to 40: reads 40, moves the frame by -40, canvas 155, window 94 x 100
+UIScale 0.5, a ViewportFrame of 190 in a ScrollingFrame of 200, CanvasPosition set to 0: reads 0, moves the frame by 0, canvas 100, window 100 x 100
+UIScale 0.5, a ViewportFrame of 191 in a ScrollingFrame of 200, CanvasPosition set to 0: reads 0, moves the frame by 0, canvas 100.5, window 94 x 100
+UIScale 0.5, a ViewportFrame of 191 in a ScrollingFrame of 200, CanvasPosition set to 40: reads 0.5, moves the frame by -0.800003, canvas 100.5, window 94 x 100
+UIScale 2, a ViewportFrame of 300 in a ScrollingFrame of 200, CanvasPosition set to 0: reads 0, moves the frame by 0, canvas 620, window 376 x 400
+UIScale 2, a ViewportFrame of 300 in a ScrollingFrame of 200, CanvasPosition set to 40: reads 40, moves the frame by -40, canvas 620, window 376 x 400
+UIScale 2, a ViewportFrame of 190 in a ScrollingFrame of 200, CanvasPosition set to 0: reads 0, moves the frame by 0, canvas 400, window 400 x 400
+UIScale 2, a ViewportFrame of 191 in a ScrollingFrame of 200, CanvasPosition set to 0: reads 0, moves the frame by 0, canvas 402, window 376 x 400
+UIScale 2, a ViewportFrame of 191 in a ScrollingFrame of 200, CanvasPosition set to 40: reads 2, moves the frame by -2.39999, canvas 402, window 376 x 400
