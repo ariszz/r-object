@@ -1,0 +1,5 @@
+{
+ "what": "seconds on the scene's clock (the sum of RenderStepped's steps) at which each row's particles were sent, and at which everything stood still",
+ "studio-1": { "sent": { "0": 0, "4": 4.00015, "6": 6.00395, "7": 7.00639 }, "end": 8.00672, "frames": 392 },
+ "studio-2": { "sent": { "0": 0, "4": 4.00173, "6": 6.00690, "7": 7.00318 }, "end": 7.99978, "frames": 891 }
+}
