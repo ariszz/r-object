@@ -1,0 +1,29 @@
+{
+	"name": "ViewportViews",
+	"tree": {
+		"$className": "DataModel",
+		"ReplicatedStorage": {
+			"$className": "ReplicatedStorage",
+			"View": { "$path": "View.luau" },
+			"FromFile": {
+				"$className": "Folder",
+				"Camera only": {
+					"$className": "ViewportFrame",
+					"$attributes": { "Rojo_Target_CurrentCamera": "a" },
+					"Camera": { "$className": "Camera", "$id": "a", "$properties": { "FieldOfView": 40 } }
+				},
+				"Camera and view": {
+					"$className": "ViewportFrame",
+					"$properties": { "CameraFieldOfView": 0.5 },
+					"$attributes": { "Rojo_Target_CurrentCamera": "b" },
+					"Camera": { "$className": "Camera", "$id": "b", "$properties": { "FieldOfView": 40 } }
+				}
+			}
+		},
+		"ServerScriptService": { "$className": "ServerScriptService", "Server": { "$path": "server.server.luau" } },
+		"StarterPlayer": {
+			"$className": "StarterPlayer",
+			"StarterPlayerScripts": { "$className": "StarterPlayerScripts", "Client": { "$path": "client.client.luau" } }
+		}
+	}
+}

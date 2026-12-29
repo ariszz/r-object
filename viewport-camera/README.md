@@ -40,3 +40,27 @@ Which cameras a frame goes on following (`followed.luau`, Studio's Edit mode, tw
 | the `CurrentCamera` of two frames | (3, 3, 3) in both | 50 degrees |
 | another camera, at (6, 8, 16) with 60, given in its place before the write | (6, 8, 16) | 60 degrees |
 | destroyed, then `CurrentCamera` set to nil | identity | 70 degrees |
+
+## A view that both sides write
+
+`both-sides/` (Rojo builds the place), a play test's server and client, two sessions. The server gives each frame a camera at (0, 0, 12) with a `FieldOfView` of 40. A client's script then gives its copy a camera of its own at (1, 2, 3) with 60, and after that the server writes:
+
+| the server writes | `CameraCFrame` on the client | `CameraFieldOfView` there |
+| --- | --- | --- |
+| its camera's `CFrame`, (6, 8, 16) | (6, 8, 16) | 60 degrees |
+| its camera's `FieldOfView`, 50 | (1, 2, 3) | 50 degrees |
+| both | (6, 8, 16) | 50 degrees |
+| `CurrentCamera`, another at (6, 8, 16) with 40 | (6, 8, 16) | 60 degrees |
+| `CurrentCamera`, another at (0, 0, 12) with 50 | (1, 2, 3) | 50 degrees |
+| `CurrentCamera`, another with the same view | (1, 2, 3) | 60 degrees |
+| the same `CFrame` again | (1, 2, 3) | 60 degrees |
+| `CurrentCamera`, nil | identity | 70 degrees |
+| its camera's `CFrame`, then the client's camera moves to (9, 9, 9) | (9, 9, 9) | 60 degrees |
+| the frame's `Parent`, `ServerStorage` and back, its camera left alone | (0, 0, 12) | 40 degrees |
+| the same, its camera moved to (6, 8, 16) meanwhile | (6, 8, 16) | 40 degrees |
+
+`Changed` on the client's frames names `Parent` for the last two and nothing else.
+
+A `FieldOfView` of 40.4 and one of 40.40000534057617 both read 40.400001525878906. The frame takes 0.70511305 and 0.7051131 radians, and the second write fires `Changed` for `FieldOfView`, `DiagonalFieldOfView` and `MaxAxisFieldOfView` again (`angle.luau`).
+
+`rojo build` 7.8.0 writes a `Rojo_Target_CurrentCamera` attribute's reference to the place as `CurrentCamera`. Studio reads it as nil, in Edit mode and on a play test's server and client, and the frame keeps the view of the file (`FromFile`).
