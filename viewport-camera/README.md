@@ -64,3 +64,35 @@ Which cameras a frame goes on following (`followed.luau`, Studio's Edit mode, tw
 A `FieldOfView` of 40.4 and one of 40.40000534057617 both read 40.400001525878906. The frame takes 0.70511305 and 0.7051131 radians, and the second write fires `Changed` for `FieldOfView`, `DiagonalFieldOfView` and `MaxAxisFieldOfView` again (`angle.luau`).
 
 `rojo build` 7.8.0 writes a `Rojo_Target_CurrentCamera` attribute's reference to the place as `CurrentCamera`. Studio reads it as nil, in Edit mode and on a play test's server and client, and the frame keeps the view of the file (`FromFile`).
+
+## What of a client's own camera changes the view
+
+`client-changes/` (Rojo builds the place), a play test's server and client, two sessions. The frames start as above. The server then moves its camera to (6, 8, 16) and gives it a `FieldOfView` of 50, so the client's frame has that view. After that a script on the client changes something of its own camera, which is still at (1, 2, 3) with 60 (`read.luau` reads the views from a plugin's thread between the steps):
+
+| the client's script | `CameraCFrame` on the client | `CameraFieldOfView` there |
+| --- | --- | --- |
+| writes nothing | (6, 8, 16) | 50 degrees |
+| `FieldOfView`, 30, or `MaxAxisFieldOfView`, 30 | (1, 2, 3) | 30 degrees |
+| `CFrame`, (9, 9, 9) | (9, 9, 9) | 60 degrees |
+| `Focus`, `Name`, `CameraType`, `CameraSubject`, `HeadScale` or `Archivable` | (1, 2, 3) | 60 degrees |
+| `Parent` nil, or `Destroy` | (1, 2, 3) | 60 degrees |
+| an attribute or a tag | (1, 2, 3) | 60 degrees |
+| the `CFrame`, `FieldOfView`, `Focus`, `Parent` or `CurrentCamera` it has already | (6, 8, 16) | 50 degrees |
+| a child in the camera, another `Parent` for the camera's folder, the frame's `Size` | (6, 8, 16) | 50 degrees |
+
+Where the server only moves its camera, a `FieldOfView` of 30 written on the client brings back the client's `CFrame` too: (1, 2, 3), 30 degrees. The other way round, a server's `FieldOfView` and then a client's `CFrame`, both are the client's again: (9, 9, 9), 60 degrees.
+
+## What a camera's change costs with many frames
+
+`client-changes/cost.luau`, required on a play test's client and on its server: microseconds a write, the middle one of nine runs, two sessions each. The camera and the frames are in no parent.
+
+| frames that look through the camera | `CFrame` | `FieldOfView` | `Focus` |
+| --- | --- | --- | --- |
+| 0 | 0.24, 0.26 / 0.31, 0.29 | 0.31, 0.36 / 0.32, 0.28 | 0.22, 0.19 / 0.23, 0.22 |
+| 1 | 0.38, 0.36 / 0.49, 0.41 | 0.52, 0.47 / 0.69, 0.47 | 0.23, 0.31 / 0.30, 0.28 |
+| 10 | 1.03, 1.29 / 1.08, 1.09 | 1.31, 1.33 / 1.30, 1.62 | 0.32, 0.37 / 0.39, 0.39 |
+| 100 | 7.5, 8.5 / 8.7, 8.7 | 8.0, 9.8 / 10.3, 11.1 | 1.3, 1.4 / 1.7, 1.8 |
+| 1,000 | 72, 81 / 80, 81 | 86, 88 / 84, 89 | 14, 13 / 12, 14 |
+| 10,000 | 2,174, 1,704 / 1,754, 1,739 | 2,078, 1,920 / 1,923, 1,955 | 148, 142 / 142, 178 |
+
+Client's two sessions / server's two.
