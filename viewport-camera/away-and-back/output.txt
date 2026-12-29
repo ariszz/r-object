@@ -1,0 +1,85 @@
+Studio 0.751.0.7511605, a play test's client (a LocalScript, identity 2), Workspace.SignalBehavior Deferred
+
+the client's own given:
+  a no camera, back: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803
+  b no camera, moved inside: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803
+  c no camera, stays: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803
+  d no camera on either side, back: CurrentCamera nil, view (0, 0, 0), 70.0000 degrees, 1.2217305899
+  e camera taken away before, back: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803
+  f server camera, back: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803
+  g camera given while away: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803
+  h camera given and taken while away: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803
+  i server camera, client's nil, back: CurrentCamera nil, view (0, 0, 12), 40.0000 degrees, 0.6981317401
+  p back: Transparency 0.5, Size 3, 3, 3, CanCollide false, attribute 1
+  p back, a Frame: BackgroundTransparency 0.5, Visible false, attribute 1
+  q stays: Transparency 0.5, Size 3, 3, 3, CanCollide false, attribute 1
+  q stays, a Frame: BackgroundTransparency 0.5, Visible false, attribute 1
+  Changed: a no camera, back, Parent
+  Changed: d no camera on either side, back, Parent
+  Changed: e camera taken away before, back, Parent
+  Changed: f server camera, back, Parent
+  Changed: g camera given while away, Parent
+  Changed: h camera given and taken while away, Parent
+  Changed: i server camera, client's nil, back, Parent
+  Changed: p back, Parent
+  Changed: p back, a Frame, Parent
+  Changed: b no camera, moved inside, Parent
+away:
+  a no camera, back: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803 (its Parent nil here)
+  b no camera, moved inside: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803
+  c no camera, stays: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803
+  d no camera on either side, back: CurrentCamera nil, view (0, 0, 0), 70.0000 degrees, 1.2217305899 (its Parent nil here)
+  e camera taken away before, back: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803 (its Parent nil here)
+  f server camera, back: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803 (its Parent nil here)
+  g camera given while away: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803 (its Parent nil here)
+  h camera given and taken while away: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803 (its Parent nil here)
+  i server camera, client's nil, back: CurrentCamera nil, view (0, 0, 12), 40.0000 degrees, 0.6981317401 (its Parent nil here)
+  p back: Transparency 0.5, Size 3, 3, 3, CanCollide false, attribute 1 (its Parent nil here)
+  p back, a Frame: BackgroundTransparency 0.5, Visible false, attribute 1 (its Parent nil here)
+  q stays: Transparency 0.5, Size 3, 3, 3, CanCollide false, attribute 1
+  q stays, a Frame: BackgroundTransparency 0.5, Visible false, attribute 1
+  Changed: a no camera, back, Parent
+  Changed: d no camera on either side, back, Parent
+  Changed: e camera taken away before, back, Parent
+  Changed: f server camera, back, Parent
+  Changed: g camera given while away, Parent
+  Changed: h camera given and taken while away, Parent
+  Changed: i server camera, client's nil, back, Parent
+  Changed: p back, CanCollide
+  Changed: p back, Transparency
+  Changed: p back, Size
+  Changed: p back, AssemblyMass
+  Changed: p back, Mass
+  Changed: p back, Parent
+  Changed: p back, a Frame, BackgroundTransparency
+  Changed: p back, a Frame, Visible
+  Changed: p back, a Frame, Parent
+  Changed: b no camera, moved inside, Parent
+back:
+  a no camera, back: CurrentCamera client's, view (0, 0, 0), 70.0000 degrees, 1.2217305899
+  b no camera, moved inside: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803
+  c no camera, stays: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803
+  d no camera on either side, back: CurrentCamera nil, view (0, 0, 0), 70.0000 degrees, 1.2217305899
+  e camera taken away before, back: CurrentCamera client's, view (0, 0, 0), 70.0000 degrees, 1.2217305899
+  f server camera, back: CurrentCamera client's, view (0, 0, 12), 40.0000 degrees, 0.6981317401
+  g camera given while away: CurrentCamera client's, view (0, 0, 12), 40.0000 degrees, 0.6981317401
+  h camera given and taken while away: CurrentCamera client's, view (0, 0, 0), 70.0000 degrees, 1.2217305899
+  i server camera, client's nil, back: CurrentCamera nil, view (0, 0, 12), 40.0000 degrees, 0.6981317401
+  p back: Transparency 0, Size 4, 1.2000000476837158, 2, CanCollide true, attribute nil
+  p back, a Frame: BackgroundTransparency 0, Visible true, attribute nil
+  q stays: Transparency 0.5, Size 3, 3, 3, CanCollide false, attribute 1
+  q stays, a Frame: BackgroundTransparency 0.5, Visible false, attribute 1
+the client's own camera written, 30 degrees:
+  a no camera, back: CurrentCamera client's, view (1, 2, 3), 30.0000 degrees, 0.5235987902
+  b no camera, moved inside: CurrentCamera client's, view (1, 2, 3), 30.0000 degrees, 0.5235987902
+  c no camera, stays: CurrentCamera client's, view (1, 2, 3), 30.0000 degrees, 0.5235987902
+  d no camera on either side, back: CurrentCamera nil, view (0, 0, 0), 70.0000 degrees, 1.2217305899
+  e camera taken away before, back: CurrentCamera client's, view (1, 2, 3), 30.0000 degrees, 0.5235987902
+  f server camera, back: CurrentCamera client's, view (1, 2, 3), 30.0000 degrees, 0.5235987902
+  g camera given while away: CurrentCamera client's, view (1, 2, 3), 30.0000 degrees, 0.5235987902
+  h camera given and taken while away: CurrentCamera client's, view (1, 2, 3), 30.0000 degrees, 0.5235987902
+  i server camera, client's nil, back: CurrentCamera nil, view (0, 0, 12), 40.0000 degrees, 0.6981317401
+  p back: Transparency 0, Size 4, 1.2000000476837158, 2, CanCollide true, attribute nil
+  p back, a Frame: BackgroundTransparency 0, Visible true, attribute nil
+  q stays: Transparency 0.5, Size 3, 3, 3, CanCollide false, attribute 1
+  q stays, a Frame: BackgroundTransparency 0.5, Visible false, attribute 1

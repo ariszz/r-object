@@ -1,0 +1,45 @@
+Studio 0.751.0.7511605, a play test's client (a LocalScript, identity 2), Workspace.SignalBehavior Deferred
+
+arrived, the server's camera (0, 0, 12), 40 degrees:
+  1 CFrame: CurrentCamera nil, view (0, 0, 12), 40.0000 degrees, 0.6981317401; Changed: none; none
+  2 FieldOfView: CurrentCamera nil, view (0, 0, 12), 40.0000 degrees, 0.6981317401; Changed: none; none
+  3 both: CurrentCamera nil, view (0, 0, 12), 40.0000 degrees, 0.6981317401; Changed: none; none
+  4 same values: CurrentCamera nil, view (0, 0, 12), 40.0000 degrees, 0.6981317401; Changed: none; none
+  5 another camera: CurrentCamera nil, view (0, 0, 12), 40.0000 degrees, 0.6981317401; Changed: none; none
+  6 nil: CurrentCamera nil, view (0, 0, 12), 40.0000 degrees, 0.6981317401; Changed: none; none
+  7 nothing: CurrentCamera nil, view (0, 0, 12), 40.0000 degrees, 0.6981317401; Changed: none; none
+the client's own camera given, (1, 2, 3), 60 degrees:
+  1 CFrame: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803; Changed: Frame.CurrentCamera; none
+  2 FieldOfView: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803; Changed: Frame.CurrentCamera; none
+  3 both: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803; Changed: Frame.CurrentCamera; none
+  4 same values: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803; Changed: Frame.CurrentCamera; none
+  5 another camera: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803; Changed: Frame.CurrentCamera; none
+  6 nil: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803; Changed: Frame.CurrentCamera; none
+  7 nothing: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803; Changed: Frame.CurrentCamera; none
+the server's camera written:
+  1 CFrame: CurrentCamera client's, view (6, 8, 16), 60.0000 degrees, 1.0471975803; Changed: none; none
+  2 FieldOfView: CurrentCamera client's, view (1, 2, 3), 50.0000 degrees, 0.8726646304; Changed: none; none
+  3 both: CurrentCamera client's, view (6, 8, 16), 50.0000 degrees, 0.8726646304; Changed: none; none
+  4 same values: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803; Changed: none; none
+  5 another camera: CurrentCamera client's, view (6, 8, 16), 50.0000 degrees, 0.8726646304; Changed: none; none
+  6 nil: CurrentCamera client's, view (0, 0, 0), 70.0000 degrees, 1.2217305899; Changed: none; none
+  7 nothing: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803; Changed: none; none
+the client writes 1 CFrame's own camera: FieldOfView = 30
+the client writes 2 FieldOfView's own camera: CFrame = (9, 9, 9)
+the client writes 3 both's own camera: Focus = (0, 0, 1)
+the client writes 4 same values's own camera: FieldOfView = 60 again
+the client writes 5 another camera's own camera: FieldOfView = 30
+the client writes 6 nil's own camera: CFrame = (9, 9, 9)
+the client writes 7 nothing's own camera: nothing
+the client's own camera written:
+  1 CFrame: CurrentCamera client's, view (1, 2, 3), 30.0000 degrees, 0.5235987902; Changed: none; Camera.FieldOfView, Camera.DiagonalFieldOfView, Camera.MaxAxisFieldOfView
+  2 FieldOfView: CurrentCamera client's, view (9, 9, 9), 60.0000 degrees, 1.0471975803; Changed: none; Camera.CFrame, Camera.CoordinateFrame
+  3 both: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803; Changed: none; Camera.Focus
+  4 same values: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803; Changed: none; none
+  5 another camera: CurrentCamera client's, view (1, 2, 3), 30.0000 degrees, 0.5235987902; Changed: none; Camera.FieldOfView, Camera.DiagonalFieldOfView, Camera.MaxAxisFieldOfView
+  6 nil: CurrentCamera client's, view (9, 9, 9), 60.0000 degrees, 1.0471975803; Changed: none; Camera.CFrame, Camera.CoordinateFrame
+  7 nothing: CurrentCamera client's, view (1, 2, 3), 60.0000 degrees, 1.0471975803; Changed: none; none
+two close angles, written one after the other to a camera of the client's:
+  FieldOfView = 40.4: reads 40.400001525878906, view (0, 20, 20), 40.4000 degrees, 0.7051130533; Changed: none; Camera.FieldOfView, Camera.DiagonalFieldOfView, Camera.MaxAxisFieldOfView
+  FieldOfView = 40.40000534057617: reads 40.400001525878906, view (0, 20, 20), 40.4000 degrees, 0.7051131129; Changed: none; Camera.FieldOfView, Camera.DiagonalFieldOfView, Camera.MaxAxisFieldOfView
+  FieldOfView = 40.40000534057617: reads 40.400001525878906, view (0, 20, 20), 40.4000 degrees, 0.7051131129; Changed: none; none

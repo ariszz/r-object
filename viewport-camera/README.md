@@ -96,3 +96,36 @@ Where the server only moves its camera, a `FieldOfView` of 30 written on the cli
 | 10,000 | 2,174, 1,704 / 1,754, 1,739 | 2,078, 1,920 / 1,923, 1,955 | 148, 142 / 142, 178 |
 
 Client's two sessions / server's two.
+
+## Frames that go to ServerStorage and come back
+
+`away-and-back/` (Rojo builds the place), a play test's server and client, `SignalBehavior` Deferred. The client's script gives the server's frames a camera of its own at (1, 2, 3) with 60 degrees, the server takes them to `ServerStorage` and brings them back, and the client then gives its cameras a `FieldOfView` of 30. While that runs, `read.luau` runs in a plugin's thread on the client. `output.txt` is what the client's script printed (its first two lines name the session).
+
+| the server's frame | the client's `CurrentCamera` after | the view there | after the client's `FieldOfView` of 30 |
+| --- | --- | --- | --- |
+| never given a camera | the client's | identity, 70 degrees | (1, 2, 3), 30 degrees |
+| given one, then nil before the client's, or while it was away | the client's | identity, 70 degrees | (1, 2, 3), 30 degrees |
+| given one at (0, 0, 12) with 40 degrees, before or while it was away | the client's | (0, 0, 12), 40 degrees | (1, 2, 3), 30 degrees |
+| never given one, moved between folders of `ReplicatedStorage` | the client's | (1, 2, 3), 60 degrees | (1, 2, 3), 30 degrees |
+
+`Changed` on the client's frames names `Parent`, once as they leave and once as they come back, and nothing else. A `Part` and a `Frame` that take the same way have the server's values again for all the client's script changed, also where the server never wrote them, each with its `Changed` before `Parent`'s, and the client's attribute is gone.
+
+## The events of a client's own camera
+
+`written/` is `both-sides/` and `client-changes/` in short, with what `Changed` of the client's frame and of its own camera names after each step, and the two close angles (run as `away-and-back/`). `output.txt` is what the client's script printed (its first two lines name the session).
+
+## Recordings of close angles
+
+`recordings/angles.luau`: a block that fills half the height of the view at its camera's angle, recorded by r-engine 7f4df66b (degrees, `angles-main.png`) and with the change (radians, `angles-change.png`), and drawn by r-object 0.36.0. How much of the view's height it takes:
+
+| `FieldOfView` | recorded in degrees | recorded in radians |
+| --- | --- | --- |
+| 1 | a dot: the 1 is read as 1 radian, 57.3 degrees | half |
+| 2 | a dot: 2 radians, 114.6 degrees | half |
+| 3 | half | half |
+| 40 | half | half |
+| 120 | half | half |
+
+`r-engine record --harness angles.luau --offline --seconds 0.2 --out recording`, then `r-object render recording/scene.rbxm --playback recording/playback.json --time 0.3 --offline --no-service --no-bloom --size 2000x400@1 --camera '{"mode":"lookAt","eye":[0,500,-10],"target":[0,500,0],"fov":29.5}'`.
+
+`recordings/many-views.luau`: 96 frames, 48 of them looking through cameras that move and turn their angle every frame, for what a recording costs.
