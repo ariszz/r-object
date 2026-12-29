@@ -29,3 +29,14 @@ What `SerializationService:SerializeInstancesAsync` wrote for frames whose camer
 | a clone, `CurrentCamera` set, then nil | identity | 1.2217306 |
 | its camera moved to (6, 8, 16), then destroyed | (6, 8, 16) | 0.6981317 |
 | a server's frame, on the client (`CurrentCamera` reads nil there) | the server's camera, and follows it | the same |
+
+Which cameras a frame goes on following (`followed.luau`, Studio's Edit mode, two sessions): its camera stands at (0, 0, 12) with a `FieldOfView` of 40 and is written to (3, 3, 3) and 50 at the end.
+
+| camera | `CameraCFrame` | `CameraFieldOfView` |
+| --- | --- | --- |
+| moved to (6, 8, 16), destroyed while it is the `CurrentCamera`, then written, in the same frame or later | (6, 8, 16) | 40 degrees |
+| destroyed first, then given as `CurrentCamera`, then written | (3, 3, 3) | 50 degrees |
+| unparented, then written | (3, 3, 3) | 50 degrees |
+| the `CurrentCamera` of two frames | (3, 3, 3) in both | 50 degrees |
+| another camera, at (6, 8, 16) with 60, given in its place before the write | (6, 8, 16) | 60 degrees |
+| destroyed, then `CurrentCamera` set to nil | identity | 70 degrees |
