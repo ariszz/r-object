@@ -396,15 +396,16 @@ impl Sends {
 	/// Of a ParticleEmitter, as [`read`] reads it.
 	#[doc(hidden)]
 	pub fn of(instance: &Instance) -> Self {
+		let (acceleration, drag, locked_to_part) = forces(instance);
 		Self {
 			spread_angle: spread_angle(instance),
 			emission_direction: props::enum_value(instance, "EmissionDirection", 1),
 			speed: range(instance, "Speed", (5.0, 5.0)).1,
 			lifetime: longest_lifetime(instance),
 			largest: largest(&number_keys(instance, "Size", 1.0)),
-			drag: props::f32(instance, "Drag", 0.0),
-			acceleration: props::vec3(instance, "Acceleration", Vec3::ZERO),
-			locked_to_part: props::bool(instance, "LockedToPart", false),
+			drag,
+			acceleration,
+			locked_to_part,
 		}
 	}
 
@@ -887,12 +888,17 @@ const MAX_FLIPBOOK_FRAMERATE: f32 = 30.0;
 
 /// A ParticleEmitter instance, or `None` outside a part or attachment: "To emit and render particles, it must be parented to" one.
 pub fn read(document: &Document, referent: Ref, instance: &Instance, warnings: &mut Vec<String>) -> Option<ParticleEmitter> {
+	read_on(document, referent, instance, instance.parent(), warnings)
+}
+
+/// The same as if the instance were under `parent`.
+pub fn read_on(document: &Document, referent: Ref, instance: &Instance, parent: Ref, warnings: &mut Vec<String>) -> Option<ParticleEmitter> {
 	let path = document.path_of(referent);
-	let parent = document.dom.get_by_ref(instance.parent())?;
-	let (cframe, size, attachment) = if props::is_a(parent, "Attachment") {
-		(super::beams::world_cframe(document, instance.parent())?, Vec3::ZERO, true)
-	} else if props::is_a(parent, "BasePart") {
-		(props::cframe(parent, "CFrame")?, props::vec3(parent, "Size", Vec3::new(4.0, 1.0, 2.0)), false)
+	let holder = document.dom.get_by_ref(parent)?;
+	let (cframe, size, attachment) = if props::is_a(holder, "Attachment") {
+		(super::beams::world_cframe(document, parent)?, Vec3::ZERO, true)
+	} else if props::is_a(holder, "BasePart") {
+		(props::cframe(holder, "CFrame")?, props::vec3(holder, "Size", Vec3::new(4.0, 1.0, 2.0)), false)
 	} else {
 		warnings.push(format!("{path}: ParticleEmitter outside a part or attachment (not drawn)"));
 		return None;
@@ -973,6 +979,12 @@ pub fn recorded_wind(terrain: &Instance) -> Option<Vec3> {
 		Some(Variant::Vector3(wind)) => Some(Vec3::new(wind.x, wind.y, wind.z)),
 		_ => None,
 	}
+}
+
+/// What moves an emitter's particles on their way: its Acceleration, Drag and LockedToPart.
+#[doc(hidden)]
+pub fn forces(instance: &Instance) -> (Vec3, f32, bool) {
+	(props::vec3(instance, "Acceleration", Vec3::ZERO), props::f32(instance, "Drag", 0.0), props::bool(instance, "LockedToPart", false))
 }
 
 /// The wind an emitter's Drag, where it has any, pulls its particles towards.

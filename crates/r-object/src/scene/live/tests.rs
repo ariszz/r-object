@@ -2925,7 +2925,9 @@
 			for (i, (seen, whole)) in seen.iter().zip(&whole).enumerate() {
 				assert_eq!(seen, whole, "fast {fast}, frame {i}");
 			}
-			assert!(!fast || held.iter().all(|&held| held < 180), "{held:?}");
+			// (the longest life is 160 frames. Those out when it left the view at frame 40 can still be by the TimeScale it comes back with, so the
+			// sets of the frames they are from stay, and no more however long it is away)
+			assert!(!fast || held.iter().all(|&held| held < 180 + 40) && held[479] <= held[300], "{} at 300, {} at 479, {:?} at most", held[300], held[479], held.iter().max());
 		}
 	}
 
@@ -2971,8 +2973,9 @@
 		for (i, (seen, whole)) in seen.iter().zip(&whole).enumerate() {
 			assert_eq!(seen, whole, "frame {i}");
 		}
-		// (the longest life is 160 frames, and eight properties are set)
-		assert!(held.iter().all(|&(actions, states)| actions < 180 && states < 8 * 180), "{held:?}");
+		// (the longest life is 160 frames, and eight properties are set. Those out when it left the view, of a Lifetime of 9 seconds, can still be by the
+		// TimeScale it comes back with)
+		assert!(held.iter().all(|&(actions, states)| actions < 180 + 72 && states < 8 * (180 + 72)) && held[479].0 <= held[300].0 && held[479].1 <= held[300].1, "{:?} at 300, {:?} at 479, {:?} at most", held[300], held[479], held.iter().max());
 	}
 
 	/// Emitters switched and given another TimeScale in every frame, out of view for most of them or in and out of it all the time, keep few of those
@@ -3616,7 +3619,7 @@
 			for (i, (seen, whole)) in seen.iter().zip(&whole).enumerate() {
 				assert_eq!(seen, whole, "fast {fast}, frame {i}");
 			}
-			assert!(!fast || held.iter().all(|&held| held < 180), "{held:?}");
+			assert!(!fast || held.iter().all(|&held| held < 200) && levels_off(&held, 200..280, 400..480), "{held:?}");
 		}
 	}
 
@@ -3691,8 +3694,8 @@
 					assert!((seen.0, seen.1) == (whole.0, whole.1) && seen.2.distance(whole.2) < 2e-4 && seen.3.distance(whole.3) < 2e-4, "fast {fast}, frame {i}: {seen:?} and not {whole:?}");
 				}
 			}
-			// (20 seconds of the two sets, as an action, a state and an event each; without the fast forms every set stays, as ever)
-			assert!(!fast || held.iter().all(|&held| held < 1100), "{:?}", held.iter().step_by(50).collect::<Vec<_>>());
+			// (256 changes of the two sets, as an action, a state and an event each, and what comes late; without the fast forms every set stays, as ever)
+			assert!(!fast || held.iter().all(|&held| held < 1650), "{:?}", held.iter().step_by(50).collect::<Vec<_>>());
 		}
 	}
 
@@ -3801,6 +3804,78 @@
 		assert!(wrong.is_empty(), "{wrong:#?}");
 	}
 
+	/// Out of the view with a negative Drag, by which a velocity grows without end: 300 changes of the Acceleration are forgotten there in one sweep, which
+	/// has to do for any TimeScale the emitter comes back with. By most of them a particle would be farther off than any number tells, and by a small one
+	/// it is where it is in a scene that forgets nothing.
+	#[test]
+	fn a_flight_that_grows_goes_by_the_time_scale_its_emitter_comes_back_with() {
+		use serde_json::json;
+		let does = |at: usize, what: serde_json::Value| set_at(at, at, 8, "Arm.Dust", what);
+		// (with a viewer: without one the clock of an emitter in a Folder goes on as it is set there)
+		let viewed = [false; 660];
+		let mut wrong = Vec::new();
+		// (over the 79 s away a velocity grows by up to 2^14 with the first, and 2^28 with the second)
+		for (drag, scales) in [(-60.0, [0.0, 0.0005, 0.001, 0.003]), (-7.0, [0.0, 0.001, 0.01, 0.05])] {
+			for scale in scales {
+				let mut said = vec![does(4, json!({"emit": 3})), does(5, json!({"timeScale": 0.001, "set": {"Drag": drag}})), does(10, json!({"parent": "Bin"})), does(640, json!({"parent": "Arm"}))];
+				said.extend((41..=340).map(|i| does(i, json!({"set": {"Acceleration": [(i % 7) * 10, (i % 3) as i32 * 20 - 30, i % 5]}}))));
+				said.push(does(640, json!({"timeScale": scale})));
+				let whole = particles_of(&arm_and_bin(20.0), 2, (660, 8), &said, &viewed, &[], (super::Mode::Anew, true));
+				assert!(whole[639].is_empty() && whole[640..].iter().all(|particles| particles.len() == 3 && particles.iter().all(|particle| particle.position.is_finite())), "{drag}, {scale}: {:?}", whole[640]);
+				let seen = particles_of(&arm_and_bin(20.0), 2, (660, 8), &said, &viewed, &[(600, 600, true)], (super::Mode::Kept, true));
+				let near = |a: glam::Vec3, b: glam::Vec3| a.distance(b) <= 3e-4 + 3e-5 * b.length();
+				let apart = seen.iter().zip(&whole).position(|(seen, whole)| seen.len() != whole.len() || !seen.iter().zip(whole).all(|(a, b)| a.age == b.age && near(a.position, b.position) && near(a.velocity, b.velocity)));
+				wrong.extend(apart.map(|i| (drag, scale, i, seen[i].clone(), whole[i].clone())));
+			}
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// Once 65,536 particles are out no Emit gives any more, and what the emitter had in the frames of those is not kept: with its clock standing still, a
+	/// Speed and an Emit in every frame take no more room after 2,000 frames than after 1,000, in the view and in a Folder, with a viewer and without. The
+	/// six there was still room for are drawn with their Speeds, and so are those that a Clear leaves room for, though it comes late.
+	#[test]
+	fn emits_there_is_no_room_for_leave_nothing_behind() {
+		use serde_json::json;
+		let run = |form: &str, still: usize, back: bool, mode: super::Mode| {
+			let does = |at: usize, what: serde_json::Value| set_at(at, at, 16, "Arm.Dust", what);
+			let mut said = vec![does(0, json!({"set": {"Lifetime": [1, 3]}})), does(1, json!({"emit": 65_530})), does(3, json!({"timeScale": 0})), does(5, json!({"set": {"Lifetime": [18, 18]}}))];
+			if form != "in the view" {
+				said.push(does(6, json!({"parent": "Bin"})));
+			}
+			let end = 10 + still;
+			said.extend((10..end).flat_map(|i| [does(i, json!({"set": {"Speed": [i % 7 + 1, i % 7 + 1]}})), does(i, json!({"emit": 1}))]));
+			if form == "a late Clear" {
+				said.push(set_at(end - 20, end - 24, 16, "Arm.Dust", json!({"clear": true})));
+			}
+			if back {
+				said.extend([does(end, json!({"parent": "Arm"})), does(end + 2, json!({"timeScale": 1})), does(end + 2 + 16 * 21, json!({"emit": 2}))]);
+				said.sort_by_key(|said| said.comes);
+			}
+			let count = if back { end + 2 + 16 * 21 + 5 } else { end };
+			let turned = vec![false; if ["with a viewer", "in the view"].contains(&form) { count } else { 0 }];
+			let sweeps: Vec<_> = (8..count).map(|i| (i, i - 8, true)).collect();
+			let (seen, live) = scene_told(&arm_and_bin(20.0), 2, (count, 16), &said, &turned, &sweeps, (mode, true));
+			// (the calls themselves are kept, as something late can make room for them)
+			let sets = live.playback.actions.iter().filter(|action| action.emit.is_none()).count();
+			(seen, sets + live.kept.as_ref().map_or(0, |(state, ..)| state.held().iter().sum::<usize>()))
+		};
+		let mut wrong = Vec::new();
+		for form in ["in a Folder", "with a viewer", "in the view"] {
+			let held = [1000, 2000].map(|still| run(form, still, false, super::Mode::Kept).1);
+			if held[1] > held[0] + 50 || held[1] > 1500 {
+				wrong.push(format!("{form} holds {held:?}"));
+			}
+		}
+		for form in ["in a Folder", "with a viewer", "a late Clear"] {
+			let (seen, whole) = (run(form, 350, true, super::Mode::Kept).0, run(form, 350, true, super::Mode::Anew).0);
+			let drawn = [362 + 16 * 4, 362 + 16 * 21 + 3].map(|i| whole[i].len());
+			assert_eq!(drawn, if form == "a late Clear" { [23, 2] } else { [6, 2] }, "{form}");
+			wrong.extend(first_apart(&seen, &whole).map(|apart| format!("{form}: {apart:?}")));
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
 	/// A frame from before the change up to which an emitter's flights are folded: its particles are where they were then, and where
 	/// they were going once the recording is there again.
 	#[test]
@@ -3847,7 +3922,7 @@
 		let time = |i: usize| i as f64 / 16.0;
 		let run = |mode: super::Mode, fast: bool| {
 			let mut live = Live::new().without_screen().with_mode(mode).with_history_fast(fast);
-			(0..=50usize).map(|i| {
+			(0..=360usize).map(|i| {
 				let mut actions = Vec::new();
 				let mut act = |target: String, what: serde_json::Value| {
 					let mut action = serde_json::json!({"at": time(i), "target": target});
@@ -3887,7 +3962,8 @@
 			}
 			let parked = seen.iter().map(|seen| seen.1).collect::<Vec<_>>();
 			// (nothing is set aside where each frame's history is worked out again)
-			assert_eq!([13, 16, 29, 50].map(|i| parked[i]), if fast { [0, 1, 1, 1] } else { [0; 4] }, "fast {fast}: {parked:?}");
+			// (and nothing once they are older than any particle gets)
+			assert_eq!([13, 16, 29, 50, 360].map(|i| parked[i]), if fast { [0, 1, 1, 1, 0] } else { [0; 5] }, "fast {fast}: {parked:?}");
 		}
 	}
 
@@ -3947,6 +4023,1901 @@
 				}
 			}
 		}
+	}
+
+	/// Particles whose emitter is in a Folder for a while leave from where they were born, at the Speed they were emitted with, once it is
+	/// back, though all that is behind is forgotten in every frame, at once or a slice of it: on a part that sets or Motion move, on an attachment of it, and
+	/// after longer than any particle lives with their clock standing still; by Emits and by Rate alone, the Speed set in every frame or once
+	/// while they are away; with the resolution made anew in the frame it leaves in ("anew"), and with an Emit in the Folder after a Clear
+	/// there ("clear") or none before ("empty"), both with another EmissionDirection just for that one. A key moves them that comes long after
+	/// them: while they are away ("late") or once they are back ("after", with the resolution made anew before it), and there the Rotation is
+	/// set in every frame too. So it does where its LockedToPart changes ("held"), and where all that was forgotten is what nothing out was
+	/// emitted with ("late", "held" and "after" "once": one sweep in frame 2, and a Speed that comes late for frame 4). In "held" the Speed for
+	/// frame 4 and the last LockedToPart come late too, while they are away. Also particles
+	/// never drawn before it is back: of a Rate first set in the Folder ("later"), of one that goes on there until the clock stops ("stops") and
+	/// of an emitter that was in it from the start ("new"). And with the Acceleration set twice there before the clock stops ("pulled"), and
+	/// with a viewer ("viewer"). A sweep in slices works out what they read only every sixteenth frame.
+	#[test]
+	fn particles_keep_their_places_while_their_emitter_is_in_a_folder() {
+		let dust = || InstanceBuilder::new("ParticleEmitter").with_name("Dust").with_property("Rate", 12.0f32).with_property("Lifetime", rbx_dom_weak::types::NumberRange::new(3.0, 3.0));
+		let run = |form: &str, back: usize, mode: super::Mode, fast: bool, slices: bool| -> Vec<Vec<_>> {
+			let arm = InstanceBuilder::new("Part").with_name("Arm").with_property("CFrame", CFrame::new(Vector3::new(0.0, 0.0, 0.0), Matrix3::identity()));
+			let bin = InstanceBuilder::new("Folder").with_name("Bin");
+			let (arm, bin, home) = match form {
+				"tip" => (arm.with_child(InstanceBuilder::new("Attachment").with_name("Tip").with_child(dust())), bin, "Arm.Tip"),
+				"later" => (arm.with_child(dust().with_property("Rate", 0.0f32)), bin, "Arm"),
+				"new" => (arm, bin.with_child(dust()), "Arm"),
+				_ => (arm.with_child(dust()), bin, "Arm"),
+			};
+			let target = if form == "new" { "Bin.Dust".into() } else { format!("{home}.Dust") };
+			let bytes = model(vec![arm, bin]);
+			let parents = [String::new(), String::new()];
+			let time = |i: usize| i as f64 / 16.0;
+			let mut live = Live::new().without_screen().with_mode(mode).with_history_fast(fast);
+			let (mut remade, mut sweeps) = (0, 0);
+			let (form, once) = form.strip_suffix(" once").map_or((form, false), |form| (form, true));
+			let seen = (0..=back + 60).map(|i| {
+				let act = |what: serde_json::Value| {
+					let mut action = serde_json::json!({"at": time(i), "target": target});
+					action.as_object_mut().unwrap().extend(what.as_object().unwrap().clone());
+					action
+				};
+				let place = serde_json::json!([i, i % 5, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]);
+				// ("speed": set once, while its emitter is away)
+				let speed = match form {
+					"speed" => (i == 25).then_some(9),
+					"clear" | "empty" => [(24, 9), (26, 12)].into_iter().find(|&(at, _)| at == i).map(|(_, speed)| speed),
+					_ if (once || form == "held") && i == 4 => None,
+					_ => Some(i % 7 + 1),
+				};
+				let mut actions: Vec<_> = speed.into_iter().map(|speed| act(serde_json::json!({"set": {"Speed": [speed, speed]}}))).collect();
+				let mut motion = Vec::new();
+				if ["late", "held", "after"].contains(&form) {
+					actions.push(act(serde_json::json!({"set": {"Rotation": [i % 9, i % 9]}})));
+					if form == "held" && let Some(&(_, from)) = [(0, 0), (10, 10), (25, 16)].iter().find(|&&(at, _)| at == i) {
+						actions.push(serde_json::json!({"at": time(from), "target": target, "set": {"LockedToPart": from != 10}}));
+					}
+					if (once || form == "held") && i == 25 {
+						actions.push(serde_json::json!({"at": time(4), "target": target, "set": {"Speed": [15, 15]}}));
+					}
+					if form == "after" && i == back + 4 {
+						actions.push(serde_json::json!({"at": time(i), "target": "Lighting", "set": {"Brightness": 1.5}}));
+					}
+					let late = if form == "after" { back + 8 } else { 40 };
+					let x = if i == 0 { Some(0) } else { (i == late).then_some(late) };
+					motion.extend(x.map(|x| serde_json::json!({"target": "Arm", "keys": [{"at": time(i), "cframe": [x, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]}]})));
+				} else if form == "keys" {
+					motion.push(serde_json::json!({"target": "Arm", "keys": [{"at": time(i), "cframe": place}]}));
+				} else {
+					actions.push(serde_json::json!({"at": time(i), "target": "Arm", "set": {"CFrame": place}}));
+				}
+				if form == "anew" {
+					actions.push(act(serde_json::json!({"set": {"Acceleration": [i % 3, 0, i % 4]}})));
+					if i == 20 {
+						actions.push(serde_json::json!({"at": time(i), "target": "Lighting", "set": {"Brightness": 1.5}}));
+					}
+				}
+				if ["clear", "empty"].contains(&form) {
+					match i {
+						0 => actions.push(act(serde_json::json!({"set": {"Rate": 0, "EmissionDirection": 1}}))),
+						22 if form == "clear" => actions.push(act(serde_json::json!({"clear": true}))),
+						24 => actions.push(act(serde_json::json!({"emit": 8, "set": {"EmissionDirection": 0}}))),
+						26 => actions.push(act(serde_json::json!({"set": {"EmissionDirection": 1}}))),
+						_ => {}
+					}
+				}
+				if form == "later" && i == 24 {
+					actions.push(act(serde_json::json!({"set": {"Rate": 40}})));
+				}
+				if form == "pulled" && [22, 25].contains(&i) {
+					actions.push(act(serde_json::json!({"set": {"Acceleration": if i == 22 { [40, 0, 0] } else { [0, 8, 0] }}})));
+				}
+				match i {
+					4 | 13 if !["rate", "empty", "later", "stops", "new", "viewer"].contains(&form) => actions.push(act(serde_json::json!({"emit": 2}))),
+					_ if back > 100 && i == if ["later", "stops", "new", "pulled"].contains(&form) { 30 } else { 18 } => actions.push(act(serde_json::json!({"timeScale": 0.0}))),
+					20 if form != "new" => actions.push(act(serde_json::json!({"parent": "Bin"}))),
+					_ if i == back => actions.push(act(serde_json::json!({"parent": home}))),
+					_ if i == back + 2 && back > 100 => actions.push(act(serde_json::json!({"timeScale": 1.0}))),
+					_ => {}
+				}
+				let playback = serde_json::to_vec(&serde_json::json!({"frames": [time(i)], "motion": motion, "actions": actions})).unwrap();
+				let camera = if form == "viewer" { serde_json::to_vec(&serde_json::json!([{"at": time(i), "cframe": [0, 0, 400, 1, 0, 0, 0, 1, 0, 0, 0, 1], "fov": 70.0}])).unwrap() } else { Vec::new() };
+				live.push(LiveFrame { scene: (i == 0).then_some(bytes.as_slice()), parents: if i == 0 { &parents } else { &[] }, playback: &playback, camera: &camera, ..Default::default() }).unwrap();
+				let seen = flying(&mut live);
+				if mode != super::Mode::Anew && once {
+					if i == 2 {
+						let forgot = live.forget_before_all(time(i) as f32);
+						assert!(forgot.states > 0 && forgot.keys == 0 && forgot.track_keys == 0, "{forgot:?}");
+					}
+				} else if mode != super::Mode::Anew {
+					if slices {
+						live.forget_before(time(i) as f32);
+					} else {
+						live.forget_before_all(time(i) as f32);
+					}
+					let begun = live.kept.as_ref().unwrap().0.sweeps();
+					// (from after what comes late in "held", which has the scene resolved anew)
+					if i == 26 {
+						sweeps = begun;
+					} else if i == back - 1 {
+						let frames = back - 1 - 26;
+						assert!(if slices { (frames / 16..=frames / 16 + 1).contains(&(begun - sweeps)) } else { begun - sweeps == frames }, "{form}, back at {back}: {} sweeps in {frames} frames", begun - sweeps);
+					}
+				}
+				if i == 19 {
+					remade = live.remade();
+				} else if (i == 20 && form == "anew" || i == back + 4 && form == "after") && mode != super::Mode::Anew {
+					assert!(live.remade() > remade, "resolved anew");
+				}
+				seen
+			}).collect();
+			assert_eq!(live.differed(), 0);
+			seen
+		};
+		let mut wrong = Vec::new();
+		for (form, back) in [("sets", 36), ("keys", 36), ("tip", 36), ("rate", 36), ("speed", 36), ("clear", 36), ("empty", 36), ("anew", 36), ("rate", 90), ("sets", 370), ("keys", 370), ("rate", 370), ("anew", 370),
+			("late", 370), ("late once", 370), ("held", 36), ("held", 370), ("held once", 36), ("held once", 370), ("after", 36), ("after", 370), ("after once", 370),
+			("empty", 370), ("clear", 370), ("later", 36), ("later", 370), ("stops", 370), ("new", 36), ("new", 370), ("pulled", 36), ("pulled", 370), ("viewer", 36), ("viewer", 370)] {
+			let whole = run(form, back, super::Mode::Anew, true, false);
+			assert!((whole[19].len() >= 8 || ["clear", "empty", "later", "new"].contains(&form)) && whole[back].len() >= 8, "{form}, back at {back}: {} and {}", whole[19].len(), whole[back].len());
+			for (fast, slices) in [(true, false), (false, false), (true, true), (false, true)] {
+				for (i, (seen, whole)) in run(form, back, super::Mode::Kept, fast, slices).iter().zip(&whole).enumerate() {
+					let case = format!("{form}, back at {back}, fast {fast}, in slices {slices}, frame {i}");
+					if let Err(error) = std::panic::catch_unwind(|| fly_alike(&case, seen, whole)) {
+						wrong.push(error.downcast_ref::<String>().cloned().unwrap_or_default());
+						break;
+					}
+				}
+			}
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// An emitter that waits in a Folder for a thousand frames or for two thousand, with something of it set in each: what a live scene holds in the end is
+	/// no more after two thousand, and back under its part its particles are where a scene that forgets nothing has them. In "locked" its clock stands
+	/// still and its LockedToPart goes on and off while the part over the Folder moves. In "slow" the clock goes on at a fiftieth and the Drag changes too,
+	/// with the file's Acceleration. In "stops" the file's Rate goes on for ten frames in the Folder until the clock stops, and the Speed changes; in "full" too, after 390
+	/// frames at the highest Rate there is, with as many particles out as there can be: none lives longer than 20 seconds. Of those it draws the oldest 4,096
+	/// and has the sets of the others as well, and its LockedToPart changes too. In "waits"
+	/// there is a viewer, so an Emit() of each frame waits until the emitter is back and has the Speed of then, whatever it was at the call.
+	#[test]
+	fn an_emitter_waits_in_a_folder_in_a_limited_room() {
+		use serde_json::json;
+		let run = |form: &str, away: usize, mode: super::Mode, slices: bool| -> (Vec<Vec<_>>, usize) {
+			let (stops, life, leaves) = (["stops", "full"].contains(&form), if form == "full" { 30.0 } else { 5.0 }, if form == "full" { 390 } else { 20 });
+			let part = |name: &str| InstanceBuilder::new("Part").with_name(name).with_property("CFrame", CFrame::new(Vector3::new(0.0, 0.0, 0.0), Matrix3::identity()));
+			let bytes = model(vec![
+				part("Arm").with_child(InstanceBuilder::new("ParticleEmitter").with_name("Dust").with_property("Rate", match form { "stops" => 12.0f32, "full" => 400.0, _ => 0.0 })
+					.with_property("Acceleration", Vector3::new(0.0, -4.0, 0.0)).with_property("Lifetime", rbx_dom_weak::types::NumberRange::new(life, life))),
+				part("Cart").with_child(InstanceBuilder::new("Folder").with_name("Bin")),
+			]);
+			let parents = [String::new(), String::new()];
+			let time = |i: usize| i as f64 / 16.0;
+			let back = leaves + away;
+			let samples = [leaves - 1, back, back + 1, back + 5, back + 14, back + 20];
+			let mut live = Live::new().without_screen().with_mode(mode).with_history_fast(true);
+			let (mut seen, mut most) = (Vec::new(), 0);
+			for i in 0..=back + 20 {
+				let camera = if form == "waits" { serde_json::to_vec(&json!([{"at": time(i), "cframe": [0, 0, 60, 1, 0, 0, 0, 1, 0, 0, 0, 1], "fov": 70}])).unwrap() } else { Vec::new() };
+				let act = |what: serde_json::Value| {
+					let mut action = json!({"at": time(i), "target": "Arm.Dust"});
+					action.as_object_mut().unwrap().extend(what.as_object().unwrap().clone());
+					action
+				};
+				let mut actions = vec![json!({"at": time(i), "target": "Cart", "set": {"CFrame": [i % 7, i as f64 * 0.001, 0, 0, -1, 0, 1, 0, 0, 0, 0, 1]}})];
+				match form {
+					_ if stops => {
+						actions.push(act(json!({"set": {"Speed": [i % 7 + 1, i % 7 + 1]}})));
+						if form == "full" && (leaves + 1..back).contains(&i) {
+							actions.push(act(json!({"set": {"LockedToPart": i % 2 == 0}})));
+						}
+					}
+					"waits" if (leaves + 1..back).contains(&i) => actions.extend([act(json!({"set": {"Speed": [i % 7 + 1, i % 7 + 1]}})), act(json!({"emit": 1}))]),
+					_ if (leaves + 1..back).contains(&i) => {
+						actions.push(act(json!({"set": {"LockedToPart": i % 2 == 0}})));
+						if form == "slow" {
+							actions.push(act(json!({"set": {"Drag": (i % 4) as f64 * 0.5}})));
+						}
+					}
+					_ => {}
+				}
+				match i {
+					4 | 13 if !stops => actions.push(act(json!({"emit": 2}))),
+					_ if i == if stops { leaves + 10 } else { 18 } => actions.push(act(json!({"timeScale": if ["slow", "waits"].contains(&form) { 0.02 } else { 0.0 }}))),
+					_ if i == leaves => actions.push(act(json!({"parent": "Cart.Bin"}))),
+					_ if i == back => actions.push(act(json!({"parent": "Arm"}))),
+					_ if i == back + 2 => actions.push(act(json!({"timeScale": 1.0}))),
+					_ => {}
+				}
+				let playback = serde_json::to_vec(&json!({"frames": [time(i)], "actions": actions})).unwrap();
+				live.push(LiveFrame { scene: (i == 0).then_some(bytes.as_slice()), parents: if i == 0 { &parents } else { &[] }, playback: &playback, camera: &camera, ..Default::default() }).unwrap();
+				if mode == super::Mode::Anew {
+					seen.extend(samples.contains(&i).then(|| flying(&mut live)));
+					continue;
+				}
+				let drawn = flying(&mut live);
+				seen.extend(samples.contains(&i).then_some(drawn));
+				if slices { live.forget_before(time(i) as f32) } else { live.forget_before_all(time(i) as f32) };
+				if (back - 400..back).contains(&i) {
+					most = most.max(live.playback.actions.len() + live.kept.as_ref().unwrap().0.held().iter().sum::<usize>());
+				}
+			}
+			assert_eq!(live.differed(), 0);
+			(seen, most)
+		};
+		let mut wrong = Vec::new();
+		for form in ["locked", "slow", "stops", "full", "waits"] {
+			let mut held = Vec::new();
+			for away in [1000, 2000] {
+				let (whole, _) = run(form, away, super::Mode::Anew, false);
+				assert!(whole.len() == 6 && whole.iter().all(|particles| particles.len() >= if form == "stops" { 12 } else { 4 }), "{form}: {whole:?}");
+				for slices in [false, true] {
+					let (seen, most) = run(form, away, super::Mode::Kept, slices);
+					held.push(most);
+					for (at, (seen, whole)) in seen.iter().zip(&whole).enumerate() {
+						let case = format!("{form}, {away} frames away, in slices {slices}, sample {at}");
+						if let Err(error) = std::panic::catch_unwind(|| fly_alike(&case, seen, whole)) {
+							wrong.push(error.downcast_ref::<String>().cloned().unwrap_or_default());
+						}
+					}
+				}
+			}
+			// (what the last 20 seconds take, and what a sweep in slices leaves for later)
+			if held[2] > held[0] + 50 || held[3] * 5 > held[1] * 6 {
+				wrong.push(format!("{form} holds {held:?}"));
+			}
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// An emitter draws its oldest 4,096 particles, and those after them once others are gone. The Accelerations since they were emitted count for
+	/// them then, also where a scene has forgotten its old steps: with none of the ones it draws alive any more ("short lived"), or only a later one
+	/// of an Emit ("an Emit"), and with it in a Folder for longer than those can live ("away"), where the changes of the time before were summed up,
+	/// also as another Emit comes late in the step it goes there in ("a late Emit"), with all it draws almost as old as a particle can get and
+	/// slices of a sweep that go by an answer of before ("an old Emit").
+	#[test]
+	fn particles_there_is_no_room_for_yet_keep_what_moves_them() {
+		use serde_json::json;
+		let does = |at: usize, what: serde_json::Value| set_at(at, at, 16, "Arm.Dust", what);
+		let short = vec![does(172, json!({"set": {"Lifetime": [20, 20]}})), does(190, json!({"enabled": false})), does(200, json!({"set": {"Acceleration": [40, 0, 0]}})),
+			does(210, json!({"set": {"Acceleration": [0, 0, 40]}})), does(220, json!({"set": {"Acceleration": [0, 9, 0]}})), does(230, json!({"timeScale": 0})), does(700, json!({"timeScale": 1}))];
+		let mut away = vec![does(200, json!({"enabled": false, "timeScale": 0.5})), does(470, json!({"timeScale": 0})), does(810, json!({"parent": "Bin"})), does(812, json!({"timeScale": 1})), does(985, json!({"parent": "Arm"}))];
+		away.extend((202..470).map(|i| does(i, json!({"set": {"Acceleration": [if i < 216 { 400 } else { 10 } + i % 2 * 10, 0, 0]}}))));
+		let mut wrong = Vec::new();
+		let more = |said: &[_], one| {
+			let mut said = said.to_vec();
+			said.push(one);
+			said.sort_by_key(|said: &Said| said.comes);
+			said
+		};
+		let emit = |comes: usize, at: usize| set_at(comes, at, 16, "Arm.Dust", json!({"emit": 1}));
+		let (burst, late) = (more(&short, emit(225, 225)), more(&away, emit(810, 480)));
+		let mut cases = vec![("short lived".to_owned(), 0.2, 870, short, true), ("an Emit".to_owned(), 0.2, 870, burst, true), ("away".to_owned(), 20.0, 990, away, true), ("a late Emit".to_owned(), 20.0, 990, late, true)];
+		// (an Emit takes room for good: of the Rate only the few oldest are drawn)
+		for leaves in 1080..1096 {
+			let mut old = vec![does(1, json!({"emit": 3950})), does(200, json!({"enabled": false, "timeScale": 0.25})), does(740, json!({"timeScale": 0})), does(leaves, json!({"parent": "Bin"})),
+				does(leaves + 2, json!({"timeScale": 1})), does(leaves + 175, json!({"parent": "Arm"}))];
+			old.extend((202..740).map(|i| does(i, json!({"set": {"Acceleration": [if i < 216 { 400 } else { 10 } + i % 2 * 10, 0, 0]}}))));
+			cases.push((format!("an old Emit, away from {leaves} on"), 20.0, leaves + 180, more(&old, emit(leaves, 750)), false));
+		}
+		for (case, life, count, said, eager) in cases {
+			let bytes = arm_with_rate(400.0, life);
+			let whole = particles_of(&bytes, 3, (count, 16), &said, &[], &[], (super::Mode::Anew, true));
+			assert!(whole[count - 4].len() > 100, "{case}: {}", whole[count - 4].len());
+			let sweeps: Vec<_> = (0..count).map(|i| (i, i, eager)).collect();
+			let apart = first_apart(&particles_of(&bytes, 3, (count, 16), &said, &[], &sweeps, (super::Mode::Kept, true)), &whole);
+			wrong.extend(apart.map(|apart| (case, apart)));
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// What is kept of an emitter that isn't drawn goes with the last particle that can be there again: once they have grown old, and where what ended
+	/// them comes late, in the step it leaves in: a Clear for five frames before that step, and its own leaving of the world, two frames before.
+	#[test]
+	fn an_emitter_that_left_keeps_nothing_once_its_particles_are_gone() {
+		use serde_json::json;
+		let does = |at: usize, what: serde_json::Value| set_at(at, at, 16, "Arm.Dust", what);
+		let still = vec![does(40, json!({"enabled": false})), does(50, json!({"timeScale": 0})), does(60, json!({"parent": "Bin"}))];
+		let mut cleared = still.clone();
+		cleared.push(set_at(60, 55, 16, "Arm.Dust", json!({"clear": true})));
+		let old = vec![does(40, json!({"enabled": false})), does(60, json!({"parent": "Bin"}))];
+		let gone = vec![does(50, json!({"timeScale": 0.5})), set_at(62, 60, 16, "Arm.Dust", json!({"parent": ""}))];
+		let mut stopped = gone.clone();
+		stopped.push(does(62, json!({"timeScale": 0})));
+		let bytes = arm_with_rate(40.0, 5.0);
+		let mut held = Vec::new();
+		for (case, said, kept) in [("away", still, 1), ("grown old", old, 0), ("a late Clear", cleared, 0), ("out of the world", gone, 0), ("out of the world, its clock still", stopped, 0)] {
+			let whole = particles_of(&bytes, 3, (150, 16), &said, &[], &[], (super::Mode::Anew, true));
+			assert!(whole[59].len() > 50 && whole[149].is_empty(), "{case}: {} and {}", whole[59].len(), whole[149].len());
+			for eager in [true, false] {
+				let sweeps: Vec<_> = (8..150).map(|i| (i, i - 8, eager)).collect();
+				let (seen, live) = scene_told(&bytes, 3, (150, 16), &said, &[], &sweeps, (super::Mode::Kept, true));
+				assert_eq!(first_apart(&seen, &whole), None, "{case}");
+				held.push((case, eager, live.kept.as_ref().unwrap().0.parked(), kept));
+			}
+		}
+		assert!(held.iter().all(|held| held.2 == held.3), "{held:?}");
+	}
+
+	/// What a playback says, and the frame it comes in: a key of a target's Motion, an action or a late key of the camera ([`camera_at`]).
+	#[derive(Clone, Debug)]
+	struct Said {
+		comes: usize,
+		key: bool,
+		what: serde_json::Value,
+	}
+
+	/// The particles of the first emitter of `bytes` in each of `count` frames, `rate` a second, of a scene that is told `said` and forgets by `sweeps`:
+	/// in which frame, all before which one, and whether at once. In the frames `turned` marks the camera is farther off than any particle can fly.
+	fn particles_of(bytes: &[u8], roots: usize, times: (usize, usize), said: &[Said], turned: &[bool], sweeps: &[(usize, usize, bool)], how: (super::Mode, bool)) -> Vec<Vec<crate::render::particles::Particle>> {
+		scene_told(bytes, roots, times, said, turned, sweeps, how).0
+	}
+
+	/// [`particles_of`], and the scene at the end.
+	fn scene_told(bytes: &[u8], roots: usize, times: (usize, usize), said: &[Said], turned: &[bool], sweeps: &[(usize, usize, bool)], (mode, fast): (super::Mode, bool)) -> (Vec<Vec<crate::render::particles::Particle>>, Live) {
+		scene_told_in(Live::new().without_screen().with_mode(mode).with_history_fast(fast), bytes, roots, times, said, turned, sweeps)
+	}
+
+	/// [`scene_told`], of a `live` scene that was told nothing yet.
+	fn scene_told_in(mut live: Live, bytes: &[u8], roots: usize, (count, rate): (usize, usize), said: &[Said], turned: &[bool], sweeps: &[(usize, usize, bool)]) -> (Vec<Vec<crate::render::particles::Particle>>, Live) {
+		let (mode, parents) = (live.mode, vec![String::new(); roots]);
+		let seen = (0..count).map(|i| {
+			let now = |key: bool| said.iter().filter(move |said| said.comes == i && said.key == key).map(|said| &said.what).collect::<Vec<_>>();
+			let (late, actions): (Vec<_>, Vec<_>) = now(false).into_iter().partition(|what| what.get("cframe").is_some());
+			let playback = serde_json::to_vec(&serde_json::json!({"frames": [i as f64 / rate as f64], "motion": now(true), "actions": actions})).unwrap();
+			let camera = turned.get(i).map_or(Vec::new(), |&turned| {
+				let now = camera_at(i, i, rate, turned).what;
+				serde_json::to_vec(&late.into_iter().chain([&now]).collect::<Vec<_>>()).unwrap()
+			});
+			live.push(LiveFrame { scene: (i == 0).then_some(bytes), parents: if i == 0 { &parents } else { &[] }, playback: &playback, camera: &camera, ..Default::default() }).unwrap();
+			if mode == super::Mode::Anew {
+				// (each frame from the first one on, with nothing worked out before)
+				live.scans = None;
+			}
+			// (the whole walk: an instance is taken as it was once it is under another part than the file has it under, and set again there)
+			live.reuse = None;
+			let seen = live.frame().unwrap().particles.first().map_or(Vec::new(), crate::render::particles::simulate);
+			for &(_, cut, eager) in sweeps.iter().filter(|sweep| sweep.0 == i && mode != super::Mode::Anew) {
+				let cut = cut as f32 / rate as f32;
+				if eager { live.forget_before_all(cut) } else { live.forget_before(cut) };
+			}
+			seen
+		}).collect();
+		assert_eq!(live.differed(), 0);
+		(seen, live)
+	}
+
+	/// The first frame `seen` differs from `whole` in, and how.
+	fn first_apart(seen: &[Vec<crate::render::particles::Particle>], whole: &[Vec<crate::render::particles::Particle>]) -> Option<(usize, String)> {
+		seen.iter().zip(whole).enumerate().find_map(|(i, (seen, whole))| {
+			if seen.len() != whole.len() {
+				return Some((i, format!("{} particles and not {}", seen.len(), whole.len())));
+			}
+			let near = |a: glam::Vec3, b: glam::Vec3| a.distance(b) <= 3e-4 + 3e-6 * b.length();
+			seen.iter().zip(whole).find(|(a, b)| (a.stream, a.age, a.lifetime, a.size) != (b.stream, b.age, b.lifetime, b.size) || !near(a.position, b.position) || !near(a.velocity, b.velocity) || (a.rotation - b.rotation).abs() > 1e-2)
+				.map(|(a, b)| (i, format!("{a:?} and not {b:?}")))
+		})
+	}
+
+	/// A part, its emitter on an attachment (`tip`) or on itself, another part and a Folder.
+	fn arm_leg_and_bin(tip: bool, life: f32) -> (Vec<u8>, &'static str) {
+		arm_leg_and_bin_with_rate(tip, life, 0.0)
+	}
+
+	fn arm_leg_and_bin_with_rate(tip: bool, life: f32, rate: f32) -> (Vec<u8>, &'static str) {
+		let part = |name: &str, x: f32| InstanceBuilder::new("Part").with_name(name).with_property("Size", Vector3::new(1.0, 1.0, 1.0)).with_property("CFrame", CFrame::new(Vector3::new(x, 0.0, 0.0), Matrix3::identity()));
+		let dust = InstanceBuilder::new("ParticleEmitter").with_name("Dust").with_property("Rate", rate)
+			.with_property("Speed", rbx_dom_weak::types::NumberRange::new(5.0, 5.0)).with_property("Lifetime", rbx_dom_weak::types::NumberRange::new(life, life));
+		let arm = part("Arm", 0.0);
+		let (arm, home) = if tip { (arm.with_child(InstanceBuilder::new("Attachment").with_name("Tip").with_child(dust)), "Arm.Tip") } else { (arm.with_child(dust), "Arm") };
+		(model(vec![arm, part("Leg", 30.0), InstanceBuilder::new("Folder").with_name("Bin")]), home)
+	}
+
+	fn set_at(comes: usize, at: usize, rate: usize, target: &str, what: serde_json::Value) -> Said {
+		let mut action = serde_json::json!({"at": at as f64 / rate as f64, "target": target});
+		action.as_object_mut().unwrap().extend(what.as_object().unwrap().clone());
+		Said { comes, key: false, what: action }
+	}
+
+	/// The camera's key for the frame `at`: `turned`, it is farther off than any particle can fly.
+	fn camera_at(comes: usize, at: usize, rate: usize, turned: bool) -> Said {
+		let x = if turned { 100_000.0 } else { 0.0 };
+		Said { comes, key: false, what: serde_json::json!({"at": at as f64 / rate as f64, "cframe": [x, 0.0, 60.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], "fov": 70.0}) }
+	}
+
+	fn key_at(comes: usize, at: usize, rate: usize, target: &str, x: f64) -> Said {
+		Said { comes, key: true, what: serde_json::json!({"target": target, "keys": [{"at": at as f64 / rate as f64, "cframe": [x, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]}]}) }
+	}
+
+	/// An emitter that comes back after longer than any particle lives, its clock standing still, reads all of them came from anew: what
+	/// comes late meanwhile for a moment after all that was forgotten counts as in a scene that forgets nothing, whatever else of the
+	/// past went. In each scene a sweep forgets sets from around the first burst, in frame 4, once, and what comes late then changes
+	/// where that burst was ("size", "tip"), what the second one, in frame 13, was sent out with ("speed", "went") or how both flew
+	/// ("pulled", "dragged"). In "locked" particles went along with their emitter to a Folder for three frames, and the scene forgets
+	/// all it can in every frame.
+	#[test]
+	fn what_comes_late_counts_for_particles_from_before_what_was_forgotten() {
+		use serde_json::json;
+		let mut wrong = Vec::new();
+		for form in ["size", "tip", "speed", "went", "pulled", "dragged", "locked"] {
+			let (bytes, home) = arm_leg_and_bin(form == "tip", 20.0);
+			let dust = format!("{home}.Dust");
+			let set = |comes: usize, at: usize, target: &str, what: serde_json::Value| set_at(comes, at, 16, target, json!({"set": what}));
+			let does = |at: usize, what: serde_json::Value| set_at(at, at, 16, &dust, what);
+			let mut said = vec![key_at(0, 0, 16, "Arm", if form == "locked" { 10.0 } else { 0.0 }), does(4, json!({"emit": 2})), does(18, json!({"timeScale": 0.0})), does(20, json!({"parent": "Bin"})), does(370, json!({"parent": home})), does(372, json!({"timeScale": 1.0}))];
+			if form != "locked" {
+				said.push(does(13, json!({"emit": 2})));
+			}
+			said.extend(match form {
+				"size" => vec![set(4, 4, "Arm", json!({"Size": [9, 1, 1]})), set(6, 6, "Arm", json!({"Size": [1, 1, 1]})), key_at(350, 350, 16, "Arm", 350.0)],
+				"tip" => vec![set(4, 4, "Arm.Tip", json!({"CFrame": [0, 9, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]})), set(6, 6, "Arm.Tip", json!({"CFrame": [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]})), key_at(350, 350, 16, "Arm", 350.0)],
+				"speed" => vec![set(4, 4, &dust, json!({"Rotation": [40, 40]})), set(6, 6, &dust, json!({"Rotation": [0, 0]})), set(16, 16, &dust, json!({"Speed": [9, 9]})), set(331, 13, &dust, json!({"Speed": [15, 15]}))],
+				"went" => vec![set(0, 0, &dust, json!({"VelocityInheritance": 1})), set(4, 4, "Arm", json!({"Velocity": [0, 0, 7]})), set(6, 6, "Arm", json!({"Velocity": [0, 0, 0]})), set(331, 12, "Arm", json!({"Velocity": [0, 0, 9]}))],
+				"pulled" => vec![set(4, 4, &dust, json!({"Acceleration": [40, 0, 0]})), set(6, 6, &dust, json!({"Acceleration": [0, 0, 40]})), set(9, 9, &dust, json!({"Acceleration": [0, 9, 0]})), set(331, 14, &dust, json!({"Acceleration": [0, 0, -60]}))],
+				"dragged" => vec![set(4, 4, &dust, json!({"Drag": 4})), set(6, 6, &dust, json!({"Drag": 0})), set(9, 9, &dust, json!({"Drag": 1})), set(331, 14, &dust, json!({"Drag": 9}))],
+				_ => vec![set(20, 20, &dust, json!({"LockedToPart": true})), set(22, 22, &dust, json!({"LockedToPart": false}))],
+			});
+			let whole = particles_of(&bytes, 3, (380, 16), &said, &[], &[], (super::Mode::Anew, true));
+			let out = if form == "locked" { 2 } else { 4 };
+			assert!((whole[17].len(), whole[370].len()) == (out, out), "{form}: {} and {}", whole[17].len(), whole[370].len());
+			for (way, sweeps) in [("once", vec![(330, 10, true)]), ("always", (0..380).map(|i| (i, i.min(if form == "locked" { i } else { 10 }), true)).collect()), ("in slices", (0..380).map(|i| (i, i.min(if form == "locked" { i } else { 10 }), false)).collect::<Vec<_>>())] {
+				for fast in [true, false] {
+					if let Some((i, how)) = first_apart(&particles_of(&bytes, 3, (380, 16), &said, &[], &sweeps, (super::Mode::Kept, fast)), &whole) {
+						wrong.push(format!("{form}, forgetting {way}, fast {fast}, frame {i}: {how}"));
+					}
+				}
+			}
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// A way to forget: its name and its sweeps, each in which frame, all before which one, and whether at once.
+	type Way<'a> = (&'a str, Vec<(usize, usize, bool)>);
+
+	/// With the fast forms or not, and in one document or two.
+	const WAYS_KEPT: [(bool, bool); 3] = [(true, true), (false, true), (true, false)];
+
+	/// What a scene that is told `said` shows in `count` frames, `rate` a second, by each of the `sweeps`, with and without the fast forms, and with a second
+	/// document for what is drawn: where it differs from `whole`, if anywhere.
+	fn all_apart(case: &str, bytes: &[u8], (count, rate): (usize, usize), said: &[Said], turned: &[bool], sweeps: &[Way], whole: &[Vec<crate::render::particles::Particle>]) -> Vec<String> {
+		sweeps.iter().flat_map(|(way, sweeps)| WAYS_KEPT.map(|kept| (way, sweeps, kept))).filter_map(|(way, sweeps, (fast, single))| {
+			let live = Live::new().without_screen().with_mode(super::Mode::Kept).with_history_fast(fast).with_single_doc(single);
+			let (i, how) = first_apart(&scene_told_in(live, bytes, 3, (count, rate), said, turned, sweeps).0, whole)?;
+			Some(format!("{case}, forgetting {way}, fast {fast}, one document {single}, frame {i}: {how}"))
+		}).collect()
+	}
+
+	/// Two parts, one with an emitter whose Rate is the file's, and a Folder.
+	fn arm_with_rate(rate: f32, life: f32) -> Vec<u8> {
+		let part = |name: &str| InstanceBuilder::new("Part").with_name(name).with_property("CFrame", CFrame::new(Vector3::new(0.0, 0.0, 0.0), Matrix3::identity()));
+		let dust = InstanceBuilder::new("ParticleEmitter").with_name("Dust").with_property("Rate", rate).with_property("Lifetime", rbx_dom_weak::types::NumberRange::new(life, life));
+		model(vec![part("Arm").with_child(dust), part("Leg"), InstanceBuilder::new("Folder").with_name("Bin")])
+	}
+
+	/// Something comes two frames late in every frame, by which the scene is resolved anew in each, and an emitter's particles are those of a scene
+	/// that works each frame out anew. A step a frame does where it changes nothing about the emitter: another part's parent ("another") or an
+	/// Enabled it has already ("again"). Where it switches the emitter ("switched"), what is behind the scene's last sweep isn't gone through again.
+	#[test]
+	fn what_always_comes_late_has_only_its_own_emitter_stepped_again() {
+		use serde_json::json;
+		let bytes = arm_with_rate(40.0, 0.4);
+		for form in ["another", "again", "switched"] {
+			let mut said: Vec<Said> = (0..500).map(|i| set_at(i, i, 64, "Leg", json!({"set": {"CFrame": [i, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]}}))).collect();
+			said.extend((3..500).map(|i| match form {
+				"another" => set_at(i, i - 2, 64, "Leg", json!({"parent": if i % 2 == 0 { "Bin" } else { "" }})),
+				"again" => set_at(i, i - 2, 64, "Arm.Dust", json!({"enabled": true})),
+				_ => set_at(i, i - 2, 64, "Arm.Dust", json!({"enabled": i % 8 < 4})),
+			}));
+			let sweeps: Vec<_> = if form == "switched" { (40..500).map(|i| (i, i - 40, true)).collect() } else { Vec::new() };
+			let whole = particles_of(&bytes, 3, (500, 64), &said, &[], &[], (super::Mode::Anew, true));
+			assert!(whole[100..].iter().all(|particles| particles.len() > 4), "{form}");
+			for fast in [true, false] {
+				let (seen, live) = scene_told(&bytes, 3, (500, 64), &said, &[], &sweeps, (super::Mode::Kept, fast));
+				assert_eq!(first_apart(&seen, &whole), None, "{form}, fast {fast}");
+				assert!(live.remade() > 400, "{form}, fast {fast}: {} times anew", live.remade());
+				assert!(live.emission_steps <= if form == "switched" { 500 * 90 } else { 1000 }, "{form}, fast {fast}: {} steps", live.emission_steps);
+			}
+		}
+	}
+
+	/// The frame an emitter is switched off in gives its Rate's particle while another one is out. Until something first changes the Lifetime that
+	/// goes by the file's, and from then on by the longest there is, 20 seconds: a change
+	/// counts for that frame if it comes late for a moment before it, but not if it is for a later one, and counts on once the scene has
+	/// forgotten it. In each scene the particle before that frame is out only by the changed Lifetime.
+	#[test]
+	fn a_changed_lifetime_counts_for_the_switches_after_it() {
+		use serde_json::json;
+		let bytes = arm_with_rate(2.0, 0.3);
+		let lives = |comes: usize, at: usize| set_at(comes, at, 16, "Arm.Dust", json!({"set": {"Lifetime": [1.0, 1.0]}}));
+		let mut wrong = Vec::new();
+		// (the number of its Rate's last particle: the 8th comes out in the last frame if the one it is switched off in counts, else it would in the next)
+		for (form, last, said) in [
+			("changed after it", 7, vec![lives(50, 50)]),
+			("changed after it, an Emit before it", 7, vec![lives(50, 50), set_at(2, 2, 16, "Arm.Dust", json!({"emit": 1}))]),
+			("changed before it", 8, vec![lives(5, 5)]),
+			("changed before it and again", 8, vec![lives(5, 5), lives(30, 30)]),
+			("changed before it and again, an Emit before it", 8, vec![lives(5, 5), lives(30, 30), set_at(2, 2, 16, "Arm.Dust", json!({"emit": 1}))]),
+			("changed late for before it", 8, vec![lives(20, 14)]),
+			("changed late for after it", 7, vec![lives(20, 19)]),
+		] {
+			// (switched on again right after, it gives three more)
+			for (off, more) in [(vec![(17, false), (42, true)], 0), (vec![(17, false), (18, true), (19, true), (42, true)], 3)] {
+				for late in [false, true] {
+					let mut said = said.clone();
+					let last = last + more;
+					said.extend((0..91).map(|i| set_at(i, i, 16, "Leg", json!({"set": {"CFrame": [i, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]}}))));
+					said.extend(off.iter().map(|&(at, on)| set_at(at, at, 16, "Arm.Dust", json!({"enabled": on}))));
+					if late {
+						said.push(set_at(60, 58, 16, "Leg", json!({"parent": "Bin"})));
+					}
+					said.sort_by_key(|said| said.comes);
+					let whole = particles_of(&bytes, 3, (91, 16), &said, &[], &[], (super::Mode::Anew, true));
+					let given = whole.iter().flatten().map(|particle| particle.stream).filter(|&stream| stream < crate::scene::playback::Birth::BURST_STREAM).max();
+					if given != Some(last) {
+						wrong.push(format!("{form}, off {off:?}, late {late}: the last particle is {given:?}, not {last}"));
+					}
+					for (sweeps, fast) in [vec![], vec![(35, 35, true)], (20..91).map(|i| (i, i - 8, true)).collect()].into_iter().flat_map(|sweeps: Vec<(usize, usize, bool)>| [(sweeps.clone(), true), (sweeps, false)]) {
+						let (seen, _) = scene_told(&bytes, 3, (91, 16), &said, &[], &sweeps, (super::Mode::Kept, fast));
+						if let Some((frame, how)) = first_apart(&seen, &whole) {
+							wrong.push(format!("{form}, off {off:?}, late {late}, {} sweeps, fast {fast}, frame {frame}: {how}", sweeps.len()));
+						}
+					}
+				}
+			}
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// An emitter that was switched off and cleared in one frame, twice, before what a scene forgot goes on with the particles it had, by their
+	/// numbers, though something comes late for it after that: an Emit, a switch, or another part's parent.
+	#[test]
+	fn a_rate_goes_on_past_forgotten_clears_whatever_comes_late() {
+		use serde_json::json;
+		let bytes = arm_with_rate(40.0, 1.0);
+		let mut wrong = Vec::new();
+		for (form, target, late) in [("a parent", "Leg", json!({"parent": "Bin"})), ("an Emit", "Arm.Dust", json!({"emit": 3})), ("a switch", "Arm.Dust", json!({"enabled": false}))] {
+			let mut said: Vec<Said> = (0..70).map(|i| set_at(i, i, 16, "Leg", json!({"set": {"CFrame": [i, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]}}))).collect();
+			let does = |at: usize, what: serde_json::Value| set_at(at, at, 16, "Arm.Dust", what);
+			said.push(does(0, json!({"enabled": false})));
+			for (on, off) in [(10, 14), (20, 24)] {
+				said.extend([does(on, json!({"enabled": true})), does(off, json!({"enabled": false, "clear": true}))]);
+			}
+			said.extend([does(40, json!({"enabled": true})), set_at(50, 47, 16, target, late)]);
+			let whole = particles_of(&bytes, 3, (70, 16), &said, &[], &[], (super::Mode::Anew, true));
+			assert!(whole[46].len() > 8 && whole[52].len() > 8);
+			wrong.extend(all_apart(form, &bytes, (70, 16), &said, &[], &[("never", vec![]), ("once", vec![(35, 35, true)]), ("in every frame", (25..50).map(|i| (i, i - 5, true)).collect())], &whole));
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// Out of a viewer's view, in a Folder or with the camera turned away, particles go by the TimeScale their emitter comes back with. What moved them there
+	/// counts by it once the emitter is back, also where there was so much of it that it is summed up before. In each scene the Acceleration changes in 300
+	/// frames and goes off again more than 20 seconds before the scene forgets, with a Drag in "dragged". The TimeScale becomes another one before it is
+	/// summed up in "sped", after that in "later", and after that a lower one in "slowed", by which particles are out that wouldn't be by the first.
+	#[test]
+	fn what_moves_particles_out_of_the_view_counts_once_their_emitter_is_back() {
+		use serde_json::json;
+		let mut wrong = Vec::new();
+		for form in ["steady", "dragged", "sped", "later", "dragged, later", "slowed", "dragged, slowed"] {
+			for turns in [false, true] {
+				let (bytes, home) = arm_leg_and_bin(false, 20.0);
+				let dust = format!("{home}.Dust");
+				let does = |at: usize, what: serde_json::Value| set_at(at, at, 8, &dust, what);
+				let mut said = vec![does(8, json!({"emit": 2, "timeScale": if form.ends_with("slowed") { 0.4 } else { 0.1 }})), does(341, json!({"set": {"Acceleration": [0, 0, 0]}}))];
+				said.extend((41..=340).map(|i| does(i, json!({"set": {"Acceleration": [if i % 2 == 0 { 10 } else { 20 }, 0, 0]}}))));
+				if !turns {
+					said.extend([does(40, json!({"parent": "Bin"})), does(640, json!({"parent": home}))]);
+				}
+				if form.starts_with("dragged") {
+					said.push(does(100, json!({"set": {"Drag": 0.5}})));
+				}
+				match form.rsplit(' ').next().unwrap() {
+					"sped" => said.push(does(200, json!({"timeScale": 0.2}))),
+					"later" => said.push(does(610, json!({"timeScale": 0.2}))),
+					"slowed" => said.push(does(610, json!({"timeScale": 0.1}))),
+					_ => {}
+				}
+				let turned: Vec<bool> = (0..660).map(|i| turns && (40..640).contains(&i)).collect();
+				let whole = particles_of(&bytes, 3, (660, 8), &said, &turned, &[], (super::Mode::Anew, true));
+				assert!(whole[640].len() == 2 && whole[640].iter().all(|particle| particle.velocity.x > 1.0), "{form}, turned {turns}: {:?}", whole[640]);
+				// (the emitter is out of the view: none in the Folder, and with the camera turned away its particles' time goes by the last TimeScale)
+				let ages = |frames: &[Vec<crate::render::particles::Particle>]| frames[640].iter().map(|particle| particle.age).collect::<Vec<_>>();
+				let away = if turns { ages(&whole) != ages(&particles_of(&bytes, 3, (660, 8), &said, &[false; 660], &[], (super::Mode::Anew, true))) } else { whole[639].is_empty() };
+				assert!(away != matches!((turns, form), (true, "steady" | "dragged")), "{form}, turned {turns}: {:?}", whole[639]);
+				let sweeps = [("once", vec![(600, 600, true)]), ("always", (0..660).map(|i| (i, i, true)).collect()), ("in slices", (0..660).map(|i| (i, i, false)).collect::<Vec<_>>())];
+				wrong.extend(all_apart(&format!("{form}, turned {turns}"), &bytes, (660, 8), &said, &turned, &sweeps, &whole));
+			}
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// A wind on what a part takes along: `LockedToPart`, with a Drag, on a part that turns all the time. What it gives a particle turns with the part since the
+	/// change before, also where the emitter leaves the view in between, by the camera or for a Folder, and the 300 changes of its Acceleration after that
+	/// are summed up before it is back. In "late" the wind turns only then, and blows on all of the way as in a scene made anew; in "taken over" physics
+	/// has the part from a frame between those the two particles were emitted in, before the emitter leaves, or after.
+	#[test]
+	fn a_wind_turns_with_the_part_past_what_is_summed_up() {
+		use serde_json::json;
+		let mut wrong = Vec::new();
+		for (form, physics) in [("steady", 0), ("unlocked", 0), ("late", 0), ("late, unlocked", 0), ("taken over", 5), ("taken over", 10), ("taken over", 14)] {
+			for away in ["the camera", "a Folder", "a Folder, no viewer", "nowhere"] {
+				if form != "steady" && away.starts_with("a Folder") && !(form == "taken over" && physics == 10 && away == "a Folder") {
+					continue;
+				}
+				let bytes = arm_in_wind(Vector3::new(9.0, 0.0, 0.0), false);
+				let does = |at: usize, what: serde_json::Value| set_at(at, at, 8, "Arm.Dust", what);
+				let mut said = vec![does(0, json!({"set": {"Drag": 1, "Acceleration": [30, -20, 10], "LockedToPart": !form.ends_with("unlocked")}})), does(4, json!({"emit": 1})), does(7, json!({"emit": 1})), does(9, json!({"timeScale": 0.01}))];
+				said.extend((0..560).map(|i| turned_at(i, 8, "Arm", (i as f64 * 0.1).sin() * 3.0, i as f64 * 0.05)));
+				if physics > 0 {
+					said.iter_mut().filter(|said| said.key).for_each(|said| said.what["physicsFrom"] = json!(physics as f64 / 8.0));
+				}
+				said.extend((41..=340).map(|i| does(i, json!({"set": {"Acceleration": [(i % 7) * 2, (i % 3) as i32 * 2 - 3, i % 5]}}))));
+				if away.starts_with("a Folder") {
+					said.extend([does(12, json!({"parent": "Bin"})), does(530, json!({"parent": "Arm"}))]);
+				}
+				if form.starts_with("late") {
+					said.push(set_at(540, 540, 8, "Terrain", json!({"set": {"GlobalWind": [0, 0, 50]}})));
+				}
+				let turned: Vec<bool> = (0..if away.ends_with("no viewer") { 0 } else { 560 }).map(|i| away == "the camera" && (12..530).contains(&i)).collect();
+				let whole = particles_of(&bytes, 3, (560, 8), &said, &turned, &[], (super::Mode::Anew, true));
+				let case = format!("{form} {physics}, away in {away}");
+				assert!(whole[530..].iter().all(|particles| particles.len() == 2), "{case}");
+				let sweeps = [("once", vec![(520, 520, true)]), ("always", (4..560).map(|i| (i, i - 4, true)).collect()), ("in slices", (4..560).map(|i| (i, i - 4, false)).collect::<Vec<_>>())];
+				wrong.extend(all_apart(&case, &bytes, (560, 8), &said, &turned, &sweeps, &whole));
+			}
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// A part whose emitter, on an Attachment (`tip`) or on itself, the wind drags along, a Folder with another part and a Folder in it, and the Terrain that tells the wind.
+	fn arm_in_wind(wind: Vector3, tip: bool) -> Vec<u8> {
+		let part = |name: &str, x: f32| InstanceBuilder::new("Part").with_name(name).with_property("CFrame", CFrame::new(Vector3::new(x, 0.0, 0.0), Matrix3::identity()));
+		let range = |of: f32| rbx_dom_weak::types::NumberRange::new(of, of);
+		let dust = InstanceBuilder::new("ParticleEmitter").with_name("Dust").with_property("Rate", 0.0f32).with_property("WindAffectsDrag", true).with_property("Speed", range(5.0)).with_property("Lifetime", range(20.0));
+		model(vec![
+			InstanceBuilder::new("Terrain").with_name("Terrain").with_property("GlobalWind", wind),
+			part("Arm", 0.0).with_child(if tip { InstanceBuilder::new("Attachment").with_name("Tip").with_child(dust) } else { dust }),
+			InstanceBuilder::new("Folder").with_name("Bin").with_child(part("Leg", 30.0)).with_child(InstanceBuilder::new("Folder").with_name("In")),
+		])
+	}
+
+	/// A key that has `target` at `x`, turned `by` around the Y axis.
+	fn turned_at(at: usize, rate: usize, target: &str, x: f64, by: f64) -> Said {
+		let (sin, cos) = by.sin_cos();
+		let mut said = key_at(at, at, rate, target, x);
+		said.what["keys"][0]["cframe"] = serde_json::json!([x, 0, 0, cos, 0, sin, 0, 1, 0, -sin, 0, cos]);
+		said
+	}
+
+	/// What the scene's host can still correct is not summed up: after a sweep that asked to forget what lies before frame 10, or 99, an Acceleration or a Drag
+	/// for frame 100 comes 501 frames late. That is long after the longest life by then, and the particles are still out, as their clock goes at a tenth. The
+	/// emitter waits in a Folder ("folder") or is drawn all the time.
+	#[test]
+	fn what_comes_after_the_cut_counts_however_late_it_comes() {
+		use serde_json::json;
+		let mut wrong = Vec::new();
+		for form in ["Acceleration", "Drag"] {
+			for (place, viewed) in [("folder", false), ("folder", true), ("part", false), ("part", true)] {
+				let (bytes, home) = arm_leg_and_bin(false, 20.0);
+				let dust = format!("{home}.Dust");
+				let does = |at: usize, what: serde_json::Value| set_at(at, at, 8, &dust, what);
+				let mut said = vec![does(8, json!({"emit": 2, "timeScale": 0.1})), does(341, json!({"set": {"Acceleration": [0, 0, 0]}}))];
+				said.extend((41..=340).filter(|&i| i != 100).map(|i| does(i, json!({"set": {"Acceleration": [if i % 2 == 0 { 10 } else { 20 }, 0, 0]}}))));
+				if place == "folder" {
+					said.extend([does(40, json!({"parent": "Bin"})), does(640, json!({"parent": home}))]);
+				}
+				let without = particles_of(&bytes, 3, (660, 8), &said, &[false; 660][..if viewed { 660 } else { 0 }], &[], (super::Mode::Anew, true));
+				said.push(set_at(601, 100, 8, &dust, if form == "Drag" { json!({"set": {"Drag": 2}}) } else { json!({"set": {"Acceleration": [0, 300, 0]}}) }));
+				let whole = particles_of(&bytes, 3, (660, 8), &said, &[false; 660][..if viewed { 660 } else { 0 }], &[], (super::Mode::Anew, true));
+				assert!(whole[640].len() == 2 && whole[640][0].velocity.distance(without[640][0].velocity) > 1.0, "{form}, {place}, viewed {viewed}: {:?}", whole[640]);
+				let sweeps = [10, 99].map(|cut| [("once", vec![(600, cut, true)]), ("always", (0..660).map(|i| (i, i.min(cut), true)).collect()), ("in slices", (0..660).map(|i| (i, i.min(cut), false)).collect::<Vec<_>>())]);
+				for sweeps in sweeps {
+					wrong.extend(all_apart(&format!("{form}, {place}, viewed {viewed}, cut {}", sweeps[0].1[0].1), &bytes, (660, 8), &said, &[false; 660][..if viewed { 660 } else { 0 }], &sweeps, &whole));
+				}
+			}
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// A sweep goes by what is settled, the past before its cut. In each scene a particle dies between the cut, 16 frames back, and the sweep, and what comes
+	/// late for a frame after the cut has it out again: a TimeScale of 0 or, where its emitter left the world, a parent ("gone"). It has the Speed it was sent out
+	/// with then. It is of an Emit or of a Rate, as old as a particle gets or of a short Lifetime, and with 300 Accelerations summed up before
+	/// ("pulled"). Its emitter waits in a Folder since long, or since just before the sweep ("just left"), or is under its part all along
+	/// ("part").
+	#[test]
+	fn what_comes_late_brings_back_a_particle_that_was_over() {
+		use serde_json::json;
+		let mut wrong = Vec::new();
+		for (form, life, from, end) in [("an Emit", 20.0, 8, 156), ("a Rate", 20.0, 8, 156), ("an Emit", 3.0, 146, 156), ("a Rate", 3.0, 146, 156), ("gone", 20.0, 8, 156), ("pulled", 20.0, 8, 590)] {
+			for (place, viewed) in [("long", false), ("long", true), ("just left", false), ("just left", true), ("part", false), ("part", true)] {
+				let (count, back) = (end + 50, end + 20);
+				let does = |at: usize, what: serde_json::Value| set_at(at, at, 8, "Arm.Dust", what);
+				let mut said: Vec<Said> = (from - 2..from + 8).map(|i| does(i, json!({"set": {"Speed": [i + 3 - from, i + 3 - from]}}))).collect();
+				if form == "a Rate" {
+					said.extend([does(0, json!({"enabled": false})), does(from - 1, json!({"enabled": true})), does(from + 4, json!({"enabled": false}))]);
+				} else {
+					said.push(does(from, json!({"emit": 2})));
+				}
+				if form == "pulled" {
+					said.extend([does(8, json!({"timeScale": 0.1})), does(480, json!({"timeScale": 1}))]);
+					said.extend((41..=340).map(|i| does(i, json!({"set": {"Acceleration": [if i % 2 == 0 { 10 } else { 20 }, 0, 0]}}))));
+				}
+				let leaves = if place == "just left" { end + 14 } else { from + 8 };
+				if place != "part" {
+					said.extend([does(leaves, json!({"parent": "Bin"})), does(back, json!({"parent": "Arm"}))]);
+				}
+				if form == "gone" {
+					let stays = if place == "part" { "Arm" } else { "Bin" };
+					said.extend([does(end + 4, json!({"parent": ""})), does(end + 6, json!({"parent": stays})), set_at(end + 17, end + 4, 8, "Arm.Dust", json!({"parent": stays}))]);
+				}
+				said.push(set_at(end + 17, end + 1 + 3 * usize::from(form != "pulled"), 8, "Arm.Dust", json!({"timeScale": 0})));
+				said.push(does(back + 8, json!({"timeScale": 1})));
+				said.sort_by_key(|said| said.comes);
+				let bytes = arm_with_rate(if form == "a Rate" { 40.0 } else { 0.0 }, life);
+				let turned = vec![false; if viewed { count } else { 0 }];
+				let whole = particles_of(&bytes, 3, (count, 8), &said, &turned, &[], (super::Mode::Anew, true));
+				let case = format!("{form} that lives {life}, {place}, viewed {viewed}");
+				assert!(whole[back].len() >= 2 && whole[back].iter().all(|particle| form == "pulled" || particle.velocity.length() < 9.0), "{case}: {:?}", whole[back]);
+				let window = |since: usize, eager: bool| (since..count).map(|i| (i, i - 16, eager)).collect::<Vec<_>>();
+				let sweeps = [("once", vec![(end + 16, end, true)]), ("twice", vec![(end, end - 6, true), (end + 16, end, true)]), ("always", window(end + 15, true)), ("in slices", window(end + 15, false)), ("all along", window(16, true))];
+				wrong.extend(all_apart(&case, &bytes, (count, 8), &said, &turned, &sweeps, &whole));
+			}
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// A Clear comes late in the very step its emitter leaves for a Folder in, for a moment before a call that waited out of the view was given: the
+	/// particles are gone once it is back, also where one sweep goes past all of that.
+	#[test]
+	fn a_clear_that_comes_late_as_its_emitter_leaves_takes_a_call_that_waited_out_of_the_view() {
+		use serde_json::json;
+		let does = |comes: usize, at: usize, what: serde_json::Value| set_at(comes, at, 8, "Arm.Dust", what);
+		let said = vec![does(12, 12, json!({"emit": 3})), does(22, 15, json!({"clear": true})), does(22, 22, json!({"parent": "Bin"})), does(50, 50, json!({"parent": "Arm"}))];
+		let turned: Vec<bool> = (0..60).map(|i| (10..18).contains(&i)).collect();
+		let bytes = arm_with_rate(0.0, 20.0);
+		let whole = particles_of(&bytes, 3, (60, 8), &said, &turned, &[], (super::Mode::Anew, true));
+		assert!(whole[20].len() == 3 && whole[50].is_empty(), "{} and {}", whole[20].len(), whole[50].len());
+		let sweeps = [("never", vec![]), ("once", vec![(40, 30, true)]), ("twice", vec![(30, 14, true), (40, 30, true)]), ("always", (17..60).map(|i| (i, i - 16, true)).collect())];
+		let wrong = all_apart("a late Clear", &bytes, (60, 8), &said, &turned, &sweeps, &whole);
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// A particle from the first frame a sweep leaves takes along the velocity its part had from before that frame, 1/120 s on both sides, at 240 frames
+	/// a second: its emitter waits in a Folder, or stays, or the Emit comes late.
+	#[test]
+	fn a_particle_from_the_first_frame_left_has_the_velocity_of_its_part() {
+		use serde_json::json;
+		let bytes = arm_with_rate(0.0, 5.0);
+		let mut wrong = Vec::new();
+		// (at 60 frames a second the part has keys between them)
+		for (place, comes, fps) in [("folder", 20, 240), ("folder", 34, 240), ("part", 20, 240), ("part", 34, 240), ("folder", 34, 60), ("part", 20, 60), ("part", 34, 60)] {
+			let does = |comes: usize, at: usize, what: serde_json::Value| set_at(comes, at, fps, "Arm.Dust", what);
+			let keys = 240 / fps;
+			let mut said: Vec<Said> = (0..60 * keys).map(|i| key_at(i.div_ceil(keys), i, 240, "Arm", (i * i) as f64 / 400.0)).filter(|said| said.comes < 60).collect();
+			// (the physics moves it: a part moved by its CFrame has no velocity)
+			said.iter_mut().for_each(|said| said.what["physicsFrom"] = json!(0));
+			said.extend([does(0, 0, json!({"set": {"VelocityInheritance": 1}})), does(comes, 20, json!({"emit": 2}))]);
+			if place == "folder" {
+				said.extend([does(24, 24, json!({"parent": "Bin"})), does(44, 44, json!({"parent": "Arm"}))]);
+			}
+			let whole = particles_of(&bytes, 3, (60, fps), &said, &[], &[], (super::Mode::Anew, true));
+			assert!(whole[50].len() == 2 && whole[50].iter().all(|particle| particle.velocity.x > 20.0), "{place}, {comes}, {fps}: {:?}", whole[50]);
+			let sweeps = [("once", vec![(30, 20, true)]), ("always", (20..60).map(|i| (i, i - 14, true)).collect())];
+			wrong.extend(all_apart(&format!("{place}, comes in {comes}, {fps} a second"), &bytes, (60, fps), &said, &[], &sweeps, &whole));
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// What a live scene goes through of an emitter that waits doesn't grow with how long it does: over the last 200 of 700 frames and of 1,720 (or 1,200 and 2,160), the same
+	/// number of its calls, switches, sets and frames in each, copies of them too, whichever of them there is another one of in every frame. It waits in a
+	/// Folder, with a viewer and without, or is in the view, and the scene forgets its past in every frame, at once or a slice of it. In "past the room" there
+	/// are as many particles out as there can be before those Emits, its clock standing still. In "late" a switch comes two frames late in every frame.
+	/// Nor is any of it left once nothing comes any more, its clock goes on and it has been back in the view.
+	#[test]
+	fn a_frame_goes_through_as_much_however_long_an_emitter_waits() {
+		goes_through_as_much(None);
+	}
+
+	/// The same with an Emit in every frame too.
+	#[test]
+	fn a_frame_goes_through_as_much_however_often_an_emitter_that_waits_is_called_too() {
+		goes_through_as_much(Some("Emit"));
+	}
+
+	/// The same with a TimeScale in every frame too.
+	#[test]
+	fn a_frame_goes_through_as_much_however_often_an_emitter_that_waits_gets_a_time_scale_too() {
+		goes_through_as_much(Some("TimeScale"));
+	}
+
+	/// Nor with how long one of its particles stays out, its clock standing still ("frozen") or nearly so ("slowed"), nor with an Emit that waits for its
+	/// emitter to be in the view: whatever carried the emitter then, and could since, becomes something else in each of 1,000 frames and of 2,000, 500
+	/// quiet ones after them. In the last 200 of the moves and of the quiet ones a frame goes through as much in both, and the scene holds as much.
+	#[test]
+	fn a_frame_goes_through_as_much_however_often_what_carries_a_particle_that_stays_out_changes() {
+		use serde_json::json;
+		let to = |i: usize, target: &str, a: &str, b: &str| set_at(i, i, 16, target, json!({"parent": if i.is_multiple_of(2) { a } else { b }}));
+		let place = |i: usize| json!([i % 7, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]);
+		let mut wrong = Vec::new();
+		for (kind, home) in [
+			("the emitter between Folders", "Bin.One"), ("the emitter between parts", "Arm"), ("the emitter between its part and a Folder", "Arm"), ("its Folder", "Bin.One"), ("its Folder's Folder", "Bin.One.In"),
+			("its Attachment between parts", "Arm.Tip"), ("its Attachment between a part and a Model", "Arm.Tip"), ("its Model's PrimaryPart", "Bin.Rig.Tip"), ("its Model's pivot", "Bin.Rig.Tip"), ("its Model's part", "Bin.Rig.Tip"),
+			("its part", "Arm.Tip"), ("its part's keys", "Arm.Tip"), ("its part's parent", "Arm.Tip"), ("another part's parent", "Arm.Tip"), ("its Brightness", "Arm.Tip"), ("the emitter between Folders, late", "Bin.One"),
+			("parts that physics takes", "Arm.Tip"), ("parts that physics takes, LockedToPart", "Arm.Tip"),
+		] {
+			let taken = kind.starts_with("parts that");
+			let moves = |i: usize| match kind {
+				"the emitter between Folders" => to(i, "Arm.Tip.Dust", "Bin.One", "Bin.Two"),
+				"the emitter between parts" => to(i, "Arm.Tip.Dust", "Arm", "Leg"),
+				"the emitter between its part and a Folder" => to(i, "Arm.Tip.Dust", "Arm", "Bin.One"),
+				"its Folder" => to(i, "Bin.One", "Bin.Two", "Bin"),
+				"its Folder's Folder" => to(i, "Bin.One", "Bin.Two", "Bin"),
+				"its Attachment between parts" => to(i, "Arm.Tip", "Arm", "Leg"),
+				"its Attachment between a part and a Model" => to(i, "Arm.Tip", "Arm", "Bin.Rig"),
+				"its Model's PrimaryPart" => set_at(i, i, 16, "Bin.Rig", json!({"set": {"PrimaryPart": if i.is_multiple_of(2) { "Bin.Rig.A" } else { "Bin.Rig.B" }}})),
+				"its Model's pivot" => set_at(i, i, 16, "Bin.Rig", json!({"set": {"WorldPivotData": place(i)}})),
+				"its Model's part" => set_at(i, i, 16, "Bin.Rig.A", json!({"set": {"CFrame": place(i)}})),
+				"its part" => set_at(i, i, 16, "Arm", json!({"set": {"CFrame": place(i)}})),
+				_ if taken => taken_at(i, 16, i),
+				"its part's keys" => key_at(i, i, 16, "Arm", (i % 7) as f64),
+				"its part's parent" => to(i, "Arm", "Bin.One", "Bin.Two"),
+				"another part's parent" => to(i, "Leg", "Bin.One", "Bin.Two"),
+				"its Brightness" => set_at(i, i, 16, "Arm.Tip.Dust", json!({"set": {"Brightness": i % 7}})),
+				_ => set_at(i, i - 2, 16, "Arm.Tip.Dust", json!({"parent": if i.is_multiple_of(2) { "Bin.One" } else { "Bin.Two" }})),
+			};
+			for (holds, viewed) in [("frozen", false), ("frozen", true), ("slowed", false), ("slowed", true), ("an Emit waits", true)] {
+				let went = [1000, 2000].map(|count: usize| {
+					let does = |i: usize, what: serde_json::Value| set_at(i, i, 16, "Arm.Tip.Dust", what);
+					let mut said = vec![does(5, json!({"emit": 1}))];
+					if home.starts_with("Bin.Rig") {
+						said.push(set_at(3, 3, 16, "Arm.Tip", json!({"parent": "Bin.Rig"})));
+					}
+					if holds != "an Emit waits" {
+						said.push(does(6, json!({"timeScale": if holds == "frozen" { 0.0 } else { 0.002 }})));
+					}
+					if home.starts_with("Bin.One") || holds == "an Emit waits" {
+						said.push(does(8, json!({"parent": if home.ends_with("In") { home } else { "Bin.One" }})));
+					}
+					if holds == "an Emit waits" {
+						said.push(does(12, json!({"emit": 1})));
+					}
+					said.extend((20..count).map(moves));
+					if taken {
+						said.extend((0..count).map(|i| key_at(i, i, 16, "Arm", (i % 7) as f64)));
+					}
+					if kind.ends_with("LockedToPart") {
+						said.push(does(0, json!({"set": {"LockedToPart": true}})));
+					}
+					let (went, live) = goes_through(&arm_leg_and_rig(if taken { count } else { 0 }), (count, count + 500), &said, viewed, true);
+					(went, live.kept.as_ref().map_or(0, |(state, ..)| state.held().iter().sum()) + live.playback.actions.len())
+				});
+				let [(less, held), (more, held_more)] = went;
+				// (each part that physics takes has a key itself, and each of the 200 sweeps looks at its track once, as `forget_before_all` works out anew what
+				// is needed; the frames, 0 and 2, don't)
+				let parts = if taken { 1000 } else { 0 };
+				if held_more > held + 200 + parts || (0..4).any(|at| more[at] > less[at] + less[at] / 10 + 200 + at % 2 * 200 * parts) {
+					wrong.push(format!("{kind}, {holds}, viewed {viewed}: {less:?} and {more:?}, held {held} and {held_more}"));
+				}
+			}
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// A part with an emitter of Rate 0 on its Attachment, another part, and a Folder with two more, a Model of two parts and `more` parts ([`taken_at`]).
+	fn arm_leg_and_rig(more: usize) -> Vec<u8> {
+		let part = |name: &str, x: f32| InstanceBuilder::new("Part").with_name(name).with_property("CFrame", CFrame::new(Vector3::new(x, 0.0, 0.0), Matrix3::identity()));
+		let folder = |name: &str| InstanceBuilder::new("Folder").with_name(name);
+		let life = rbx_dom_weak::types::NumberRange::new(20.0, 20.0);
+		let dust = InstanceBuilder::new("ParticleEmitter").with_name("Dust").with_property("Rate", 0.0f32).with_property("Lifetime", life);
+		let rig = InstanceBuilder::new("Model").with_name("Rig").with_child(part("A", 3.0)).with_child(part("B", 9.0));
+		model(vec![
+			part("Arm", 0.0).with_child(InstanceBuilder::new("Attachment").with_name("Tip").with_child(dust)),
+			part("Leg", 30.0),
+			(0..more).fold(folder("Bin").with_child(folder("One").with_child(folder("In"))).with_child(folder("Two")).with_child(rig), |bin, i| bin.with_child(part(&format!("Part{i}"), 50.0))),
+		])
+	}
+
+	/// What another one comes of in every frame, with the emitter's Rate.
+	type Kind = (&'static str, f32, fn(usize) -> Said);
+
+	fn kinds() -> [Kind; 15] {
+		use serde_json::json;
+		fn dust(i: usize, what: serde_json::Value) -> Said {
+			set_at(i, i, 16, "Arm.Dust", what)
+		}
+		[
+			("Emit", 0.0, |i| dust(i, json!({"emit": 1}))),
+			("Emit past the room", 0.0, |i| dust(i, json!({"emit": 1}))),
+			("Enabled", 4.0, |i| dust(i, json!({"enabled": i % 2 == 0}))),
+			("TimeScale", 4.0, |i| dust(i, json!({"timeScale": if i % 2 == 0 { 1.0 } else { 0.5 }}))),
+			("Speed", 4.0, |i| dust(i, json!({"set": {"Speed": [i % 7, i % 7]}}))),
+			("Acceleration", 4.0, |i| dust(i, json!({"set": {"Acceleration": [i % 7, 0, 0]}}))),
+			("Acceleration, its clock still", 16.0, |i| dust(i, json!({"set": {"Acceleration": [i % 7, 0, 0]}}))),
+			("Parent of another part", 4.0, |i| set_at(i, i, 16, "Leg", json!({"parent": if i % 2 == 0 { "Bin" } else { "" }}))),
+			("late", 4.0, |i| set_at(i, i - 2, 16, "Arm.Dust", json!({"enabled": i % 2 == 0}))),
+			("Clear", 4.0, |i| dust(i, json!({"clear": true}))),
+			("Rate", 4.0, |i| dust(i, json!({"set": {"Rate": 4 + i % 2}}))),
+			("Motion of its part", 4.0, |i| key_at(i, i, 16, "Arm", (i % 7) as f64)),
+			("out of the world and back", 4.0, |i| dust(i, json!({"parent": if i % 2 == 0 { "" } else { "Arm" }}))),
+			// (each time with something left over of the step before: whether that gives a particle is known once it is back)
+			("switched off as it leaves", 40.0, |i| dust(i, [json!({"parent": "Bin", "enabled": false}), json!({"set": {"Speed": [i % 7, i % 7]}}), json!({"parent": "Arm"}), json!({"enabled": true})][i % 4].clone())),
+			("Speed, switched off as it left", 40.0, |i| dust(i, json!({"set": {"Speed": [i % 7, i % 7]}}))),
+		]
+	}
+
+	/// Each of the [`kinds`], and the one `too` in the same frames.
+	fn goes_through_as_much(too: Option<&str>) {
+		use serde_json::json;
+		let does = |i: usize, what: serde_json::Value| set_at(i, i, 16, "Arm.Dust", what);
+		let too = too.map(|too| kinds().into_iter().find(|kind| kind.0 == too).unwrap());
+		let mut wrong = Vec::new();
+		for (kind, rate, said_at) in kinds() {
+			// (what is there already, or would set the clock that stands still)
+			if too.is_some_and(|too| too.0 == kind || too.0 == "TimeScale" && (kind.starts_with("Emit") || kind.ends_with("still"))) {
+				continue;
+			}
+			let called = kind.starts_with("Emit") || too.is_some_and(|too| too.0 == "Emit");
+			// (there are as many particles out as there can be: too many to draw them in every frame)
+			let full = kind.ends_with("the room") || called && kind.ends_with("still");
+			for (place, viewed) in ["in a Folder", "in the view", "in a Folder, out of the world once", "never in the world"].into_iter().flat_map(|place| [(place, false), (place, true)]) {
+				let (folder, worlds) = (place.starts_with("in a Folder"), place.contains("world"));
+				if !folder && (full || kind.ends_with("left")) || folder && kind.ends_with("leaves") || worlds && (full || kind.ends_with("leaves") || kind.starts_with("out of") || too.is_some_and(|too| too.0 != "Emit")) {
+					continue;
+				}
+				for eager in [true, false] {
+					if worlds && !eager {
+						continue;
+					}
+					// (what is folded once there are 256 is so every 255 frames, or every second time that 240 slices are through; of the turns every third)
+					let went = [0, if eager { 4 * 255 } else if kind.ends_with("leaves") { 6 * 240 } else { 4 * 240 }].map(|more: usize| {
+						let count = more + if eager { 700 } else { 1200 };
+						let mut said: Vec<Said> = (10..count).map(said_at).chain(too.into_iter().flat_map(|too| (10..count).map(too.2))).collect();
+						if full {
+							said.push(does(1, json!({"emit": 65_536})));
+						}
+						if kind.ends_with("the room") || kind.ends_with("still") {
+							said.push(does(3, json!({"timeScale": 0})));
+						}
+						if worlds {
+							said.push(does(if folder { 3 } else { 0 }, json!({"parent": ""})));
+						}
+						if worlds && folder {
+							said.push(does(5, json!({"parent": "Arm"})));
+						}
+						if folder {
+							said.push(does(6, if kind.ends_with("left") { json!({"parent": "Bin", "enabled": false}) } else { json!({"parent": "Bin"}) }));
+						}
+						// (with a viewer its clock goes on once it is back)
+						said.push(does(count, if viewed && !full && place != "never in the world" { json!({"timeScale": 1, "parent": "Arm"}) } else { json!({"timeScale": 1}) }));
+						if folder && !full {
+							said.push(does(count + 340, json!({"parent": "Bin"})));
+						}
+						goes_through(&arm_with_rate(rate, 2.0), (count, count + if eager { 580 } else { 580 + 2 * 240 }), &said, viewed, eager).0
+					});
+					for (index, when) in ["the frames as they come", "the sweeps as they come", "the frames after them", "the sweeps after them"].into_iter().enumerate() {
+						let [less, more] = went.map(|went| went[index]);
+						// (in a frame an Emit has the history of an emitter in the view worked out from all of its Emits. Each parenting into or out of the world has its timeline
+						// worked out from all of its calls, of which a sweep takes what was seen, and so has each thing it is told once it was out of it)
+						if index == 0 && called && (place == "in the view" || kind.contains("as it leaves")) || index == 0 && worlds && folder && (called || kind == "Clear") || index < 2 && kind.starts_with("out of the world") {
+							continue;
+						}
+						// (what isn't folded yet is not quite as much at both, in slices still less so with the many turns; and the Rate of one that was out of the world is gone through once from the start, as the
+						// first of what it was told is forgotten)
+						if more > less + less / if !eager && kind.ends_with("leaves") { 4 } else { 10 } + if worlds && index == 3 { 200 + 4 * 255 } else { 200 } {
+							wrong.push(format!("{kind}, {place}, viewed {viewed}, eager {eager}, {when}: {less} and {more}"));
+						}
+					}
+				}
+			}
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// How many calls, switches, sets and frames of its emitter a scene of `count` frames goes through in the last 200, and in those before `end`, each in its
+	/// frames and in its sweeps, where it forgets what is 16 frames back; and that scene.
+	fn goes_through(bytes: &[u8], (count, end): (usize, usize), said: &[Said], viewed: bool, eager: bool) -> ([usize; 4], Live) {
+		let mut live = Live::new().without_screen().with_mode(super::Mode::Kept).with_history_fast(true);
+		let parents = [const { String::new() }; 3];
+		let mut went = [0; 4];
+		for i in 0..end {
+			let now = |key: bool| said.iter().filter(move |said| said.comes == i && said.key == key).map(|said| &said.what).collect::<Vec<_>>();
+			let playback = serde_json::to_vec(&serde_json::json!({"frames": [i as f64 / 16.0], "motion": now(true), "actions": now(false)})).unwrap();
+			let camera = if viewed { serde_json::to_vec(&serde_json::json!([{"at": i as f64 / 16.0, "cframe": [0, 0, 60, 1, 0, 0, 0, 1, 0, 0, 0, 1], "fov": 70}])).unwrap() } else { Vec::new() };
+			let before = crate::scene::playback::visits();
+			live.push(LiveFrame { scene: (i == 0).then_some(bytes), parents: if i == 0 { &parents } else { &[] }, playback: &playback, camera: &camera, ..Default::default() }).unwrap();
+			live.frame().unwrap();
+			let drawn = crate::scene::playback::visits();
+			let cut = i.saturating_sub(16) as f32 / 16.0;
+			if eager { live.forget_before_all(cut) } else { live.forget_before(cut) };
+			let counted = [drawn - before, crate::scene::playback::visits() - drawn];
+			for (from, last) in [(0, count), (2, end)] {
+				if (last - 200..last).contains(&i) {
+					went[from] += counted[0];
+					went[from + 1] += counted[1];
+				}
+			}
+		}
+		(went, live)
+	}
+
+	/// Whether what is `held` is no more in the `later` frames than in the `earlier` ones, but for one thing that came late between.
+	fn levels_off(held: &[usize], earlier: std::ops::Range<usize>, later: std::ops::Range<usize>) -> bool {
+		held[later].iter().max().unwrap() <= &(held[earlier].iter().max().unwrap() + 1)
+	}
+
+	/// A step at 16 frames a second is longer than what a Rate gives particles for at once, and the rest counts with the next one. So an emitter switched on in the
+	/// last frame before a viewer loses sight of it gives a particle in the frame after, with the Speed of that one, 9, and not of a later one, 12. It is
+	/// in a Folder then ("folder"), or the camera is turned away.
+	#[test]
+	fn a_particle_from_what_was_left_of_the_last_step_in_the_view_keeps_what_it_was_sent_out_with() {
+		use serde_json::json;
+		let speed = rbx_dom_weak::types::NumberRange::new(5.0, 5.0);
+		let part = |name: &str| InstanceBuilder::new("Part").with_name(name).with_property("CFrame", CFrame::new(Vector3::new(0.0, 0.0, 0.0), Matrix3::identity()));
+		let bytes = model(vec![part("Arm").with_child(InstanceBuilder::new("ParticleEmitter").with_name("Dust").with_property("Enabled", false).with_property("Rate", 40.0f32).with_property("Speed", speed).with_property("Lifetime", speed)), part("Leg"), InstanceBuilder::new("Folder").with_name("Bin")]);
+		let does = |at: usize, what: serde_json::Value| set_at(at, at, 16, "Arm.Dust", what);
+		let mut wrong = Vec::new();
+		for turns in [false, true] {
+			let mut said = vec![does(19, json!({"enabled": true})), does(20, json!({"set": {"Speed": [9, 9]}})), does(22, json!({"set": {"Speed": [12, 12]}}))];
+			if !turns {
+				said.extend([does(20, json!({"parent": "Bin"})), does(36, json!({"parent": "Arm"}))]);
+			}
+			let turned: Vec<bool> = (0..50).map(|i| turns && (20..36).contains(&i)).collect();
+			let whole = particles_of(&bytes, 3, (50, 16), &said, &turned, &[], (super::Mode::Anew, true));
+			assert!(whole[36].iter().any(|particle| (particle.velocity.length() - 9.0).abs() < 1e-3), "turned {turns}: {:?}", whole[36]);
+			let sweeps = [("once", vec![(35, 35, true)]), ("always", (0..50).map(|i| (i, i, true)).collect()), ("in slices", (0..50).map(|i| (i, i, false)).collect::<Vec<_>>())];
+			wrong.extend(all_apart(&format!("turned {turns}"), &bytes, (50, 16), &said, &turned, &sweeps, &whole));
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// While an emitter waits out of the view, in a Folder or with the camera turned away, an Enabled, a Rate or a longer Lifetime comes late for a frame it was in
+	/// the view in: in "covered" the Enabled, before one that was there in time and switched it off. The particles it gives from there on have the Speeds of their frames, each another one, also where the scene forgets those before the emitter is back: a
+	/// second later, or without a viewer after longer than any particle lives, its clock standing still. (With one, particles age by the time they were out of
+	/// its view, whatever their clock does.)
+	#[test]
+	fn particles_that_come_late_to_a_waiting_emitter_have_the_speeds_of_their_frames() {
+		use serde_json::json;
+		let speed = rbx_dom_weak::types::NumberRange::new(5.0, 5.0);
+		let part = |name: &str| InstanceBuilder::new("Part").with_name(name).with_property("CFrame", CFrame::new(Vector3::new(0.0, 0.0, 0.0), Matrix3::identity()));
+		let mut wrong = Vec::new();
+		for form in ["enabled", "covered", "rate", "lifetime"] {
+			let life = if form == "lifetime" { rbx_dom_weak::types::NumberRange::new(0.3, 0.3) } else { speed };
+			let dust = InstanceBuilder::new("ParticleEmitter").with_name("Dust").with_property("Enabled", ["rate", "lifetime"].contains(&form)).with_property("Rate", if form == "rate" { 0.0f32 } else { 40.0 }).with_property("Speed", speed).with_property("Lifetime", life);
+			let bytes = model(vec![part("Arm").with_child(dust), part("Leg"), InstanceBuilder::new("Folder").with_name("Bin")]);
+			let does = |at: usize, what: serde_json::Value| set_at(at, at, 16, "Arm.Dust", what);
+			for (place, back) in [("folder", 36), ("folder, viewed", 36), ("turned", 36), ("folder", 400)] {
+				let count = back + 14;
+				let mut said: Vec<Said> = (0..=30).map(|i| does(i, json!({"set": {"Speed": [5 + i, 5 + i]}}))).collect();
+				if back == 400 {
+					said.extend([does(20, json!({"timeScale": 0})), does(back, json!({"timeScale": 1}))]);
+				}
+				if form == "covered" {
+					said.push(does(17, json!({"enabled": false})));
+				}
+				if place != "turned" {
+					said.extend([does(20, json!({"parent": "Bin"})), does(back, json!({"parent": "Arm"}))]);
+				}
+				let turned: Vec<bool> = (0..if place == "folder" { 0 } else { count }).map(|i| place == "turned" && (20..back).contains(&i)).collect();
+				let show = |said: &[Said]| particles_of(&bytes, 3, (count, 16), said, &turned, &[], (super::Mode::Anew, true));
+				let before = show(&said)[back].len();
+				said.push(match form {
+					"rate" => set_at(25, 11, 16, "Arm.Dust", json!({"set": {"Rate": 40}})),
+					"lifetime" => set_at(25, 9, 16, "Arm.Dust", json!({"set": {"Lifetime": [5, 5]}})),
+					_ => set_at(25, if form == "covered" { 12 } else { 15 }, 16, "Arm.Dust", json!({"enabled": true})),
+				});
+				let whole = show(&said);
+				assert!(whole[back].len() > before + 8 && (before == 0 || form == "lifetime"), "{form}, {place}, back at {back}: {before} and {}", whole[back].len());
+				let mut speeds: Vec<i32> = whole[back].iter().map(|particle| particle.velocity.length().round() as i32).collect();
+				speeds.sort_unstable();
+				speeds.dedup();
+				assert!(speeds.len() > 3, "{form}, {place}, back at {back}: {speeds:?}");
+				let sweeps = [("once", vec![(27, 27, true)]), ("always", (26..count).map(|i| (i, i, true)).collect()), ("in slices", (26..count).map(|i| (i, i, false)).collect::<Vec<_>>())];
+				wrong.extend(all_apart(&format!("{form}, {place}, back at {back}"), &bytes, (count, 16), &said, &turned, &sweeps, &whole));
+			}
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// What an emitter's clock did out of the view is known once the first frame it is back in is swept: a TimeScale that comes late for that one is the one of
+	/// all the time away. So a sweep up to that frame keeps what its particles were sent out with.
+	#[test]
+	fn a_time_scale_that_comes_late_for_the_frame_an_emitter_is_back_in_counts_for_all_the_time_away() {
+		use serde_json::json;
+		let does = |comes: usize, at: usize, what: serde_json::Value| set_at(comes, at, 8, "Arm.Dust", what);
+		let speed = |at: usize, speed: i32| does(at, at, json!({"set": {"Speed": [speed, speed]}}));
+		let turned: Vec<bool> = (0..200).map(|i| (16..176).contains(&i)).collect();
+		let bytes = arm_with_rate(0.0, 20.0);
+		let mut wrong = Vec::new();
+		for folder in [false, true] {
+			let mut said = vec![speed(6, 4), does(8, 8, json!({"emit": 3})), speed(12, 9), does(30, 30, json!({"timeScale": 0})), does(176, 176, json!({"timeScale": 1})), does(193, 176, json!({"timeScale": 0}))];
+			let turned = if folder { vec![false; 200] } else { turned.clone() };
+			if folder {
+				said.extend([does(16, 16, json!({"parent": "Bin"})), does(176, 176, json!({"parent": "Arm"}))]);
+			}
+			let whole = particles_of(&bytes, 3, (200, 8), &said, &turned, &[], (super::Mode::Anew, true));
+			assert!(whole[192].is_empty() && whole[193].len() == 3 && whole[193].iter().all(|particle| (particle.velocity.length() - 4.0).abs() < 1e-3), "{:?}", whole[193]);
+			let sweeps = [("once", vec![(192, 176, true)]), ("twice", vec![(177, 176, true), (192, 176, true)]), ("always", (0..200_usize).map(|i| (i, i.saturating_sub(17), true)).collect()), ("in slices", (0..200_usize).map(|i| (i, i.saturating_sub(17), false)).collect())];
+			wrong.extend(all_apart(&format!("folder {folder}"), &bytes, (200, 8), &said, &turned, &sweeps, &whole));
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// An emitter that is switched off in the first frame out of the view gives what its Rate had left over of the step before while a particle is still out
+	/// there, and whether one is goes by the TimeScale it comes back with: known only then, though the scene has forgotten the switches. What it had left over
+	/// of a particle counts once it is switched on again, in the time away or after, if no Clear came between.
+	#[test]
+	fn a_switch_as_the_emitter_leaves_the_view_goes_by_the_time_scale_it_comes_back_with() {
+		use serde_json::json;
+		let does = |at: usize, what: serde_json::Value| set_at(at, at, 16, "Arm.Dust", what);
+		let bytes = arm_with_rate(40.0, 0.1);
+		let mut wrong = Vec::new();
+		let mut given = Vec::new();
+		for folder in [false, true] {
+			for (form, more) in [
+				("off", vec![]), ("on again", vec![does(40, json!({"enabled": true}))]), ("on there", vec![does(28, json!({"enabled": true}))]),
+				("on and off there", vec![does(23, json!({"enabled": true})), does(26, json!({"enabled": false})), does(40, json!({"enabled": true}))]),
+				("cleared there", vec![does(23, json!({"clear": true})), does(40, json!({"enabled": true}))]), ("a Clear before", vec![does(17, json!({"clear": true}))]),
+			] {
+				for scale in [0.0, 0.5, 1.0] {
+					let mut said = vec![does(0, json!({"enabled": false})), does(18, json!({"emit": 2})), does(19, json!({"enabled": true})), does(20, json!({"enabled": false})), does(30, json!({"timeScale": scale}))];
+					said.extend(more.clone());
+					said.extend((0..50).map(|i| does(i, json!({"set": {"Speed": [i + 1, i + 1]}}))));
+					if folder {
+						said.extend([does(20, json!({"parent": "Bin"})), does(36, json!({"parent": "Arm"}))]);
+					}
+					said.sort_by_key(|said| said.comes);
+					let turned: Vec<bool> = (0..50).map(|i| !folder && (20..36).contains(&i)).collect();
+					let whole = particles_of(&bytes, 3, (50, 16), &said, &turned, &[], (super::Mode::Anew, true));
+					given.push((form, scale, whole[36].len()));
+					let sweeps = [("once", vec![(25, 25, true)]), ("twice", vec![(25, 25, true), (33, 33, true)]), ("as it is back", vec![(25, 21, true), (36, 36, true)]), ("always", (0..50).map(|i| (i, i, true)).collect()), ("in slices", (0..50).map(|i| (i, i, false)).collect())];
+					wrong.extend(all_apart(&format!("{form}, folder {folder}, by {scale}"), &bytes, (50, 16), &said, &turned, &sweeps, &whole));
+				}
+			}
+		}
+		assert!(given.contains(&("off", 0.0, 3)) && given.contains(&("off", 1.0, 0)), "{given:?}");
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// The same where the emitter is drawn as it is back, by a TimeScale that a late one takes back: its Rate then went by a clock that wasn't settled, and a
+	/// sweep doesn't go by that. By its longest Lifetime, as that is changed later, the burst's particles could still be out, and it was away for longer than any
+	/// lives, so that only what held in the frames they can be from is kept.
+	#[test]
+	fn a_switch_as_the_emitter_leaves_the_view_goes_by_a_time_scale_that_comes_late_for_the_frame_it_is_back_in() {
+		use serde_json::json;
+		let bytes = arm_with_rate(40.0, 0.2);
+		let mut wrong = Vec::new();
+		for folder in [false, true] {
+			for (first, late) in [(1.0, 0.0), (0.0, 1.0)] {
+				let does = |at: usize, what: serde_json::Value| set_at(at, at, 8, "Arm.Dust", what);
+				let mut said = vec![does(0, json!({"enabled": false})), does(14, json!({"emit": 2})), does(15, json!({"enabled": true})), does(16, json!({"enabled": false})), does(30, json!({"timeScale": 0})), does(33, json!({"set": {"Lifetime": [0.3, 0.3]}}))];
+				said.extend([does(190, json!({"timeScale": first})), set_at(192, 190, 8, "Arm.Dust", json!({"timeScale": late}))]);
+				said.extend((0..200).map(|i| does(i, json!({"set": {"Speed": [i + 1, i + 1]}}))));
+				if folder {
+					said.extend([does(16, json!({"parent": "Bin"})), does(190, json!({"parent": "Arm"}))]);
+				}
+				said.sort_by_key(|said| said.comes);
+				let turned: Vec<bool> = (0..200).map(|i| !folder && (16..190).contains(&i)).collect();
+				let whole = particles_of(&bytes, 3, (200, 8), &said, &turned, &[], (super::Mode::Anew, true));
+				assert_eq!([191, 192].map(|i: usize| whole[i].len()), if late == 0.0 { [0, 3] } else { [3, 0] }, "folder {folder}, {first} and {late}");
+				let sweeps = [("once", vec![(190, 190, true)]), ("later", vec![(191, 190, true)]), ("twice", vec![(25, 25, true), (191, 190, true)]), ("always", (0..200_usize).map(|i| (i, i.saturating_sub(2), true)).collect()), ("in slices", (0..200_usize).map(|i| (i, i.saturating_sub(2), false)).collect())];
+				wrong.extend(all_apart(&format!("folder {folder}, {first} and {late}"), &bytes, (200, 8), &said, &turned, &sweeps, &whole));
+			}
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// The flights of particles out of the view, through 300 changes of the Acceleration that are forgotten, go by the TimeScale for the frame their emitter is
+	/// back in, also by one that comes late for it: once they are drawn by another one, and where by that none was left.
+	#[test]
+	fn a_flight_goes_by_a_time_scale_that_comes_late_for_the_frame_its_emitter_is_back_in() {
+		use serde_json::json;
+		let does = |comes: usize, at: usize, what: serde_json::Value| set_at(comes, at, 8, "Arm.Dust", what);
+		let viewed = [false; 670];
+		let mut wrong = Vec::new();
+		for (first, late) in [(1.0, 0.1), (0.1, 0.0), (0.0, 0.2), (0.2, 0.05)] {
+			// (the clock its Lifetime is also held to goes on as it was before it left)
+			let mut said = vec![does(4, 4, json!({"emit": 3})), does(5, 5, json!({"timeScale": 0.001})), does(10, 10, json!({"parent": "Bin"}))];
+			said.extend((41..=340).map(|i| does(i, i, json!({"set": {"Acceleration": [(i % 7) as i32 - 3, (i % 3) as i32 - 1, i % 5]}}))));
+			said.extend([does(640, 640, json!({"parent": "Arm"})), does(640, 640, json!({"timeScale": first})), does(646, 640, json!({"timeScale": late}))]);
+			let whole = particles_of(&arm_and_bin(20.0), 2, (670, 8), &said, &viewed, &[], (super::Mode::Anew, true));
+			assert!(whole[645].len() == if first == 1.0 { 0 } else { 3 } && whole[646].len() == 3, "{first}, {late}: {} and {}", whole[645].len(), whole[646].len());
+			let sweeps = [("once", vec![(600, 600, true)]), ("as it is back", vec![(600, 600, true), (642, 640, true)]), ("always", (10..670).map(|i| (i, i - 7, true)).collect::<Vec<_>>())];
+			for (way, sweeps) in sweeps {
+				let seen = particles_of(&arm_and_bin(20.0), 2, (670, 8), &said, &viewed, &sweeps, (super::Mode::Kept, true));
+				wrong.extend(first_apart(&seen, &whole).map(|apart| format!("{first}, {late}, {way}: {apart:?}")));
+			}
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// Random scenes around the two ends of the times an emitter is out of the view, in a Folder or with the camera turned away: switches, calls, TimeScales and
+	/// sets right before, in and after the frames it leaves in and is back in, in time and late, and for the last of them a late key of the camera; with lives
+	/// shorter and longer than these times; and sweeps up to these very frames and one beside them.
+	#[test]
+	fn a_scene_that_forgets_up_to_the_ends_of_the_time_away_draws_particles_as_one_made_anew() {
+		let mut wrong = Vec::new();
+		let mut most = 0;
+		for seed in (0..24_u64).chain([29, 41, 45, 47, 56, 106]) {
+			let (bytes, said, turned, sweeps) = around_the_ends(seed);
+			let times = (turned.len(), if seed.is_multiple_of(2) { 16 } else { 8 });
+			let whole = particles_of(&bytes, 3, times, &said, &turned, &[], (super::Mode::Anew, true));
+			most = most.max(whole.iter().map(Vec::len).max().unwrap());
+			wrong.extend(all_apart(&format!("seed {seed}"), &bytes, times, &said, &turned, &[sweeps], &whole));
+		}
+		assert!(most > 4, "{most}");
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// One of those scenes: its file, what it is told, where the camera is turned away and its sweeps.
+	fn around_the_ends(seed: u64) -> (Vec<u8>, Vec<Said>, Vec<bool>, Way<'static>) {
+		use serde_json::json;
+		let (count, fps) = (110, if seed.is_multiple_of(2) { 16 } else { 8 });
+		let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x6A09_E667);
+		for _ in 0..4 {
+			random.next();
+		}
+		let life = [0.1, 0.1, 0.15, 0.2, 0.3, 0.5, 3.0, 20.0][(random.next() % 8) as usize];
+		let bytes = arm_with_rate([40.0, 40.0, 13.0, 0.0][(random.next() % 4) as usize], life);
+		let does = |comes: usize, at: usize, what: serde_json::Value| set_at(comes, at, fps, "Arm.Dust", what);
+		let (mut said, mut sweeps, mut cut) = (Vec::new(), Vec::new(), 0usize);
+		if random.chance(50) {
+			said.push(does(0, 0, json!({"enabled": false})));
+		}
+		// (the frames it leaves in and is back in, and what is told and swept around them: it gives some and is switched off as it leaves, or its clock is set
+		// late for the frame it is back in)
+		let (mut ends, mut folders, mut turned, mut at) = (Vec::new(), Vec::new(), vec![false; count], 0);
+		let (mut told, mut forgets) = (Vec::new(), vec![None; count]);
+		let scale = |random: &mut Random| {
+			let scale = [0.0, 0.0, 0.1, 0.25, 1.0][(random.next() % 5) as usize];
+			json!({"timeScale": scale})
+		};
+		loop {
+			let leaves = at + 3 + random.next() as usize % 12;
+			let back = leaves + 1 + random.next() as usize % if random.chance(30) { 40 } else { 10 };
+			if back + 4 >= count {
+				break;
+			}
+			if random.chance(40) {
+				folders.extend([(leaves, "Bin"), (back, "Arm")]);
+			} else {
+				turned[leaves..back].fill(true);
+			}
+			let within = |random: &mut Random, from: usize, to: usize| from + random.next() as usize % (to - from).max(1);
+			// (an Emit as long before it leaves as its particles live, and it is on for the frame before only: a slower clock decides after the sweep)
+			let calls = leaves.saturating_sub((life * fps as f32).ceil() as usize);
+			if random.chance(60) && calls > at {
+				told.extend([(calls, json!({"enabled": false})), (calls, json!({"emit": 1 + random.next() % 3})), (leaves - 1, json!({"enabled": true})), (leaves, json!({"enabled": false}))].map(|(at, what)| (at, at, what)));
+				let sweeps = within(&mut random, leaves, back);
+				forgets[sweeps] = Some((leaves + random.next() as usize % 2).min(sweeps));
+				let comes = within(&mut random, sweeps + 1, back);
+				told.push((comes, comes, scale(&mut random)));
+			}
+			// (its clock slow as it leaves and not as it is back, which a late one takes back after the sweep)
+			if random.chance(60) {
+				let sweeps = back + random.next() as usize % 3;
+				forgets[sweeps] = Some((back - 1 + random.next() as usize % 3).min(sweeps));
+				told.extend([(leaves, leaves, scale(&mut random)), (back, back, json!({"timeScale": 1})), (sweeps + 1, back, scale(&mut random))]);
+			}
+			ends.extend([leaves, back]);
+			at = back;
+		}
+		let what = |random: &mut Random| match random.next() % 13 {
+			0..=2 => json!({"enabled": true}),
+			12 => {
+				let life = [0.1, 0.2, 0.4][(random.next() % 3) as usize];
+				json!({"set": {"Lifetime": [life, life]}})
+			}
+			3..=5 => json!({"enabled": false}),
+			6 | 7 => json!({"emit": 1 + random.next() % 3}),
+			8 => json!({"clear": true}),
+			_ => scale(random),
+		};
+		let always = random.chance(15);
+		for i in 0..count {
+			for &(_, to) in folders.iter().filter(|&&(at, _)| at == i) {
+				said.push(does(i, i, json!({"parent": to})));
+			}
+			if random.chance(60) {
+				let v = random.next() % 30;
+				said.push(does(i, i, if random.chance(70) { json!({"set": {"Speed": [v, v]}}) } else { json!({"set": {"Acceleration": [v, 0, 0]}}) }));
+			}
+			let near = |at: usize, by: usize| ends.iter().any(|&end| end.abs_diff(at) <= by);
+			if random.chance(if near(i, 2) { 20 } else { 3 }) {
+				said.push(does(i, i, what(&mut random)));
+			}
+			// (what comes late is for no frame before the last cut)
+			said.extend(told.iter().filter(|&&(comes, at, _)| comes == i && at >= cut).map(|(_, at, what)| does(i, *at, what.clone())));
+			let open: Vec<usize> = (cut.max(i.saturating_sub(24))..i).filter(|&at| near(at, 1)).collect();
+			if !open.is_empty() && random.chance(15) {
+				let at = open[random.next() as usize % open.len()];
+				said.push(does(i, at, what(&mut random)));
+			}
+			// (nor is the camera's key for the frame before it goes to the Folder: it isn't looked for again then)
+			if i > cut && near(i - 1, 1) && !folders.contains(&(i, "Bin")) && random.chance(6) {
+				said.push(camera_at(i, i - 1, fps, !turned[i - 1]));
+			}
+			let to = if always { i.checked_sub(1) } else { forgets[i].or_else(|| (cut + 1..=i).filter(|&to| near(to, 1)).nth(random.next() as usize % 4).filter(|_| random.chance(5))) };
+			if let Some(to) = to.filter(|&to| to > cut) {
+				cut = to;
+				sweeps.push((i, cut, random.chance(80)));
+			}
+		}
+		(bytes, said, turned, ("", sweeps))
+	}
+
+	/// Random scenes with one emitter: sets of all that places, launches or moves its particles, its part moved by sets or by Motion, its
+	/// parent changed, its clock slowed and stopped for longer than any particle lives, and things that come late for moments after what was forgotten:
+	/// those sets, and an Enabled, a Rate, a Lifetime, a Clear or a TimeScale, which others that come in time can cover. In one scene of three nothing sets
+	/// the Rate, so what is left over of a particle when the emitter is switched off counts once it is on again.
+	#[test]
+	fn a_scene_that_forgets_draws_particles_as_one_made_anew() {
+		use serde_json::json;
+		let count = 230;
+		let mut wrong = Vec::new();
+		let mut most = 0;
+		// (in 222 and 313 an emitter waits in the Folder, out of the view, and its TimeScale is set to 0 there: its particles don't age all that time)
+		for seed in (0..24_u64).chain([222, 313, 472, 535, 540, 629, 776]) {
+			let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x5851_F42D);
+			for _ in 0..4 {
+				random.next();
+			}
+			let (tip, keys, busy) = (random.chance(40), random.chance(40), random.chance(50));
+			let life = [3.0, 8.0, 20.0][(random.next() % 3) as usize];
+			let constant = seed % 3 == 2;
+			let (bytes, home) = arm_leg_and_bin_with_rate(tip, life, if constant { 3.0 } else { 0.0 });
+			let dust = format!("{home}.Dust");
+			let way = random.next() % 4;
+			let window = (random.next() % 24) as usize;
+			let lates = random.chance(70);
+			let (mut said, mut sweeps, mut cut) = (Vec::new(), Vec::new(), 0);
+			let (mut away, mut slow) = (false, false);
+			// (what switches it: by a chance of its own)
+			let mut switches = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x2545_F491);
+			for _ in 0..4 {
+				switches.next();
+			}
+			// (and what slows its clock late)
+			let mut clocks = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x1234_5678);
+			for _ in 0..4 {
+				clocks.next();
+			}
+			let jumps = seed >= 400;
+			let mut leaves = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x0F0F_A5A5);
+			for _ in 0..4 {
+				leaves.next();
+			}
+			let mut gone = None;
+			for i in 0..count {
+				let say = |said: &mut Vec<Said>, random: &mut Random, comes: usize, at: usize| {
+					let n = |random: &mut Random, most: u64| (random.next() % most) as i64;
+					let place = |random: &mut Random| json!([n(random, 12), n(random, 5), n(random, 5), 1, 0, 0, 0, 1, 0, 0, 0, 1]);
+					match random.next() % if tip { 13 } else { 12 } {
+						0 => { let v = n(random, 12); said.push(set_at(comes, at, 8, &dust, json!({"set": {"Speed": [v, v]}}))) }
+						1 => { let v = n(random, 90); said.push(set_at(comes, at, 8, &dust, json!({"set": {"Rotation": [v, v]}}))) }
+						2 => { let v = [n(random, 9) - 4, n(random, 9) - 4, n(random, 9) - 4]; said.push(set_at(comes, at, 8, &dust, json!({"set": {"Acceleration": v}}))) }
+						3 => { let v = [0, 1, 2, -1, -2, 1][n(random, 6) as usize]; said.push(set_at(comes, at, 8, &dust, json!({"set": {"Drag": v}}))) }
+						4 => { let v = random.chance(50); said.push(set_at(comes, at, 8, &dust, json!({"set": {"LockedToPart": v}}))) }
+						5 => { let v = n(random, 6); said.push(set_at(comes, at, 8, &dust, json!({"set": {"EmissionDirection": v}}))) }
+						6 => { let v = n(random, 2); said.push(set_at(comes, at, 8, &dust, json!({"set": {"VelocityInheritance": v}}))) }
+						7 => { let v = [1 + n(random, 8), 1, 1 + n(random, 3)]; said.push(set_at(comes, at, 8, "Arm", json!({"set": {"Size": v}}))) }
+						8 | 9 if keys => {
+							let x = n(random, 12);
+							// (one Motion a target in a frame, as recordings have it)
+							said.retain(|said| comes > 0 || !said.key);
+							said.push(key_at(comes, at, 8, "Arm", x as f64));
+						}
+						8 | 9 => { let v = place(random); said.push(set_at(comes, at, 8, "Arm", json!({"set": {"CFrame": v}}))) }
+						10 => { let v = place(random); said.push(set_at(comes, at, 8, "Leg", json!({"set": {"CFrame": v}}))) }
+						11 => { let v = 1 + n(random, 2); said.push(set_at(comes, at, 8, &dust, json!({"emit": v}))) }
+						_ => { let v = place(random); said.push(set_at(comes, at, 8, "Arm.Tip", json!({"set": {"CFrame": v}}))) }
+					}
+				};
+				if i == 0 && random.chance(40) {
+					let rate = 1 + random.next() % 4;
+					if !constant {
+						said.push(set_at(0, 0, 8, &dust, json!({"set": {"Rate": rate}})));
+					}
+				}
+				if i == 0 && keys {
+					said.push(key_at(0, 0, 8, "Arm", 0.0));
+				}
+				if [2, 5, 9].contains(&i) {
+					said.push(set_at(i, i, 8, &dust, json!({"emit": 2})));
+				}
+				if random.chance(if busy { 60 } else { 15 }) {
+					say(&mut said, &mut random, i, i);
+				}
+				if lates && i > cut + 1 && random.chance(8) {
+					let back = 1 + random.next() as usize % (i - cut - 1).min(if random.chance(30) { 400 } else { 20 });
+					say(&mut said, &mut random, i, i - back);
+				}
+				if lates && i > cut + 1 && switches.chance(8) {
+					let at = if switches.chance(35) { i } else { i - 1 - switches.next() as usize % (i - cut - 1).min(12) };
+					let what = match switches.next() % 6 {
+						0 => json!({"enabled": true}),
+						1 => json!({"enabled": false}),
+						kind @ (2 | 3) if constant => json!({"enabled": kind == 2}),
+						2 | 3 => json!({"set": {"Rate": switches.next() % 5}}),
+						4 => json!({"set": {"Lifetime": vec![[1, 3, 8, 20][(switches.next() % 4) as usize]; 2]}}),
+						_ => json!({"clear": true}),
+					};
+					said.push(set_at(i, at, 8, &dust, what));
+				}
+				if lates && i > cut + 1 && clocks.chance(4) {
+					let back = clocks.next() as usize % (i - cut - 1).min(24);
+					let scale = [0.0, 0.0, 0.25, 1.0][(clocks.next() % 4) as usize];
+					said.push(set_at(i, i - back, 8, &dust, json!({"timeScale": scale})));
+				}
+				// (in a scene for that: what is for a moment before it leaves comes late in that very step, calls have waited out of the view, and one sweep
+				// goes past all of it)
+				if jumps {
+					if i % 23 > 15 && !away && leaves.chance(30) {
+						said.push(set_at(i, i, 8, &dust, json!({"emit": 2})));
+					}
+					if gone.is_some_and(|gone| i > gone) && leaves.chance(20) {
+						cut = cut.max(i - leaves.next() as usize % 4);
+						sweeps.push((i, cut, true));
+						gone = None;
+					}
+				}
+				if random.chance(if slow { 1 } else { 6 }) {
+					let scale = if slow { 1.0 } else { [0.0, 0.0, 0.5][(random.next() % 3) as usize] };
+					slow = !slow;
+					said.push(set_at(i, i, 8, &dust, json!({"timeScale": scale})));
+				}
+				if random.chance(if away { 2 } else { 6 }) {
+					let to = if away { [home, "Leg"][(random.next() % 2) as usize] } else { ["Bin", "Bin", "Leg", home][(random.next() % 4) as usize] };
+					// (its path in the file stays its target)
+					said.push(set_at(i, i, 8, &dust, json!({"parent": to})));
+					if jumps && to == "Bin" && !away && i > cut + 1 {
+						let at = i - 1 - leaves.next() as usize % (i - cut - 1).min(16);
+						let scale = [0.0, 0.5, 1.0][(leaves.next() % 3) as usize];
+						said.push(set_at(i, at, 8, &dust, match leaves.next() % 4 {
+							0 | 1 => json!({"clear": true}),
+							2 => json!({"timeScale": scale}),
+							_ => json!({"enabled": leaves.chance(50)}),
+						}));
+						gone = Some(i);
+					}
+					away = to == "Bin";
+				}
+				if random.chance(1) && random.chance(30) {
+					said.push(set_at(i, i, 8, &dust, json!({"clear": true})));
+				}
+				let sweep = match way {
+					_ if jumps => None,
+					0 => random.chance(3).then(|| cut + random.next() as usize % (i + 1 - cut)),
+					1 => Some(i),
+					_ => Some(i.saturating_sub(window)),
+				};
+				if let Some(to) = sweep.filter(|&to| to > 0) {
+					cut = cut.max(to);
+					sweeps.push((i, cut, way != 3));
+				}
+			}
+			// (a camera, turned away for a while now and then)
+			let mut turned = Vec::new();
+			if jumps {
+				turned.extend((0..count).map(|i| i % 23 > 15));
+			} else if random.chance(40) {
+				let mut away = false;
+				turned.extend((0..count).map(|_| { away ^= random.chance(if away { 12 } else { 4 }); away }));
+			}
+			let whole = particles_of(&bytes, 3, (count, 8), &said, &turned, &[], (super::Mode::Anew, true));
+			most = most.max(whole.iter().map(Vec::len).max().unwrap());
+			wrong.extend(all_apart(&format!("seed {seed}"), &bytes, (count, 8), &said, &turned, &[("", sweeps)], &whole));
+		}
+		assert!(most > 4, "{most}");
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// A particle goes by the part its Attachment is on now, as a scene made anew has it: with the Velocity that one was said to have as the particle was emitted
+	/// from the other. The Attachment gets there before what is that long ago is forgotten, or after, its clock standing still, and both parts had that Velocity
+	/// then ("both") or only the other one.
+	#[test]
+	fn a_told_velocity_stays_once_the_attachment_is_on_another_part() {
+		use serde_json::json;
+		let (bytes, _) = arm_leg_and_bin(true, 20.0);
+		let does = |at: usize, target: &str, what: serde_json::Value| set_at(at, at, 16, target, what);
+		let mut wrong = Vec::new();
+		for (goes, both) in [(10, false), (405, false), (10, true), (405, true)] {
+			let mut said = vec![
+				does(0, "Arm.Tip.Dust", json!({"set": {"VelocityInheritance": 1}})),
+				does(4, "Leg", json!({"set": {"Velocity": [0, 0, 7]}})),
+				does(5, "Arm.Tip.Dust", json!({"emit": 1})),
+				does(6, "Arm.Tip.Dust", json!({"timeScale": 0.0})),
+				does(8, "Leg", json!({"set": {"Velocity": [0, 0, 0]}})),
+				does(goes, "Arm.Tip", json!({"parent": "Leg"})),
+			];
+			if both {
+				said.push(does(4, "Arm", json!({"set": {"Velocity": [0, 0, 7]}})));
+			}
+			let whole = particles_of(&bytes, 3, (410, 16), &said, &[], &[], (super::Mode::Anew, true));
+			assert!(whole[409].len() == 1 && whole[409][0].velocity.z > 6.9, "{:?}", whole[409]);
+			wrong.extend(all_apart(&format!("gets there in {goes}, both {both}"), &bytes, (410, 16), &said, &[], &[("once", vec![(400, 396, true)])], &whole));
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// The same where it gets there between two slices of what is forgotten, which go by one answer.
+	#[test]
+	fn a_told_velocity_stays_as_the_attachment_moves_between_two_slices() {
+		use serde_json::json;
+		let (bytes, _) = arm_leg_and_bin(true, 20.0);
+		let does = |at: usize, target: &str, what: serde_json::Value| set_at(at, at, 16, target, what);
+		let mut said = vec![
+			does(0, "Arm.Tip.Dust", json!({"set": {"VelocityInheritance": 1}})),
+			does(4, "Leg", json!({"set": {"Velocity": [0, 0, 7]}})),
+			does(5, "Arm.Tip.Dust", json!({"emit": 1})),
+			does(8, "Leg", json!({"set": {"Velocity": [0, 0, 0]}})),
+			does(99, "Arm.Tip", json!({"parent": "Leg"})),
+		];
+		said.extend((0..110).map(|i| key_at(i, i, 16, "Leg", 30.0)));
+		let whole = particles_of(&bytes, 3, (110, 16), &said, &[], &[], (super::Mode::Anew, true));
+		assert_eq!(whole[109].len(), 1);
+		let wrong = all_apart("between slices", &bytes, (110, 16), &said, &[], &[("in slices", (98..110).map(|i| (i, i - 4, false)).collect())], &whole);
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// One that is LockedToPart stays where it was as physics took the part its emitter is on now, long ago. The emitter got to it after that, before what is
+	/// that long ago is forgotten or after, or stays on its own, which physics took before 300 others; and it is LockedToPart all along, or only at the end.
+	#[test]
+	fn a_locked_particle_stays_where_physics_took_the_part_its_emitter_went_to() {
+		use serde_json::json;
+		let bytes = arm_leg_and_rig(600);
+		let does = |at: usize, what: serde_json::Value| set_at(at, at, 16, "Arm.Tip.Dust", what);
+		let mut wrong = Vec::new();
+		for (goes, locked) in [(Some(60), 0), (Some(405), 0), (None, 0), (Some(60), 406), (Some(405), 406), (None, 406)] {
+			let mut said = vec![does(locked, json!({"set": {"LockedToPart": true}})), does(5, json!({"emit": 1})), does(8, json!({"timeScale": 0.0}))];
+			said.extend(goes.map(|goes| does(goes, json!({"parent": "Leg"}))));
+			for i in 0..410 {
+				let (mut arm, mut leg) = (key_at(i, i, 16, "Arm", (i * i % 11) as f64), key_at(i, i, 16, "Leg", 30.0));
+				(if goes.is_some() { &mut leg } else { &mut arm }).what["physicsFrom"] = json!(20.0 / 16.0);
+				said.extend([arm, leg]);
+			}
+			if goes.is_none() {
+				// (each at a moment of its own after the part the emitter is on, far more than 256 of them over 20 s ago)
+				said.extend((0..600).map(|i| {
+					let mut said = taken_at(21 + i / 8, 16, i);
+					said.what["physicsFrom"] = json!((21.0 + i as f64 / 8.0) / 16.0);
+					said
+				}));
+			}
+			let whole = particles_of(&bytes, 3, (410, 16), &said, &[], &[], (super::Mode::Anew, true));
+			assert_eq!(whole[409].len(), 1);
+			let sweeps = [("once", vec![(400, 396, true)]), ("in slices", (396..410).map(|i| (i, i - 4, false)).collect())];
+			wrong.extend(all_apart(&format!("gets there in {goes:?}, locked in {locked}"), &bytes, (410, 16), &said, &[], &sweeps, &whole));
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// Physics takes the part `Bin.Part<index>` in the frame `at`.
+	fn taken_at(at: usize, rate: usize, index: usize) -> Said {
+		let mut said = key_at(at, at, rate, &format!("Bin.Part{index}"), 50.0);
+		said.what["physicsFrom"] = serde_json::json!(at as f64 / rate as f64);
+		said
+	}
+
+	/// A ForceField gets to a character between two slices that go by one answer: back from a Folder, as its torso is, with its character from out of the
+	/// world, from another one, or Visible again. The torso's past is kept from then on, as the places of all its particles go by it. Another emitter makes
+	/// the answer stand.
+	#[test]
+	fn a_force_field_back_in_its_character_between_two_slices_keeps_its_places() {
+		use serde_json::json;
+		let part = |name: &str| InstanceBuilder::new("Part").with_name(name).with_property("CFrame", CFrame::new(Vector3::new(0.0, 0.0, 0.0), Matrix3::identity()));
+		let folder = |name: &str| InstanceBuilder::new("Folder").with_name(name);
+		let body = InstanceBuilder::new("Model").with_name("Body").with_child(part("Torso")).with_child(InstanceBuilder::new("ForceField").with_name("Shield"));
+		let bytes = model(vec![
+			part("Arm").with_child(InstanceBuilder::new("ParticleEmitter").with_name("Dust").with_property("Rate", 4.0f32)),
+			folder("Set").with_child(body).with_child(InstanceBuilder::new("Model").with_name("Other").with_child(part("Torso"))),
+			folder("Bin"),
+		]);
+		let mut wrong = Vec::new();
+		let to = |parent: &str| json!({"parent": parent});
+		for (case, target, away, home) in [
+			("itself", "Set.Body.Shield", to("Bin"), to("Set.Body")), ("its character", "Set.Body", to(""), to("Set")), ("its torso", "Set.Body.Torso", to("Bin"), to("Set.Body")),
+			("from another character", "Set.Body.Shield", to("Set.Other"), to("Set.Body")), ("Visible", "Set.Body.Shield", json!({"set": {"Visible": false}}), json!({"set": {"Visible": true}})),
+		] {
+			let shown = |mode: super::Mode, (fast, single): (bool, bool), sweeps: std::ops::Range<usize>| {
+				let mut live = Live::new().without_screen().with_mode(mode).with_history_fast(fast).with_single_doc(single);
+				let parents = [const { String::new() }; 3];
+				(0..110).map(|i| {
+					let moves = [key_at(i, i, 16, "Arm", 0.0), key_at(i, i, 16, "Set.Body.Torso", i as f64), key_at(i, i, 16, "Set.Other.Torso", 50.0)];
+					let actions: Vec<_> = [(40, &away), (99, &home)].into_iter().filter(|goes| goes.0 == i).map(|(at, what)| set_at(at, at, 16, target, what.clone()).what).collect();
+					let playback = serde_json::to_vec(&json!({"frames": [i as f64 / 16.0], "motion": moves.iter().map(|said| &said.what).collect::<Vec<_>>(), "actions": actions})).unwrap();
+					live.push(LiveFrame { scene: (i == 0).then_some(&bytes[..]), parents: if i == 0 { &parents } else { &[] }, playback: &playback, ..Default::default() }).unwrap();
+					if mode == super::Mode::Anew {
+						live.scans = None;
+					}
+					live.reuse = None;
+					let seen: Vec<_> = live.frame().unwrap().particles.iter().flat_map(crate::render::particles::simulate).collect();
+					if sweeps.contains(&i) {
+						live.forget_before((i - 4) as f32 / 16.0);
+					}
+					seen
+				}).collect::<Vec<_>>()
+			};
+			let whole = shown(super::Mode::Anew, (true, true), 0..0);
+			assert!(whole[100].len() > 15, "{case}: {}", whole[100].len());
+			for kept in WAYS_KEPT {
+				// (the torso's slice is the second one: in the frame it is back in, or the next)
+				for first in 98..100 {
+					if let Some((i, how)) = first_apart(&shown(super::Mode::Kept, kept, first..110), &whole) {
+						wrong.push(format!("{case}, kept {kept:?}, slices from {first} on, frame {i}: {how}"));
+					}
+				}
+			}
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// Whether an emitter with particles from long ago reads what was set is looked up once for each set, however many such emitters there are: a parent, what is
+	/// set by class, or their own part's CFrame.
+	#[test]
+	fn a_set_is_looked_up_once_however_many_emitters_wait() {
+		use serde_json::json;
+		for kind in ["a parent", "by class", "their part"] {
+			let looked = [10, 200].map(|emitters: usize| {
+				let life = rbx_dom_weak::types::NumberRange::new(20.0, 20.0);
+				let part = |name: &str| InstanceBuilder::new("Part").with_name(name).with_property("CFrame", CFrame::new(Vector3::new(0.0, 0.0, 0.0), Matrix3::identity()));
+				let dust = |i: usize| InstanceBuilder::new("ParticleEmitter").with_name(format!("Dust{i}")).with_property("Rate", 0.0f32).with_property("Lifetime", life);
+				let bytes = model(vec![(0..emitters).fold(part("Arm"), |arm, i| arm.with_child(dust(i))), part("Leg"), InstanceBuilder::new("Folder").with_name("Bin")]);
+				// (what is the same with any sets, like the frames an emitter's Rate is gone through, is in both)
+				let went = [300, 600].map(|sets: usize| {
+					let mut live = Live::new().without_screen().with_mode(super::Mode::Kept).with_history_fast(true);
+					for i in 0..1000 {
+						let mut actions: Vec<Said> = (0..emitters).filter(|emitter| i == 2 + emitter % 8).map(|emitter| set_at(i, i, 16, &format!("Arm.Dust{emitter}"), json!({"emit": 1}))).collect();
+						match i {
+							12 => actions.push(set_at(i, i, 16, "Arm", json!({"class": "ParticleEmitter", "timeScale": 0}))),
+							_ if i < 20 || i >= 20 + sets => {}
+							_ => actions.push(match kind {
+								"a parent" => set_at(i, i, 16, "Leg", json!({"parent": if i % 2 == 0 { "Bin" } else { "" }})),
+								"by class" => set_at(i, i, 16, "Leg", json!({"class": "ParticleEmitter", "set": {"Brightness": i % 7}})),
+								_ => set_at(i, i, 16, "Arm", json!({"set": {"CFrame": [i % 7, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]}})),
+							}),
+						}
+						let playback = serde_json::to_vec(&json!({"frames": [i as f64 / 16.0], "motion": [], "actions": actions.iter().map(|said| &said.what).collect::<Vec<_>>()})).unwrap();
+						let parents = [const { String::new() }; 3];
+						live.push(LiveFrame { scene: (i == 0).then_some(&bytes[..]), parents: if i == 0 { &parents } else { &[] }, playback: &playback, ..Default::default() }).unwrap();
+					}
+					assert_eq!(live.frame().unwrap().particles.len(), emitters);
+					let before = crate::scene::playback::visits();
+					live.forget_before_all(61.0);
+					crate::scene::playback::visits() - before
+				});
+				went[1] - went[0]
+			});
+			assert!(looked[0] >= 300 && looked[1] < looked[0] + 300, "{kind}: {looked:?}");
+		}
+	}
+
+	/// Random scenes with a wind on an emitter whose clock stands still, or nearly so, for most of 70 seconds: what moves its particles is set in hundreds of
+	/// frames, its part turns by keys, by sets or by physics, and it is out of the view for a while, by the camera or in a Folder, or is moved to another part, or
+	/// to a Folder and back, in every frame. The wind turns now and then, also late. From seed 2000 on its Attachment gets to another part that goes by keys or
+	/// physics, which lets go of them again in 8 of the 24, and in 13 the particles take over the Velocity that the parts are said to have.
+	#[test]
+	fn a_scene_that_forgets_draws_what_the_wind_blows_on_as_one_made_anew() {
+		use serde_json::json;
+		let count = 560;
+		let mut wrong = Vec::new();
+		let (mut most, mut back) = (0, 0);
+		// (in 1015 and 1223 physics has the part as the emitter goes to a Folder, its clock standing still)
+		for seed in (0..24_u64).chain([1015, 1223]).chain(2000..2024) {
+			let two = seed >= 2000;
+			let (home, dust) = if two { ("Arm.Tip", "Arm.Tip.Dust") } else { ("Arm", "Arm.Dust") };
+			let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x3C6E_F372);
+			for _ in 0..4 {
+				random.next();
+			}
+			let bytes = arm_in_wind(Vector3::new((random.next() % 20) as f32 - 9.0, 0.0, (random.next() % 5) as f32), two);
+			let does = |at: usize, what: serde_json::Value| set_at(at, at, 8, dust, what);
+			let pick = |random: &mut Random, from: &[f64]| from[random.next() as usize % from.len()];
+			let locked = random.chance(70);
+			let mut said = vec![does(0, json!({"set": {"Drag": pick(&mut random, &[0.3, 1.0, 1.0, 4.0, 0.0, -0.1]), "LockedToPart": locked}}))];
+			for _ in 0..3 {
+				said.push(does(2 + random.next() as usize % 20, json!({"emit": 1})));
+			}
+			let scales = [0.0, 0.002, 0.01, 0.02];
+			let slow = 8 + random.next() as usize % 12;
+			said.push(does(slow, json!({"timeScale": pick(&mut random, &scales)})));
+			// (how its part goes: still, by keys or sets in every frame, and when physics takes it)
+			let (moves, by, physics) = (random.next() % 4, 0.01 * (random.next() % 12) as f64, random.chance(25).then(|| random.next() % 60));
+			for i in 0..count {
+				let mut pose = turned_at(i, 8, "Arm", (i as f64 * 0.1).sin() * 3.0, i as f64 * by);
+				match moves {
+					0 => break,
+					1 => said.push(set_at(i, i, 8, "Arm", json!({"set": {"CFrame": pose.what["keys"][0]["cframe"]}}))),
+					_ => {
+						if let Some(from) = physics {
+							pose.what["physicsFrom"] = json!(from as f64 / 8.0);
+						}
+						said.push(pose);
+					}
+				}
+			}
+			let (from, often) = (10 + random.next() as usize % 40, 50 + random.next() % 51);
+			for i in from..from + 330 {
+				if random.chance(often) {
+					let n = |random: &mut Random| (random.next() % 9) as i64 - 4;
+					let pull = [n(&mut random), n(&mut random), n(&mut random)];
+					said.push(does(i, json!({"set": {"Acceleration": pull}})));
+				}
+			}
+			for _ in 0..random.next() % 4 {
+				let at = random.next() as usize % 500;
+				said.push(does(at, [json!({"set": {"Drag": pick(&mut random, &[0.5, 2.0, 0.0])}}), json!({"set": {"LockedToPart": random.chance(60)}}), json!({"emit": 1})][random.next() as usize % 3].clone()));
+			}
+			let (leaves, returns) = (slow + random.next() as usize % 30, 480 + random.next() as usize % 60);
+			let stays = if two { leaves + 20 } else { returns };
+			let mut turned = vec![false; if random.chance(80) { count } else { 0 }];
+			match random.next() % 6 {
+				0 | 1 if !turned.is_empty() => turned[leaves..returns].fill(true),
+				0..=2 => said.extend([does(leaves, json!({"parent": "Bin"})), does(returns, json!({"parent": home}))]),
+				3 | 4 => {
+					let other = ["Bin", "Bin.In", "Bin.Leg"][random.next() as usize % 3];
+					let one = if random.chance(50) { home } else { "Bin" };
+					said.extend((leaves..stays).map(|i| does(i, json!({"parent": if i.is_multiple_of(2) { one } else { other }}))));
+					said.push(does(stays, json!({"parent": home})));
+				}
+				_ => {}
+			}
+			if random.chance(50) {
+				said.push(does(returns, json!({"timeScale": pick(&mut random, &scales)})));
+			}
+			for _ in 0..random.next() % 3 {
+				let at = random.next() as usize % count;
+				said.push(set_at(at, at, 8, "Terrain", json!({"set": {"GlobalWind": [random.next() % 9, 0, random.next() % 30]}})));
+			}
+			let window = 1 + random.next() as usize % 24;
+			let sweeps = match random.next() % 3 {
+				0 => vec![(returns - 5, returns - 5, true)],
+				way => (window..count).map(|i| (i, i - window, way == 1)).collect(),
+			};
+			if two {
+				let (physics, told) = (random.chance(60).then(|| random.next() % 90), random.chance(50));
+				for i in 0..count {
+					let mut pose = turned_at(i, 8, "Bin.Leg", 30.0 + (i as f64 * 0.17).sin() * 4.0, i as f64 * 0.03);
+					if let Some(from) = physics {
+						pose.what["physicsFrom"] = json!(from as f64 / 8.0);
+					}
+					said.push(pose);
+				}
+				for part in ["Arm", "Bin.Leg", "Arm", "Bin.Leg", "Arm", "Bin.Leg"].into_iter().filter(|_| told) {
+					let at = random.next() as usize % 30;
+					said.push(set_at(at, at, 8, part, json!({"set": {"Velocity": [random.next() % 9, 0, random.next() % 9], "RotVelocity": [0, random.next() % 3, 0]}})));
+				}
+				for _ in 0..=random.next() % 3 {
+					let at = random.next() as usize % count;
+					said.push(set_at(at, at, 8, "Arm.Tip", json!({"parent": if random.chance(70) { "Bin.Leg" } else { "Arm" }})));
+				}
+				if told {
+					said.push(does(0, json!({"set": {"VelocityInheritance": 1}})));
+				}
+				// (physics lets go of the parts again, where so little moved the particles that it isn't summed up)
+				let lets_go = 60 + random.next() as usize % 500;
+				if said.iter().filter(|said| said.what["set"].get("Acceleration").is_some()).count() < 250 {
+					said.iter_mut().filter(|said| said.key && said.comes >= lets_go).for_each(|said| _ = said.what.as_object_mut().unwrap().remove("physicsFrom"));
+				}
+			}
+			let whole = particles_of(&bytes, 3, (count, 8), &said, &turned, &[], (super::Mode::Anew, true));
+			most = most.max(whole.iter().map(Vec::len).max().unwrap());
+			back += usize::from(!whole[returns + 2].is_empty());
+			wrong.extend(all_apart(&format!("seed {seed}"), &bytes, (count, 8), &said, &turned, &[("", sweeps)], &whole));
+		}
+		assert!(most > 3 && back > 12, "{most}, {back}");
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// Random scenes with an emitter, a Fire, a Smoke or Sparkles that waits in a Folder, out of the world or out of a camera's view now and then: switches, TimeScales,
+	/// Emits, Rates, Clears of its own and of its part, in time and late, Clears told one to three frames late for the frame of an Emit, Lifetimes, sets of another
+	/// part alone, and a parenting of that one that comes late, by which all is worked out anew.
+	#[test]
+	fn a_scene_that_forgets_draws_what_left_the_world_or_was_cleared_late_as_one_made_anew() {
+		let (mut wrong, mut shown) = (Vec::new(), [0; 4]);
+		for seed in 0..32_u64 {
+			let (bytes, said, turned, sweeps) = out_or_cleared_late(seed);
+			let times = (120, if seed.is_multiple_of(2) { 16 } else { 8 });
+			let whole = particles_of(&bytes, 3, times, &said, &turned, &[], (super::Mode::Anew, true));
+			shown[(seed % 6).saturating_sub(2) as usize] += whole.iter().filter(|particles| !particles.is_empty()).count();
+			wrong.extend(all_apart(&format!("seed {seed}"), &bytes, times, &said, &turned, &[sweeps], &whole));
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+		assert!(shown.iter().all(|&frames| frames > 100), "{shown:?}");
+	}
+
+	/// One of those scenes, as [`around_the_ends`] gives them. Left out is what goes wrong in other ways, mostly without forgetting too: a Rate that is first set later
+	/// than in the first frame, a Clear that comes late for an Emit in the last frame an emitter with a Rate was drawn in, and an emitter that isn't in the world in the first frame.
+	fn out_or_cleared_late(seed: u64) -> (Vec<u8>, Vec<Said>, Vec<bool>, Way<'static>) {
+		use serde_json::json;
+		let (count, fps) = (120, if seed.is_multiple_of(2) { 16 } else { 8 });
+		let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x3C6E_F372);
+		for _ in 0..4 {
+			random.next();
+		}
+		let class = ["ParticleEmitter", "ParticleEmitter", "ParticleEmitter", "Fire", "Smoke", "Sparkles"][(seed % 6) as usize];
+		let emitter = class == "ParticleEmitter";
+		let mut dust = InstanceBuilder::new(class).with_name("Dust");
+		let (rate, rates) = ([0.0f32, 0.0, 4.0, 20.0][(random.next() % 4) as usize], random.chance(50));
+		if emitter {
+			let life = [0.3, 1.0, 5.0, 20.0][(random.next() % 4) as usize];
+			dust = dust.with_property("Rate", rate).with_property("Lifetime", rbx_dom_weak::types::NumberRange::new(life, life));
+		}
+		let part = |name: &str| InstanceBuilder::new("Part").with_name(name).with_property("CFrame", CFrame::new(Vector3::new(0.0, 0.0, 0.0), Matrix3::identity()));
+		let bytes = model(vec![part("Arm").with_child(dust), part("Leg"), InstanceBuilder::new("Folder").with_name("Bin")]);
+		let what = |random: &mut Random| match random.next() % if emitter { 10 } else { 6 } {
+			0 => json!({"enabled": false}),
+			1 | 2 => json!({"enabled": true}),
+			3 => json!({"clear": true}),
+			4 | 5 => { let scale = [0.0, 0.25, 0.5, 1.0, 1.0][(random.next() % 5) as usize]; json!({"timeScale": scale}) }
+			6 => { let v = random.next() % 20; json!({"set": {"Speed": [v, v]}}) }
+			7 if rates => json!({"set": {"Rate": random.next() % 20}}),
+			_ => json!({"emit": random.next() % 4}),
+		};
+		let (way, window) = (random.next() % 4, random.next() as usize % 20);
+		let (busy, lates) = (random.chance(50), random.chance(75));
+		let (mut said, mut sweeps, mut cut, mut out, mut leg) = (Vec::<Said>::new(), Vec::new(), 0usize, false, false);
+		if emitter && rates {
+			said.push(set_at(0, 0, fps, "Arm.Dust", json!({"set": {"Rate": rate}})));
+		}
+		for i in 0..count {
+			if random.chance(if out { 12 } else { 6 }) && i > 0 {
+				let to = if out { "Arm" } else { ["", "", "Bin"][(random.next() % 3) as usize] };
+				out = !out;
+				said.push(set_at(i, i, fps, "Arm.Dust", json!({"parent": to})));
+			}
+			for _ in 0..2 {
+				if random.chance(if busy { 35 } else { 8 }) {
+					let what = what(&mut random);
+					let target = if what.get("clear").is_some() && random.chance(40) { "Arm" } else { "Arm.Dust" };
+					let emits = what.get("emit").is_some();
+					said.push(set_at(i, i, fps, target, what));
+					let comes = i + 1 + random.next() as usize % 3;
+					if lates && emits && comes < count && random.chance(40) {
+						said.push(set_at(comes, i, fps, "Arm.Dust", json!({"clear": true})));
+					}
+				}
+			}
+			if emitter && random.chance(3) {
+				let life = [0.3, 2.0, 20.0][(random.next() % 3) as usize];
+				said.push(set_at(i, i, fps, "Arm.Dust", json!({"set": {"Lifetime": [life, life]}})));
+			}
+			if random.chance(25) {
+				said.push(set_at(i, i, fps, "Leg", json!({"set": {"Transparency": (i % 5) as f64 / 8.0}})));
+			}
+			if lates && i > cut + 1 {
+				let at = i - 1 - random.next() as usize % (i - cut - 1).min(12);
+				if random.chance(8) {
+					said.push(set_at(i, at, fps, "Arm.Dust", what(&mut random)));
+				}
+				if random.chance(8) {
+					leg = !leg;
+					said.push(set_at(i, at, fps, "Leg", json!({"parent": if leg { "Bin" } else { "" }})));
+				}
+			}
+			let to = match way {
+				0 => random.chance(5).then(|| cut + random.next() as usize % (i + 1 - cut)),
+				_ => Some(i.saturating_sub(window)),
+			};
+			if let Some(to) = to.filter(|&to| to > 0) {
+				cut = cut.max(to);
+				sweeps.push((i, cut, way != 3));
+			}
+		}
+		let frame_of = |said: &Said| (said.what["at"].as_f64().unwrap() * fps as f64) as usize;
+		let frames_of = |does: &str| said.iter().filter(|said| said.what.get(does).is_some()).map(frame_of).collect::<Vec<_>>();
+		let (emits, parents) = (frames_of("emit"), frames_of("parent"));
+		// (what comes late is for no moment before the last cut)
+		said.retain(|said| {
+			let at = frame_of(said);
+			let counted = emitter && (rates || rate > 0.0) && said.what.get("clear").is_some() && emits.contains(&at) && (at + 1 == said.comes || parents.iter().any(|&moved| (at + 1..=said.comes).contains(&moved)));
+			!counted && (at == said.comes || sweeps.iter().all(|&(frame, cut, _)| frame >= said.comes || cut <= at))
+		});
+		let mut turned = Vec::new();
+		if random.chance(60) {
+			let (turns, mut away) = (random.chance(50), false);
+			turned.extend((0..count).map(|_| { away ^= turns && random.chance(if away { 12 } else { 4 }); away }));
+		}
+		(bytes, said, turned, ("", sweeps))
 	}
 
 	/// The particles alive are born where the part was, whichever of the two moved it: with a move arriving a frame late,
@@ -4139,7 +6110,7 @@
 				for (i, (seen, whole)) in seen.iter().zip(&whole).enumerate() {
 					assert_eq!(seen, whole, "moves {moves}, fast {fast}, frame {i}");
 				}
-				assert!(!fast || held.iter().all(|&held| held < 180), "moves {moves}: {held:?}");
+				assert!(!fast || held.iter().all(|&held| held < 200) && levels_off(&held, 200..250, 310..360), "moves {moves}: {held:?}");
 			}
 		}
 	}
@@ -6953,4 +8924,204 @@
 		let scene_kept = super::super::extract::extract(&doc_kept);
 		let scene_stripped = super::super::extract::extract(&doc_stripped);
 		assert_eq!(without_referents(&super::compared(&scene_kept)), without_referents(&super::compared(&scene_stripped)));
+	}
+
+	/// An emitter was given a number of Emits in a Folder, its clock standing still ("still"), or its Rate gave as many particles ("a Rate"), or it got the Emits
+	/// under its part, with a viewer, and a TimeScale in each frame, also while it waits since ("slowed"). Those that are over as its clock goes on are let go of,
+	/// though none comes after them: a sweep goes through no more after nearly twice as many.
+	#[test]
+	fn what_an_emitter_was_called_for_is_let_go_of_without_another_call() {
+		use serde_json::json;
+		let does = |i: usize, what: serde_json::Value| set_at(i, i, 16, "Arm.Dust", what);
+		let mut wrong = Vec::new();
+		for form in ["still", "a Rate", "slowed"] {
+			for eager in [true, false] {
+				// (what is folded once there are 256 is so every 255 frames, or every second time that 240 slices are through)
+				let went = [1000, if eager { 1000 + 4 * 255 } else { 1000 + 4 * 240 }].map(|many: usize| {
+					let (count, rate) = if form == "a Rate" { (170, many as f32 / 5.0) } else { (10 + many, 0.0) };
+					let mut said = vec![does(if form == "slowed" { count } else { 6 }, json!({"parent": "Bin"}))];
+					if form == "a Rate" {
+						said.push(does(count, json!({"enabled": false})));
+					} else {
+						said.extend((10..count).map(|i| does(i, json!({"emit": 1}))));
+					}
+					if form == "still" {
+						said.extend([does(3, json!({"timeScale": 0})), does(count, json!({"timeScale": 1}))]);
+					}
+					let more = if form == "slowed" { 1080 } else { 820 };
+					if form == "slowed" {
+						said.extend((10..count + more).map(|i| does(i, json!({"timeScale": if i % 2 == 0 { 1.0 } else { 0.5 }}))));
+					}
+					let ([.., after], live) = goes_through(&arm_with_rate(rate, 2.0), (count.max(200), count + more), &said, form == "slowed", eager);
+					(after, live.kept.as_ref().unwrap().0.calls_held())
+				});
+				if went[1].0 > went[0].0 + went[0].0 / 100 + 300 || went[0].1 != went[1].1 || form != "slowed" && went[1].1 != 0 {
+					wrong.push(format!("{form}, eager {eager}: {went:?}"));
+				}
+			}
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// A scene is made anew in every frame, something coming late in each, while an emitter waits in a Folder, its clock standing still and little room left
+	/// for more particles: which of its Emits gave some is counted on from what was counted before, whatever Clears came between them, also in the frame of
+	/// some. Those that did have the Speed of their frame, longer ago than any particle lives, once it is back and the many that took the room are gone.
+	#[test]
+	fn what_an_emitter_that_waits_was_called_for_counts_on_in_a_scene_made_anew() {
+		use serde_json::json;
+		let mut random = 0x9E37_79B9_7F4A_7C15_u64;
+		let mut next = |most: u64| {
+			random ^= random << 13;
+			random ^= random >> 7;
+			random ^= random << 17;
+			random % most
+		};
+		let (mut wrong, mut full) = (Vec::new(), 0);
+		for scene in 0..40 {
+			let does = |i: usize, what: serde_json::Value| set_at(i, i, 2, "Arm.Dust", what);
+			let mut said = vec![does(2, json!({"timeScale": 0})), does(4, json!({"parent": "Bin"})), does(90, json!({"parent": "Arm"})), does(90, json!({"timeScale": 1}))];
+			let mut few = 0;
+			for i in 5..90 {
+				said.push(set_at(i, i - 2, 2, "Arm.Dust", json!({"enabled": i % 2 == 0})));
+				if i >= 46 {
+					said.push(does(i, json!({"set": {"Speed": [i, i]}})));
+					continue;
+				}
+				let many = next(8) == 0;
+				let life = if many { 1 } else { 18 };
+				said.push(does(i, json!({"set": {"Speed": [i, i], "Lifetime": [life, life]}})));
+				said.extend((0..1 + next(3)).map(|_| does(i, json!({"emit": if many { 20_000 } else { 1 }}))));
+				few += if many { 0 } else { 1 };
+				if next(24) == 0 {
+					said.extend([does(i, json!({"clear": true})), does(i, json!({"emit": 1}))]);
+					few = 0;
+				}
+			}
+			let bytes = arm_with_rate(0.0, 5.0);
+			let whole = particles_of(&bytes, 3, (98, 2), &said, &[], &[], (super::Mode::Anew, true));
+			full += usize::from((1..few).contains(&whole[96].len()));
+			let sweeps = [("always", (8..98).map(|i| (i, i - 5, true)).collect::<Vec<_>>())];
+			wrong.extend(all_apart(&format!("scene {scene}"), &bytes, (98, 2), &said, &[], &sweeps, &whole));
+		}
+		assert!(wrong.is_empty() && full > 3, "{full} full, {wrong:#?}");
+	}
+
+	/// Two Emits told in one frame out of the view, and a Clear between them, give as many particles as the emitter is back as in a scene made anew, also once the
+	/// turns they waited through are summed up: a Clear takes what was told before it only, and one of nothing takes none from the other.
+	#[test]
+	fn emits_of_one_frame_out_of_the_view_stay_apart_once_their_turns_are_gone() {
+		use serde_json::json;
+		let does = |i: usize, what: serde_json::Value| set_at(i, i, 16, "Arm.Dust", what);
+		let count = 320;
+		let (bytes, turned) = (arm_with_rate(0.0, 5.0), vec![false; count]);
+		let (emit, clear) = (|count: u32| json!({"emit": count}), || json!({"clear": true}));
+		let mut wrong = Vec::new();
+		for (form, told, given) in [
+			("cleared, then five", vec![emit(3), clear(), emit(5)], 5), ("none, then five", vec![emit(0), emit(5)], 5), ("five, then none", vec![emit(5), emit(0)], 5),
+			("five, then cleared", vec![emit(5), clear()], 0), ("three, then five", vec![emit(3), emit(5)], 8), ("none, cleared, then five", vec![emit(0), clear(), emit(5)], 5),
+			("three and five, cleared, then two", vec![emit(3), emit(5), clear(), emit(2)], 2),
+		] {
+			for later in [false, true] {
+				let mut said = vec![does(6, json!({"parent": "Bin"})), does(12, json!({"parent": "Arm"}))];
+				said.extend(told.iter().map(|what| does(8, what.clone())));
+				if later {
+					said.push(does(10, clear()));
+				}
+				said.extend((13..count).map(|i| does(i, json!({"timeScale": if i % 2 == 0 { 0.02 } else { 0.03 }}))));
+				said.push(set_at(300, 298, 16, "Leg", json!({"parent": "Bin"})));
+				let whole = particles_of(&bytes, 3, (count, 16), &said, &turned, &[], (super::Mode::Anew, true));
+				assert_eq!(whole[310].len(), if later { 0 } else { given }, "{form}, cleared later {later}");
+				let sweeps = [("always", (17..count).map(|i| (i, i - 16, true)).collect::<Vec<_>>()), ("in slices", (17..count).map(|i| (i, i - 16, false)).collect())];
+				wrong.extend(all_apart(&format!("{form}, cleared later {later}"), &bytes, (count, 16), &said, &turned, &sweeps, &whole));
+			}
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// Clears of a Fire, its own or of its part, are forgotten, and later TimeScales and something late for another part come: with a viewer the Fire is as in a scene
+	/// that forgets nothing.
+	#[test]
+	fn clears_of_a_fire_that_were_forgotten_leave_its_view_usable_in_a_scene_made_anew() {
+		use serde_json::json;
+		let part = |name: &str| InstanceBuilder::new("Part").with_name(name).with_property("CFrame", CFrame::new(Vector3::new(0.0, 0.0, 0.0), Matrix3::identity()));
+		let bytes = model(vec![part("Arm").with_child(InstanceBuilder::new("Fire").with_name("Flame")), part("Leg"), InstanceBuilder::new("Folder").with_name("Bin")]);
+		let count = 60;
+		let mut wrong = Vec::new();
+		for target in ["Arm.Flame", "Arm"] {
+			let mut said: Vec<Said> = [5, 8, 11, 14].map(|i| set_at(i, i, 16, target, json!({"clear": true}))).into();
+			said.extend([set_at(30, 30, 16, "Arm.Flame", json!({"timeScale": 0.5})), set_at(39, 39, 16, "Arm.Flame", json!({"timeScale": 1}))]);
+			// (the second time it is made anew without the Clears that the first one let go of)
+			said.extend([set_at(40, 38, 16, "Leg", json!({"parent": "Bin"})), set_at(42, 42, 16, "Arm.Flame", json!({"timeScale": 0.5})), set_at(45, 43, 16, "Leg", json!({"parent": ""}))]);
+			let turned = vec![false; count];
+			let whole = particles_of(&bytes, 3, (count, 16), &said, &turned, &[], (super::Mode::Anew, true));
+			let sweeps = [("always", (17..count).map(|i| (i, i - 16, true)).collect::<Vec<_>>())];
+			wrong.extend(all_apart(target, &bytes, (count, 16), &said, &turned, &sweeps, &whole));
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// A Fire, Smoke or Sparkles is switched off and cleared, so what was left over of a particle is gone. It gives the same particles once it is switched on again
+	/// where the scene has forgotten the Clear, is made anew for something late of another part, and a late switch has the Rate counted again.
+	#[test]
+	fn a_forgotten_clear_of_a_fire_counts_on_in_a_scene_made_anew() {
+		use serde_json::json;
+		let part = |name: &str| InstanceBuilder::new("Part").with_name(name).with_property("CFrame", CFrame::new(Vector3::new(0.0, 0.0, 0.0), Matrix3::identity()));
+		let mut wrong = Vec::new();
+		for class in ["Fire", "Smoke", "Sparkles"] {
+			let bytes = model(vec![part("Arm").with_child(InstanceBuilder::new(class).with_name("Flame")), part("Leg"), InstanceBuilder::new("Folder").with_name("Bin")]);
+			for (fps, last) in [8, 16].into_iter().flat_map(|fps| (40..48).map(move |last| (fps, last))) {
+				let does = |i: usize, what: serde_json::Value| set_at(i, i, fps, "Arm.Flame", what);
+				let mut said = vec![does(13, json!({"enabled": false})), does(18, json!({"clear": true})), does(30, json!({"enabled": true}))];
+				said.extend([set_at(32, 25, fps, "Leg", json!({"parent": "Bin"})), set_at(52, last, fps, "Arm.Flame", json!({"enabled": false}))]);
+				let whole = particles_of(&bytes, 3, (70, fps), &said, &[], &[], (super::Mode::Anew, true));
+				assert!(whole[29].is_empty() && !whole[50].is_empty(), "{class}, {fps} a second");
+				let sweeps = [("once", vec![(31, 20, true)]), ("always", (17..70).map(|i| (i, i - 11, true)).collect::<Vec<_>>())];
+				wrong.extend(all_apart(&format!("{class}, {fps} a second, off in {last}"), &bytes, (70, fps), &said, &[], &sweeps, &whole));
+			}
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// A Clear that is told a frame late for the frame of an Emit takes its particles, also those of an emitter that was out of the world before.
+	#[test]
+	fn a_clear_that_comes_late_takes_the_emit_of_its_frame_from_one_that_was_out_of_the_world() {
+		use serde_json::json;
+		let does = |i: usize, what: serde_json::Value| set_at(i, i, 16, "Arm.Dust", what);
+		let (bytes, count) = (arm_with_rate(0.0, 5.0), 40);
+		let said = vec![does(5, json!({"parent": ""})), does(8, json!({"parent": "Arm"})), does(20, json!({"emit": 3})), set_at(21, 20, 16, "Arm.Dust", json!({"clear": true}))];
+		let mut wrong = Vec::new();
+		for turned in [vec![], vec![false; count]] {
+			let whole = particles_of(&bytes, 3, (count, 16), &said, &turned, &[], (super::Mode::Anew, true));
+			assert!(whole[20].len() == 3 && whole[21].is_empty());
+			wrong.extend(all_apart(&format!("viewed {}", !turned.is_empty()), &bytes, (count, 16), &said, &turned, &[("never", vec![])], &whole));
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	/// An emitter is given an Emit and another TimeScale in every frame, in a Folder and back from it, in the view throughout, or with the camera turned away.
+	/// Its particles are those of a scene that works each frame out anew, however much is forgotten.
+	#[test]
+	fn an_emitter_called_and_slowed_in_every_frame_is_as_in_a_scene_made_anew() {
+		use serde_json::json;
+		let does = |i: usize, what: serde_json::Value| set_at(i, i, 16, "Arm.Dust", what);
+		let count = 700;
+		let mut wrong = Vec::new();
+		for (place, viewed) in [("folder", false), ("folder", true), ("part", false), ("part", true), ("turned", true)] {
+			let mut said: Vec<Said> = (4..count - 20).flat_map(|i| {
+				let scale = [1.0, 0.5, 0.0][i % 3];
+				[does(i, json!({"emit": 1 + i % 2})), does(i, json!({"timeScale": scale}))]
+			}).collect();
+			if place == "folder" {
+				for (leaves, back) in [(6, 300), (302, 660)] {
+					said.extend([does(leaves, json!({"parent": "Bin"})), does(back, json!({"parent": "Arm"}))]);
+				}
+			}
+			let turned: Vec<bool> = (0..if viewed { count } else { 0 }).map(|i| place == "turned" && (6..660).contains(&i) && i != 300).collect();
+			let bytes = arm_with_rate(3.0, 4.0);
+			let whole = particles_of(&bytes, 3, (count, 16), &said, &turned, &[], (super::Mode::Anew, true));
+			assert!(whole[661].len() > 40, "{place}, viewed {viewed}: {}", whole[661].len());
+			let sweeps = [("always", (16..count).map(|i| (i, i - 16, true)).collect()), ("in slices", (16..count).map(|i| (i, i - 16, false)).collect::<Vec<_>>())];
+			wrong.extend(all_apart(&format!("{place}, viewed {viewed}"), &bytes, (count, 16), &said, &turned, &sweeps, &whole));
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
 	}

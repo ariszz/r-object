@@ -3265,6 +3265,7 @@
 				assert_eq!(birth.cframe.translation.x, expected, "at {i}, born at {step}");
 				assert_eq!(birth.velocity, Vec3::ZERO);
 			}
+			live.begin_sweep(&document, &playback, time, true, crate::scene::legacy::read_on);
 			for index in 0..live.channel_count() {
 				forgotten += live.forget_channel(&document, index, time, true);
 			}
@@ -3400,6 +3401,7 @@
 		};
 		let (mut live, mut overlay) = LiveState::new_in_place(&playback, &mut document, 0.03, true, true).unwrap();
 		assert_eq!(read(live.resolved(), &document).0, [14, 14, 51]);
+		live.begin_sweep(&document, &playback, 0.03, true, crate::scene::legacy::read_on);
 		assert!(live.motion_floor(0, 0.03) < 0.01);
 		assert_eq!(live.forget_motion(0, 0, 0.03, true), 0);
 		playback.frames.as_mut().unwrap().push(0.04);
@@ -5722,14 +5724,14 @@
 		// out of view from the frame at 2.25 to the one at 4.25, from 6.25 to 7.25 and from 9.25 on
 		let view = [(f32::NEG_INFINITY, 1.0), (2.0, 0.0), (4.0, 1.0), (6.0, 0.0), (7.0, 1.0), (9.0, 0.0)];
 		let watched = Timeline::watched(&base, &view, &grid, None, 0.0);
-		assert_eq!(watched.emits.iter().map(|burst| (burst.at, burst.count)).collect::<Vec<_>>(), [(0.5, 1), (4.25, 1), (7.25, 0), (f32::INFINITY, 1)]);
+		assert_eq!(watched.emits.iter().map(|burst| (burst.at, burst.count)).collect::<Vec<_>>(), [(0.5, 1), (4.25, 1), (7.25, 0)]);
 		assert_eq!(watched.time_scale, [(0.0, 1.0), (2.0, 0.5), (6.0, 0.0)]);
 		assert_eq!([0.0, 2.0, 4.0, 5.0, 8.0].map(|at| watched.particle_time(0.0, at)), [0.0, 2.0, 3.0, 3.5, 4.0]);
 		assert_eq!([1.9, 2.0, 3.9, 4.0, 6.5, 7.0, 9.5].map(|at| watched.runs(at)), [true, false, false, true, false, true, false]);
 	}
 
 	/// What came of an Emit out of the view stays once the turns it waited through are let go of, wherever that cuts them: given as the emitter
-	/// came back, taken by a Clear of a later frame, or waiting on; one told in a Clear's own frame after it is given.
+	/// came back, taken by a Clear of a later frame, or not there as it still waits; one told in a Clear's own frame after it is given.
 	#[test]
 	fn a_burst_that_waited_out_of_view_stays_given_without_its_turns() {
 		let grid: Vec<f32> = (0..=40).map(|frame| frame as f32 * 0.25).collect();
@@ -5746,19 +5748,19 @@
 		let view = [(f32::NEG_INFINITY, 1.0), (2.0, 0.0), (4.0, 1.0), (6.0, 0.0), (7.0, 1.0), (9.0, 0.0)];
 		let whole = Timeline::watched(&base, &view, &grid, None, start);
 		let emits = |timeline: &Timeline| timeline.emits.iter().map(|burst| (burst.at, burst.count)).collect::<Vec<_>>();
-		assert_eq!(emits(&whole), [(0.5, 1), (4.25, 2), (4.25, 3), (7.25, 0), (7.25, 5), (f32::INFINITY, 6)]);
+		assert_eq!(emits(&whole), [(0.5, 1), (4.25, 2), (4.25, 3), (7.25, 0), (7.25, 5)]);
 		let read = [0.5f32, 1.75, 4.25, 5.0];
-		// (cut once, and once more from there)
+		// (cut once, and twice more from there)
 		for first in 0..grid.len() {
-			for second in (first..grid.len()).step_by(3) {
+			for (second, third) in (first..grid.len()).step_by(3).flat_map(|second| (second..grid.len()).step_by(5).map(move |third| (second, third))) {
 				let (mut kept, mut seen) = (base.clone(), whole.clone());
-				for cut in [grid[first], grid[second]] {
+				for cut in [grid[first], grid[second], grid[third]] {
 					let folded = seen.fold_watched(&kept, cut, &read);
-					kept.fold(cut, &read);
+					kept.fold(cut, &read, &base.emits);
 					seen = Timeline::watched(&kept, &view, &grid, Some(&folded), start);
-					let note = format!("cut at {}, then {}, at {cut}", grid[first], grid[second]);
+					let note = format!("cut at {}, then {} and {}, at {cut}", grid[first], grid[second], grid[third]);
 					assert_eq!(emits(&seen), emits(&whole), "{note}");
-					for t in read.into_iter().filter(|&t| t < cut).chain((0..80).map(|i| cut + i as f32 * 0.13)) {
+					for t in read.into_iter().chain(whole.emits.iter().map(|burst| burst.at)).filter(|&t| t < cut).chain((0..80).map(|i| cut + i as f32 * 0.13)) {
 						let clocks = |timeline: &Timeline| [timeline.particle_time(start, t), timeline.spawn_time(start, t)].map(f32::to_bits);
 						assert_eq!(clocks(&seen), clocks(&whole), "{note}: {t}");
 						assert!(t < cut || seen.runs(t) == whole.runs(t), "{note}: {t}");
@@ -5798,7 +5800,7 @@
 		let (mut kept, mut seen) = (of(300), Timeline::watched(&of(300), &view, &grid, None, start));
 		// twice, the second time from the first, with what comes after put behind it
 		for (cut, from, end) in [(at(299), 300, 420), (at(414), 420, 500)] {
-			kept.fold(cut, &read);
+			kept.fold(cut, &read, &[]);
 			let folded = seen.fold_watched(&kept, cut, &read);
 			assert!(kept.time_scale.len() < 12 && kept.time_curve.knots.len() < 20 && kept.enabled.len() < 12, "{kept:?}");
 			let (whole, was) = (of(end), kept.lens());

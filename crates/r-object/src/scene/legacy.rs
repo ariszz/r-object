@@ -732,10 +732,14 @@ pub(super) fn count(class: &str) -> usize {
 /// The ParticleEmitters drawing a Fire, Smoke, Sparkles, Explosion or ForceField instance (none for
 /// one Studio does not draw).
 pub fn read(document: &Document, referent: Ref, instance: &Instance, warnings: &mut Vec<String>) -> Vec<ParticleEmitter> {
+	read_on(document, referent, instance, instance.parent(), warnings)
+}
+
+/// The same as if the instance were under `parent`.
+pub fn read_on(document: &Document, referent: Ref, instance: &Instance, parent: Ref, warnings: &mut Vec<String>) -> Vec<ParticleEmitter> {
 	let class = instance.class.as_str();
 	match class {
 		"Fire" => {
-			let parent = instance.parent();
 			let Some(frame) = emitter_frame(document, parent) else {
 				warnings.push(format!("{}: Fire outside a part or attachment (not drawn)", document.path_of(referent)));
 				return Vec::new();
@@ -757,7 +761,6 @@ pub fn read(document: &Document, referent: Ref, instance: &Instance, warnings: &
 			reckon("fire", size, fire_systems().into_iter().zip(colors).map(|(system, color)| emitter(document, referent, "fire", system, &placement, color)).collect())
 		}
 		"Sparkles" => {
-			let parent = instance.parent();
 			let Some(frame) = emitter_frame(document, parent) else {
 				warnings.push(format!("{}: Sparkles outside a part or attachment (not drawn)", document.path_of(referent)));
 				return Vec::new();
@@ -778,7 +781,6 @@ pub fn read(document: &Document, referent: Ref, instance: &Instance, warnings: &
 			reckon("sparkles", 0.0, sparkles_systems().into_iter().zip(colors).map(|(system, color)| emitter(document, referent, "sparkles", system, &placement, color)).collect())
 		}
 		"Smoke" => {
-			let parent = instance.parent();
 			let Some(frame) = emitter_frame(document, parent) else {
 				warnings.push(format!("{}: Smoke outside a part or attachment (not drawn)", document.path_of(referent)));
 				return Vec::new();
@@ -804,7 +806,7 @@ pub fn read(document: &Document, referent: Ref, instance: &Instance, warnings: &
 			if !props::bool(instance, "Visible", true) {
 				return Vec::new();
 			}
-			let (center, mount) = forcefield_mount(document, instance.parent());
+			let (center, mount) = forcefield_mount(document, parent);
 			let placement = Placement { frame: Affine3A::from_translation(center), mount, scale: 1.0, speed: 1.0, rise: 1.0, enabled: true, time_scale: 1.0, faded: 0.0, wind: Vec3::ZERO };
 			reckon("forcefield", 0.0, forcefield_systems().into_iter().zip(FORCEFIELD_COLORS).map(|(system, color)| emitter(document, referent, "forcefield", system, &placement, color)).collect())
 		}

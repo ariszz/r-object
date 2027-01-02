@@ -21,8 +21,8 @@ use std::sync::Arc;
 use glam::{Affine3A, Vec3};
 use rbx_dom_weak::types::Ref;
 
-use super::flown::Flown;
-use super::{LONGEST_LIFE, BeamScan, TrailScan, Birth, Births, ChannelState, Document, EmitterPlace, RateScan, Resolved, Timeline, TrailAnchor, affine_bits_eq, live, system_key};
+use super::flown::{self, Flown};
+use super::{LONGEST_LIFE, BeamScan, TrailScan, Birth, Births, ChannelState, Document, EmitterPlace, Longest, RateScan, Resolved, Timeline, TrailAnchor, affine_bits_eq, live, system_key};
 use crate::scene::beams::Beam;
 use crate::scene::trails::Trail;
 use crate::scene::particles::{Flights, ParticleEmitter};
@@ -91,20 +91,13 @@ struct Slot {
 #[derive(Default)]
 pub(super) struct Kept {
 	pub(super) rate: Option<RateScan>,
+	/// That scan was let go of last for what came late ([`LiveEmitters::revise_rates`])
+	pub(super) revised: bool,
 	pub(super) view: Option<live::ViewScan>,
 	pub(super) worked: Option<Worked>,
-	/// The births drawn last, for a history worked out again ([`Resolved::emitter_history`]): one made longer ago than the
-	/// longest life stays where it was, the sets from then being forgotten ([`Resolved::live_particles`])
-	pub(super) drawn: Births,
-	/// What they were emitted with ([`Resolved::born_with`])
-	pub(super) born: Born,
 	/// What its flights go on from ([`Resolved::flights`])
 	pub(super) flown: Flown,
 }
-
-/// What an emitter's particles were emitted with, as [`ParticleEmitter::born_with`] has it (but a Smoke's `size_add`, the whole size its
-/// puffs start at), and the moment it was drawn at. None before any of [`BORN_WITH`] changed.
-pub(super) type Born = Option<(f32, Vec<(f32, crate::scene::particles::BornWith)>)>;
 
 /// The properties a ParticleEmitter's particles keep as they were at their birth.
 pub(super) const BORN_WITH: [&str; 11] = ["Lifetime", "Speed", "Rotation", "RotSpeed", "SpreadAngle", "EmissionDirection", "Shape", "ShapeInOut", "ShapeStyle", "ShapePartial", "VelocityInheritance"];
@@ -114,15 +107,58 @@ pub(super) fn born_with(property: &str) -> bool {
 	property == "Size" || BORN_WITH.contains(&property)
 }
 
-/// What stays of an emitter that isn't drawn, or whose resolution is made anew: its births, where sets place it ([`Kept::drawn`]), and
-/// what they were emitted with ([`Kept::born`]), and its flights ([`Kept::flown`]).
+/// What stays of an emitter that isn't drawn, or whose resolution is made anew.
 #[derive(Default)]
 pub(super) struct Drawn {
-	/// The frame of the latest of its births
+	/// The frame of the latest of the births it was drawn with, and of its Rate's that there was no room for yet
 	pub(super) newest: f32,
-	pub(super) births: Births,
-	pub(super) born: Born,
+	/// The frames they were emitted in
+	pub(super) frames: Vec<f32>,
+	/// [`Kept::flown`]
 	pub(super) flown: Flown,
+}
+
+/// Which Emits of an emitter gave particles: none does once there is no room for more ([`super::BurstsOut`]). It goes on from the last one counted:
+/// nothing comes late for a moment before that, and those older than any particle can get by then are let go of.
+#[derive(Default)]
+pub(super) struct Called {
+	/// The last Clear, and how many came before: another one of its frame can take Emits counted already
+	cleared: (f32, usize),
+	/// How many of the Emits since then are counted
+	counted: usize,
+	out: super::BurstsOut,
+}
+
+impl Called {
+	/// Goes on to `until`: the frames of the Emits of a ParticleEmitter's `timeline` that particles were made of, but for some of those older than any
+	/// can get. `given`: what came of each ([`Timeline::given`]), by the `clock`. `cleared`: the last Clear by then.
+	fn count(&mut self, timeline: &Timeline, given: impl Fn(super::Burst) -> Option<super::Burst>, clock: impl Fn(f32) -> f32, cleared: f32, until: f32) -> impl Iterator<Item = f32> {
+		let cleared = (cleared, timeline.clears.partition_point(|&at| at <= cleared));
+		let calls = &timeline.emits[timeline.emits.partition_point(|burst| burst.at < cleared.0)..];
+		if self.cleared != cleared || self.counted > calls.len() {
+			*self = Self { cleared, ..Default::default() };
+		}
+		for burst in calls[self.counted..].iter().map_while(|&burst| given(burst).filter(|burst| burst.at <= until + 1e-6)) {
+			super::visited(1);
+			self.out.make(&burst, clock(burst.at), None);
+			self.counted += 1;
+		}
+		self.out.expire(clock(until));
+		self.out.made.iter().map(|&(at, ..)| at)
+	}
+
+	/// Goes on where a rebuild leaves out the `emits` of its last Clear's frame that came before it, and all but that one of `clears` Clears: `clear`.
+	pub(super) fn taken_up(&mut self, clear: f32, emits: usize, clears: usize) {
+		if self.cleared.0 == clear {
+			self.counted = self.counted.saturating_sub(emits);
+		}
+		self.cleared.1 = self.cleared.1.saturating_sub(clears - 1);
+	}
+
+	/// How many of the Emits it holds (tests).
+	pub(super) fn held(&self) -> usize {
+		self.out.made.len()
+	}
 }
 
 /// What an emitter's history was worked out from, and how its births stand.
@@ -142,7 +178,7 @@ pub(super) struct Worked {
 	pub(super) version: u64,
 	/// Its last Clear
 	pub(super) cleared: f32,
-	pub(super) longest: f32,
+	pub(super) longest: Longest,
 	/// Its births' velocities are those their parts were said to have ([`Resolved::tell_velocities`])
 	pub(super) told: bool,
 	/// It can go on from here (module docs)
@@ -167,6 +203,9 @@ pub(super) struct Worked {
 
 /// What an emitter's history reads of its properties, bit for bit ([`signature`]).
 pub(super) type Signature = [u32; 28];
+
+/// Rates' scans by emitter
+type Scans = Vec<((Ref, u64), RateScan)>;
 
 /// An emitter's properties its history reads: its particles' way, its size and shape (its view), its lifetimes, Rate,
 /// a legacy system's emit count, whether its particles are locked to its part and whether it has a mount.
@@ -217,15 +256,21 @@ impl Slot {
 		Self { referent: emitter.referent, system: system_key(emitter), births: Births::default(), kept: Kept::default() }
 	}
 
-	/// What stays of its births, if anything.
+	/// What stays of it, if it has any births. (Out of the view it can have flights of some that it isn't drawn with.)
 	fn drawn(&mut self) -> Option<Drawn> {
-		if self.births.is_empty() {
-			return None;
-		}
-		let placed_by_sets = self.kept.worked.as_ref().is_some_and(|worked| worked.historical || worked.told);
-		let newest = self.births.iter().map(|birth| birth.at).fold(f32::NEG_INFINITY, f32::max);
-		let (born, flown) = (self.kept.born.take(), std::mem::take(&mut self.kept.flown));
-		(placed_by_sets || born.is_some() || flown.cut.is_some()).then(|| Drawn { newest, births: if placed_by_sets { std::mem::take(&mut self.births) } else { Births::default() }, born, flown })
+		let folded = self.kept.flown.folded.keys().map(|&at| f32::from_bits(at)).reduce(f32::max);
+		// (the last of its Rate's that there is no room for yet lives longest)
+		let undrawn = self.kept.rate.as_ref().filter(|_| !self.births.is_empty()).and_then(|rate| rate.undrawn(&self.births).next()).map(|birth| birth.frame);
+		let newest = self.births.iter().map(|birth| birth.at).chain(folded).chain(undrawn).reduce(f32::max)?;
+		let mut frames: Vec<f32> = self.births.iter().map(|birth| birth.at).collect();
+		frames.dedup();
+		let flown = Flown { runs: Vec::new(), ..std::mem::take(&mut self.kept.flown) };
+		Some(Drawn { newest, frames, flown })
+	}
+
+	/// Whether it is out of a viewer's view in the last frame of the `grid`.
+	fn away(&self, grid: &[f32]) -> bool {
+		self.kept.view.as_ref().is_some_and(|view| view.away(grid))
 	}
 
 	fn is(&self, emitter: &ParticleEmitter) -> bool {
@@ -248,15 +293,25 @@ impl LiveEmitters {
 		self.slots = particles.iter().map(|emitter| old.remove(&(emitter.referent, system_key(emitter))).unwrap_or_else(|| {
 			let mut slot = Slot::new(emitter);
 			if let Some(drawn) = emitter.referent.and_then(|referent| live.births.lock().remove(&(referent, slot.system))) {
-				(slot.births, slot.kept.born, slot.kept.flown) = (drawn.births, drawn.born, drawn.flown);
+				slot.kept.flown = drawn.flown;
 			}
 			slot
 		})).collect();
 		for ((referent, system), mut slot) in old {
 			let Some(referent) = referent else { continue };
 			let key = (referent, system);
-			slot.kept.flown.park(&slot.births);
-			if let Some(drawn) = slot.drawn() {
+			if let Some(mut drawn) = slot.drawn() {
+				// (its Rate's scan let go of as it leaves: which births there was no room for is known once that is worked out anew, and
+				// none is later than now)
+				if slot.kept.revised && slot.kept.rate.is_none() {
+					let (timeline, start) = (r.timelines.get(&referent), -r.playback.prewarm);
+					drawn.newest = drawn.newest.max(r.time);
+					// (nor does its Rate still give all it was drawn with: [`Resolved::sweep_needs`] goes by that scan too, where its clock can be read)
+					if timeline.is_some_and(|timeline| timeline.time_curve.valid_for(start) && timeline.time_curve.monotonic) {
+						drawn.frames = slot.births.iter().filter(|birth| birth.stream >= Birth::BURST_STREAM).map(|birth| birth.at).collect();
+						drawn.frames.dedup();
+					}
+				}
 				live.births.lock().insert(key, drawn);
 			}
 			if let Some(mut rate) = slot.kept.rate {
@@ -286,28 +341,29 @@ impl LiveEmitters {
 		}
 	}
 
-	/// Drops the scans that counted a Rate that came late: `late`, the earliest one of each emitter.
+	/// Drops the scans that counted what came late: `late`, the earliest Rate, switch, call or parenting of each emitter.
 	pub(super) fn revise_rates(&mut self, late: &HashMap<Ref, f32>) {
 		for slot in &mut self.slots {
 			if let Some(&at) = slot.referent.and_then(|referent| late.get(&referent))
 				&& slot.kept.rate.as_ref().is_some_and(|scan| scan.counted(at))
 			{
 				slot.kept.rate = None;
+				slot.kept.revised = true;
 			}
 		}
 	}
 
-	/// The view an emitter is drawn with, by its instance and which of its systems it is ([`system_key`]).
-	pub(super) fn mask(&self, emitter: (Ref, u64)) -> Option<Arc<super::Timeline>> {
-		self.slots[self.slot(emitter)?].kept.view.as_ref()?.mask()
+	/// What is kept of an emitter's flights. None: it isn't drawn.
+	pub(super) fn flown(&self, emitter: (Ref, u64)) -> Option<&Flown> {
+		Some(&self.slots[self.slot(emitter)?].kept.flown)
 	}
 
-	/// From when on it has what moves its particles now, where what it had before is folded ([`Flown::cut`]).
-	pub(super) fn cut(&self, emitter: (Ref, u64)) -> Option<f32> {
-		Some(self.slots[self.slot(emitter)?].kept.flown.cut?.from)
+	/// Whether an emitter is drawn, and not known to be out of a viewer's view.
+	fn in_view(&self, emitter: (Ref, u64), grid: &[f32]) -> bool {
+		self.slot(emitter).is_some_and(|slot| !self.slots[slot].away(grid))
 	}
 
-	/// None: it isn't drawn. Its view, if it has one.
+	/// The view of an emitter, by its instance and which of its systems it is ([`system_key`]), if it has one. None: it isn't drawn.
 	pub(super) fn view(&mut self, emitter: (Ref, u64)) -> Option<Option<&mut live::ViewScan>> {
 		let slot = self.slot(emitter)?;
 		Some(self.slots[slot].kept.view.as_mut())
@@ -410,16 +466,15 @@ impl Resolved<'_> {
 					emitter.births = Some(slot.births.clone());
 					emitter.clocks = clocks;
 					emitter.flights = flights;
-					emitter.born_with = self.born_with(document, emitter, Some(&mut slot.kept.born));
+					emitter.born_with = self.born_with(document, emitter);
 					kept += 1;
 					taken
 				}
 				None => {
 					slot.kept.worked = None;
-					slot.kept.drawn = slot.births.clone();
 					let taken = self.emitter_history(document, emitter, Some(&mut slot.kept));
 					slot.births = emitter.births.clone().unwrap_or_default();
-					emitter.born_with = self.born_with(document, emitter, Some(&mut slot.kept.born));
+					emitter.born_with = self.born_with(document, emitter);
 					taken
 				}
 			};
@@ -445,14 +500,13 @@ impl Resolved<'_> {
 			};
 			let burst = worked.frames.get(gone).filter(|_| gone < worked.bursts);
 			let Some(made) = burst.into_iter().chain(worked.frames.get(worked.bursts)).copied().reduce(f32::min) else { continue };
-			// At TimeScale 0, also the one its emitter comes back into the view with, a birth doesn't age. Where sets place it, it is kept as drawn from
-			// the longest life on (`Kept::drawn`), so its part's sets needn't be, and what it was emitted with is kept so too
-			// (`Kept::born`); the emitter's Emits and Clears are read back to its birth.
-			let settled = made.max(self.time - LONGEST_LIFE);
-			let earliest = if worked.historical || worked.told { settled } else { made };
+			// At TimeScale 0, also the one its emitter comes back into the view with, a birth doesn't age. Of what placed one from longer ago than
+			// the longest life, and of what it was emitted with, only what holds at its frame is read ([`Resolved::old_needs`]); the
+			// emitter's Emits and Clears are read back to it.
+			let earliest = made.max(self.time - LONGEST_LIFE);
 			let oldest = earliest - NEED_MARGIN;
 			if let Some(id) = emitter.referent {
-				for (needs, at) in [(&mut needs.own, made), (&mut needs.born, settled)] {
+				for (needs, at) in [(&mut needs.own, made), (&mut needs.born, earliest)] {
 					let from = needs.entry(id).or_insert(at - NEED_MARGIN);
 					*from = from.min(at - NEED_MARGIN);
 				}
@@ -512,15 +566,16 @@ impl Resolved<'_> {
 		}
 		let mut parked = live.births.lock();
 		// (one that left the world is cleared as it goes: none of its particles is there again when it is back)
-		parked.retain(|(id, _), drawn| document.dom.get_by_ref(*id).is_some() && self.timelines.get(id).and_then(|timeline| timeline.last_clear(self.time)).is_none_or(|cleared| drawn.newest >= cleared));
-		// one that left the scene goes on from its last change drawn when it is back ([`Flown::park`])
-		for ((id, _), drawn) in parked.iter() {
-			if let Some(cut) = &drawn.flown.cut {
-				let recent = cut.set.max(self.time - LONGEST_LIFE) - NEED_MARGIN;
-				let from = needs.born.entry(*id).or_insert(recent);
-				*from = from.min(recent);
-			}
-		}
+		// (nor is any that got as old as a particle can. With a viewer that is known once it is back: its clock then goes by the TimeScale it
+		// has there. Once a sweep has forgotten something all this goes by what is swept: a TimeScale or a parenting can come late for later)
+		let (start, empty) = (-self.playback.prewarm, Timeline::default());
+		let settled = self.frames[..self.swept(live)].last().copied().unwrap_or(self.time);
+		parked.retain(|(id, _), drawn| {
+			let timeline = self.timelines.get(id).unwrap_or(&empty);
+			document.dom.get_by_ref(*id).is_some()
+				&& timeline.last_clear(settled).is_none_or(|cleared| drawn.newest >= cleared)
+				&& (!self.playback.viewer.is_empty() || timeline.particle_time(start, settled) - timeline.particle_time(start, drawn.newest) <= LONGEST_LIFE)
+		});
 		drop(parked);
 		// (trails are drawn before: their scans are this frame's)
 		for slot in &emitters.trails {
@@ -536,25 +591,338 @@ impl Resolved<'_> {
 		(substeps, kept)
 	}
 
+	/// How far back the emitters read, those too that aren't drawn now and will be again, back from a Folder, say: to the first frame a particle still
+	/// out can be from. Its timeline and its Rate's scan tell of them, whatever was drawn: so a
+	/// Clear counts, and a resolution made anew in between changes nothing. Out of a viewer's
+	/// view an emitter's clock is known up to when it left, and by the TimeScale it comes back with all that were out then can still be.
+	/// Of the past longer ago than the longest life
+	/// only what holds at such a frame is read ([`Resolved::old_needs`]). `world`: whether each effect is in the world.
+	///
+	/// All of it goes by the last frame that is swept: a TimeScale or a parenting can come late for any after that, and bring back
+	/// what is over by now. What was emitted since is from after the cut, and nothing of that is forgotten.
+	///
+	/// Returns whether any emitter has or had something to emit, and the Rates' scans through the last frame swept that it made.
+	pub(super) fn sweep_needs(&self, live: &live::Extra, document: &Document, world: &HashMap<Ref, bool>, needs: &mut live::Needs) -> (bool, Scans) {
+		let (mut any, mut taken) = (false, Vec::new());
+		let (start, viewed, longest_ago) = (-self.playback.prewarm, !self.playback.viewer.is_empty(), self.time - LONGEST_LIFE);
+		let (mut seen, mut taken_then) = (HashMap::new(), None);
+		let mut retain = |needs: &mut live::Needs, id: Ref, oldest: f32| {
+			let oldest = oldest - NEED_MARGIN;
+			let from = needs.born.entry(id).or_insert(oldest);
+			*from = from.min(oldest);
+			self.carriers(document, vec![id], oldest, &mut seen, |at, track| needs.keep(at, track, oldest));
+		};
+		let (mut emitters, mut parked, scans, mut called) = (live.emitters.lock(), live.births.lock(), self.scans.lock(), live.called.lock());
+		let mut views = live.views.lock();
+		called.retain(|&id, _| document.dom.get_by_ref(id).is_some());
+		let end = self.swept(live);
+		// (one emitted in the first frame that isn't swept, also by an Emit that comes late, has the velocity its part had from before that one:
+		// a track's keys can lie between the frames)
+		if let Some(&next) = self.frames.get(end).filter(|_| !self.timelines.is_empty()) {
+			needs.all = Some(needs.all.map_or(next - NEED_MARGIN, |all| all.min(next - NEED_MARGIN)));
+		}
+		let Some(&settled) = self.frames[..end].last() else { return (any, taken) };
+		// (without the fast forms an emitter's scan is of this moment where it is drawn)
+		let drawn_now = |emitters: &LiveEmitters, scans: &HashMap<(Ref, u64), RateScan>, key: (Ref, u64)| if self.fast { emitters.in_view(key, &self.grid) } else { scans.get(&key).is_some_and(|scan| scan.time == self.time) };
+		for (&id, base) in &self.timelines {
+			// (nor does one that was never in the world give anything: [`live::LiveState::parented`])
+			if world.get(&id) == Some(&false) && !self.out_of_world.contains_key(&id) {
+				continue;
+			}
+			let Some(instance) = document.dom.get_by_ref(id) else { continue };
+			let cleared = base.last_clear(settled).unwrap_or(f32::NEG_INFINITY);
+			for (system, rate, longest) in live::lasting_emitters(instance) {
+				let key = (id, system);
+				let rates = self.rate_channels.get(&id).map_or(super::Rates { channel: None, file: rate }, |&index| super::Rates::of(&self.channels[index]));
+				if base.emits.is_empty() && !rates.any() && !parked.contains_key(&key) {
+					continue;
+				}
+				let now = drawn_now(&emitters, &scans, key);
+				let slot = if self.fast { emitters.slot(key) } else { None };
+				let mut slot = slot.map(|slot| &mut emitters.slots[slot]);
+				any = true;
+				// its clock, and until when that is known: with a viewer up to when it was in the view last
+				let view = slot.as_ref().map_or_else(|| views.get(&key), |slot| slot.kept.view.as_ref()).filter(|_| viewed);
+				let (mut went, given) = view.map(|view| view.watched(base, &self.grid, start)).unzip();
+				let timeline = went.as_ref().unwrap_or(base);
+				let until = if viewed { view.map_or(f32::NEG_INFINITY, |view| view.known_to(&self.grid, settled)) } else { settled };
+				let clock = |at: f32| timeline.particle_time(start, at);
+				let longest = self.longest(id, (longest, longest));
+				let aged = clock(until.max(start));
+				let over = self.frames.partition_point(|&frame| aged - clock(frame) > longest.now);
+				let from = self.frames.get(over).copied().unwrap_or(self.time).max(cleared) - 1e-6;
+				// (its switches are read at the last frame of its scan and from the one before `from` on)
+				let scan = slot.as_ref().map_or_else(|| scans.get(&key), |slot| slot.kept.rate.as_ref());
+				if let Some(went) = went.as_mut().filter(|_| rates.any()) {
+					let before = self.frames[..self.frames.partition_point(|&frame| frame < from)].last().copied().unwrap_or(start);
+					went.enabled = base.switches_from(scan.and_then(|scan| scan.previous).map_or(before, |previous| previous.min(before)));
+				}
+				let timeline = went.as_ref().unwrap_or(base);
+				let clock = |at: f32| timeline.particle_time(start, at);
+				let drawn = parked.get(&key).filter(|drawn| drawn.newest >= from);
+				// (a call that waits for the frame it is back in has given nothing yet: its particles come out then, with what the emitter has then)
+				let mut out: Vec<f32> = Vec::new();
+				if instance.class == "ParticleEmitter" && !base.emits.is_empty() {
+					let given = |burst| given.as_ref().map_or(Some(burst), |given| given(burst));
+					out.extend(called.entry(id).or_default().count(base, given, clock, cleared, until));
+				}
+				drop(given);
+				out.extend(drawn.iter().flat_map(|drawn| &drawn.frames));
+				let read = timeline.time_curve.valid_for(start) && timeline.time_curve.monotonic;
+				if let Some(slot) = slot.as_ref().filter(|_| now && !(read && instance.class == "ParticleEmitter")) {
+					// (only what it is drawn with tells of all its births)
+					out.extend(slot.births.iter().map(|birth| birth.at).filter(|&frame| frame < longest_ago));
+				}
+				let mut more = !read;
+				if rates.any() && read {
+					// (not from a scan that something came late for, nor one that has let go already of what still can be out: from after the last frame
+					// swept only where none grew too old since and nothing was cleared)
+					let aged = clock(if viewed { view.map_or(start, |view| view.known_to(&self.grid, self.time)) } else { self.time }.max(start));
+					let all = self.frames.get(over).is_none_or(|&frame| aged - clock(frame) <= longest.now) && base.last_clear(self.time).unwrap_or(f32::NEG_INFINITY) <= cleared;
+					let holds = |scan: &&RateScan| {
+						(scan.index <= end || all) && !scan.capped
+							// (nor one that went by a clock that isn't known yet)
+							&& scan.left_over.is_none_or(|(at, _)| at <= until + 1e-6)
+							&& scan.mask.as_ref().is_none_or(|mask| mask.same_clocks_before(timeline, scan.time))
+							&& scan.holds(timeline, start, (self.time, self.frames.len()), rates.file, longest)
+					};
+					let scan = scan.filter(holds).into_iter().chain(self.rate_prefixes.get(&key)).max_by_key(|scan| scan.index);
+					// (what is left over of the last step in the view can still give one in the frame after)
+					let first = self.frames.partition_point(|&frame| frame < from);
+					let last = end.min(self.frames.partition_point(|&frame| frame <= until + 1e-6) + 1);
+					let since = self.rate_goes_on(timeline, rates, scan, first..last);
+					// (one that has gone on for so long, or did before its clock stopped: then which births it gave is known)
+					if self.fast && since.is_some_and(|at| at < longest_ago) {
+						let resume = scan.map(RateScan::copied);
+						let mask = match &slot {
+							_ if !viewed => None,
+							Some(slot) => slot.kept.view.as_ref().and_then(live::ViewScan::mask),
+							None => views.get_mut(&key).and_then(|view| view.passed_over(self, live, base, live.version(id))),
+						};
+						let scan = self.rate_through(resume, end, mask.as_deref().unwrap_or(base), until, rates, longest);
+						out.extend(scan.given(from));
+						taken.push((key, scan));
+					} else {
+						out.extend(scan.into_iter().flat_map(|scan| scan.given(from)));
+						if let Some(at) = since {
+							retain(needs, id, at);
+							more = true;
+						}
+					}
+				}
+				super::visited(out.len());
+				out.retain(|&frame| frame >= from);
+				let before = live.swept.min(longest_ago);
+				if let Some(slot) = slot.as_mut().filter(|_| now && self.force_channels.contains_key(&id)) {
+					(slot.kept.flown.before, slot.kept.flown.settled) = (before, until);
+					slot.kept.flown.out = out.iter().copied().filter(|&frame| frame < before).collect();
+				}
+				let Some(oldest) = out.iter().copied().reduce(f32::min) else {
+					// (none of its particles can be there again)
+					if !more && drawn.is_none_or(|drawn| drawn.newest <= settled) {
+						parked.remove(&key);
+					}
+					continue;
+				};
+				if !self.fast {
+					// (what moves one drawn is walked through from its birth on: [`Resolved::flights`])
+					retain(needs, id, oldest);
+					continue;
+				}
+				retain(needs, id, oldest.max(longest_ago));
+				if oldest < longest_ago {
+					let has = drawn.is_some();
+					let kept = match &mut slot {
+						Some(slot) => Some(&mut slot.kept.flown),
+						None => parked.get_mut(&key).filter(|_| has).map(|drawn| &mut drawn.flown),
+					};
+					// (of one drawn now they go on as it is drawn: [`Resolved::flights`])
+					let mut flown = if now { Flown { cut: kept.and_then(|flown| flown.cut), ..Default::default() } } else { kept.map(std::mem::take).unwrap_or_default() };
+					let clock = |at: f32| f64::from(clock(at));
+					flown.back(until, clock);
+					let forces = crate::scene::particles::forces(instance);
+					flown.runs = self.forces(id, forces, timeline, oldest, flown.cut).filter(|_| instance.class == "ParticleEmitter").unwrap_or_default();
+					super::visited(flown.runs.len());
+					let mount = super::EmitterFrames { anchor: &TrailAnchor::Static { cframe: Affine3A::IDENTITY }, source: Some((document, id)), mount: None };
+					flown::merge(&mut flown.runs, until, |at| self.physics_at(mount, None, at));
+					let count = if now { 0 } else { self.runs_to_fold(&flown.runs, before) };
+					if count > 0 {
+						let known = flown.known(until, clock);
+						let newest = self.fold_waiting(document, (id, forces, timeline), &mut flown, known, count, &out);
+						// (as of one that left the scene drawn now: [`Slot::drawn`])
+						if slot.is_none() {
+							parked.entry(key).or_default().newest = newest;
+						}
+					}
+					(flown.before, flown.settled, flown.out) = (before, until, out.iter().copied().filter(|&frame| frame < before).collect());
+					// (where it left the view what it flew there begins)
+					out.extend(Some(until).filter(|until| viewed && flown.gap.is_none() && until.is_finite()));
+					out.retain(|&frame| frame < longest_ago);
+					self.old_needs(document, id, out, &flown.runs, taken_then.get_or_insert_with(|| self.taken_before(longest_ago)), needs);
+					match &mut slot {
+						Some(_) if now => {}
+						Some(slot) => slot.kept.flown = flown,
+						// (what it goes by from the cut on is read anew when it is back)
+						None => if let Some(drawn) = parked.get_mut(&key).filter(|_| has || count > 0) {
+							drawn.flown = Flown { runs: Vec::new(), ..flown };
+						}
+					}
+				}
+			}
+		}
+		// (a part's told Velocity counts from there on wherever an Attachment goes while this stands, or later)
+		super::visited(self.channels.len());
+		if self.channels.iter().any(|channel| live::tells(channel.property)) {
+			let takes = |id: &Ref| self.channel(*id, "VelocityInheritance").is_some() || document.dom.get_by_ref(*id).is_some_and(|instance| super::props::f32(instance, "VelocityInheritance", 0.0) != 0.0);
+			needs.told = needs.born.iter().chain(&needs.refs).filter(|(id, _)| takes(id)).map(|(_, &at)| at).reduce(f32::min);
+		}
+		needs.moments.values_mut().chain(needs.track_moments.values_mut()).chain([&mut needs.every_moment]).for_each(live::Moments::join);
+		(any, taken)
+	}
+
+	/// How many of the frames are swept: nothing can come late for them, nor is their birth or clock another one by what comes late for a later one.
+	fn swept(&self, live: &live::Extra) -> usize {
+		self.frames.partition_point(|&frame| frame < live.swept && frame + 1e-6 < self.time)
+	}
+
+	/// Folds the first `count` runs of what is kept of the flights of an emitter that waits, for those emitted in the frames `out`
+	/// ([`Resolved::fold_flights`]). The latest of these frames.
+	fn fold_waiting(&self, document: &Document, emitter: (Ref, flown::Forces, &Timeline), flown: &mut Flown, known: (f32, f64), count: usize, out: &[f32]) -> f32 {
+		let (id, _, timeline) = emitter;
+		let anchor = TrailAnchor::Static { cframe: Affine3A::IDENTITY };
+		let mount = super::EmitterFrames { anchor: &anchor, source: Some((document, id)), mount: None };
+		let mut born: Vec<flown::Born> = out.iter().map(|&at| (at, f64::from(timeline.particle_time(-self.playback.prewarm, at)), Affine3A::IDENTITY)).collect();
+		born.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+		born.dedup_by_key(|birth| birth.0);
+		let settled = std::mem::take(&mut flown.places);
+		// (the place of those folded before is in their flights)
+		for birth in born.iter_mut().filter(|birth| !flown.folded.contains_key(&birth.0.to_bits())) {
+			birth.2 = mount.sample(self, birth.0);
+		}
+		let mut places = flown::Places::new();
+		let mut place = |at: f32| *places.entry(at.to_bits()).or_insert_with(|| settled.get(&at.to_bits()).copied().unwrap_or_else(|| (mount.sample(self, at), self.physics_at(mount, None, at))));
+		self.fold_flights(emitter, flown, known, count, &born, &mut place);
+		flown.cut = (!flown.folded.is_empty()).then_some(flown.runs[0]);
+		places.retain(|&at, _| flown.cut.is_some_and(|cut| f32::from_bits(at) <= cut.from));
+		flown.places = places;
+		born[0].0
+	}
+
+	/// When physics took the parts that it took `before` a moment ([`super::Motion::physics_from`]), in order: the last [`live::FOLDED_FROM`] moments.
+	fn taken_before(&self, before: f32) -> Arc<[f32]> {
+		super::visited(self.tracks.len());
+		let mut taken: Vec<f32> = self.tracks.iter().filter_map(|track| track.physics_from).filter(|&from| from < before).collect();
+		taken.sort_unstable_by(f32::total_cmp);
+		taken.dedup();
+		taken[taken.len().saturating_sub(live::FOLDED_FROM)..].into()
+	}
+
+	/// Keeps of the past longer ago than the longest life what an emitter reads of it at the frames `out` its particles from then were emitted in, and
+	/// where what moved them since changed (its `runs`: [`Resolved::flights`]): its own sets and those of all that carried it, and nothing in between. `taken`: when physics took any part, that long
+	/// ago ([`Resolved::taken_before`]).
+	fn old_needs(&self, document: &Document, emitter: Ref, mut out: Vec<f32>, runs: &[flown::Run], taken: &Arc<[f32]>, needs: &mut live::Needs) {
+		out.extend(runs.iter().flat_map(|run| [run.from, run.set]).filter(|&at| at.is_finite() && at < self.time - LONGEST_LIFE));
+		out.sort_unstable_by(f32::total_cmp);
+		out.dedup();
+		let moments: Arc<[f32]> = out.into();
+		let Some(&first) = moments.first() else { return };
+		// (the part it is on, or was, physics can have taken longer ago than those)
+		let on = [self.track_of(document, emitter), self.birth_chain(document, emitter, self.time).find_map(|above| self.birth_track(above))];
+		let mut own: Vec<f32> = on.into_iter().flatten().filter_map(|track| self.tracks[track].physics_from).collect();
+		let mut keep = |moments: Arc<[f32]>, own: &mut Vec<f32>| {
+			if moments.is_empty() {
+				return;
+			}
+			self.carriers_at(document, emitter, moments.clone(), |at, track, moments| {
+				if let Some(track) = track {
+					own.extend(self.tracks[track].physics_from);
+					needs.track_moments.entry(track).or_default().0.push(moments.clone());
+				}
+				needs.moments.entry(at).or_default().0.push(moments);
+			});
+			needs.every_moment.0.push(moments);
+		};
+		keep(moments, &mut own);
+		// (those LockedToPart stay where the emitter was as physics took the part it is on when they are drawn: that can be any, and it can be locked later)
+		let since = taken.partition_point(|&from| from <= first);
+		keep(if since == 0 { taken.clone() } else { taken[since..].into() }, &mut own);
+		own.retain(|&from| from > first && taken.first().is_some_and(|&earliest| from < earliest));
+		own.sort_unstable_by(f32::total_cmp);
+		own.dedup();
+		keep(own.into(), &mut Vec::new());
+	}
+
+	/// Whether something of the step to the frame `at` counts with the next one, by its Rate's `scan` where that ends there.
+	fn left_over(&self, timeline: &Timeline, scan: Option<&RateScan>, at: usize) -> bool {
+		let spawn = |index: usize| timeline.spawn_time(-self.playback.prewarm, self.frames[index]);
+		match scan {
+			Some(scan) if scan.index == at + 1 => scan.deferred > 0.0,
+			_ => at > 0 && super::emission_step(spawn(at) - spawn(at - 1), self.frames[at] - self.frames[at - 1]).1 > 0.0,
+		}
+	}
+
+	/// The first `of` the grid's frames in which a Rate can have given a particle since its `scan` (None: since the
+	/// start): the emitter was switched on in the frame before, with a Rate, and its clock went on since, or a frame longer than counts at once
+	/// left some of it over ([`super::emission_step`]).
+	fn rate_goes_on(&self, timeline: &Timeline, rates: super::Rates<'_>, scan: Option<&RateScan>, of: std::ops::Range<usize>) -> Option<f32> {
+		let frames = &self.frames[..of.end];
+		let spawn = |index: usize| timeline.spawn_time(-self.playback.prewarm, frames[index]);
+		let frame_of = |t: f32| frames.partition_point(|&frame| frame < t - 1e-6);
+		let mut at = scan.map_or(0, |scan| scan.index.saturating_sub(1)).max(of.start.saturating_sub(1));
+		while at + 1 < frames.len() {
+			super::visited(1);
+			let frame = frames[at];
+			if !timeline.enabled_at(frame) {
+				at = frame_of(timeline.next_enabled_after(frame)?).max(at + 1);
+				continue;
+			}
+			if rates.at(frame) <= 0.0 {
+				let channel = rates.channel?;
+				at = if channel.tweens || !channel.keyframes.is_empty() {
+					at + 1
+				} else {
+					frame_of(channel.states.get(channel.states.partition_point(|(set, _)| *set <= frame + 1e-6))?.0).max(at + 1)
+				};
+				continue;
+			}
+			let clock = spawn(at);
+			let still = if self.left_over(timeline, scan, at) { 0 } else { frames[at + 1..].partition_point(|&frame| timeline.spawn_time(-self.playback.prewarm, frame) <= clock) };
+			if still == 0 {
+				return Some(frames[at + 1]);
+			}
+			at += still;
+		}
+		None
+	}
+
 	/// What can carry a Model from `oldest` on: the PrimaryPart it is given by then and every later one, and where it has
 	/// none and no pivot the parts its box is around.
 	fn model_supports(&self, document: &Document, model: Ref, oldest: f32, retain: &mut impl FnMut(Ref)) {
-		let mut fallback = self.birth_primary(document, model, oldest).is_none();
+		if self.model_primaries(document, model, oldest, f32::INFINITY, retain) {
+			for &(part, ..) in &self.birth_bounds(document, model).parts {
+				retain(part);
+			}
+		}
+	}
+
+	/// The PrimaryParts a Model has `from` one moment `to` another, and whether it is carried by the parts its box is around in between.
+	fn model_primaries(&self, document: &Document, model: Ref, from: f32, to: f32, retain: &mut impl FnMut(Ref)) -> bool {
+		let primary = self.birth_primary(document, model, from);
+		let mut fallback = primary.is_none();
+		primary.into_iter().for_each(&mut *retain);
 		if let Some((initial, changes)) = self.reference_steps(model, "PrimaryPart") {
 			// The primary at the floor and every later choice can
 			// support a retained birth or its velocity samples.
-			let end = changes.partition_point(|&(time, _)| time <= oldest);
+			let changes = &changes[..changes.partition_point(|&(time, _)| time <= to)];
+			let end = changes.partition_point(|&(time, _)| time <= from);
+			super::visited(changes.len() - end);
 			retain(changes[..end].last().map_or(initial, |&(_, part)| part));
 			for &(_, part) in &changes[end..] {
 				retain(part);
 				fallback |= crate::scene::beams::primary_part(document, part).is_none();
 			}
 		}
-		if fallback && self.birth_pose(document, model, "WorldPivotData", oldest).is_none() {
-			for &(part, ..) in &self.birth_bounds(document, model).parts {
-				retain(part);
-			}
-		}
+		fallback && self.birth_pose(document, model, "WorldPivotData", from).is_none()
 	}
 
 	/// How far back a trail reads: what comes late, a place or something of its own, has it scanned again from there on. The oldest point
@@ -578,34 +946,93 @@ impl Resolved<'_> {
 				*from = from.min(oldest);
 			}
 		}
-		// everything that carried an attachment since, a parent it had only for a while too
-		let mut open: Vec<Ref> = [(scan.end0, scan.attachment0), (scan.end1, scan.attachment1)].into_iter()
+		let written = [(scan.end0, scan.attachment0), (scan.end1, scan.attachment1)].into_iter()
 			.filter(|(end, _)| matches!(end, super::TrailEnd::Written)).map(|(_, attachment)| attachment).collect();
-		let mut seen = std::collections::HashSet::new();
+		self.carriers(document, written, oldest, &mut HashMap::new(), |at, track| needs.keep(at, track, oldest));
+	}
+
+	/// Visits the instances `open` and all that carried them from `oldest` on, a parent they had only for a while too, each with the track that moves it.
+	/// `seen`: those visited already, all that carried them too, and from when on.
+	fn carriers(&self, document: &Document, mut open: Vec<Ref>, oldest: f32, seen: &mut HashMap<Ref, f32>, mut visit: impl FnMut(Ref, Option<usize>)) {
 		while let Some(at) = open.pop() {
-			if at.is_none() || !seen.insert(at) {
+			if at.is_none() || seen.get(&at).is_some_and(|&from| from <= oldest) {
 				continue;
 			}
-			let from = needs.refs.entry(at).or_insert(oldest);
-			*from = from.min(oldest);
-			if let Some(track) = self.birth_track(at) {
-				let from = needs.tracks.entry(track).or_insert(oldest);
-				*from = from.min(oldest);
-			}
+			seen.insert(at, oldest);
+			visit(at, self.birth_track(at));
 			// (up from it as [`Resolved::birth_chain`] goes at one frame)
 			let Some(instance) = document.dom.get_by_ref(at) else { continue };
 			if super::props::is_a(instance, "BasePart") || super::props::is_a(instance, "WorldRoot") {
 				continue;
 			}
 			if super::props::is_a(instance, "Model") {
-				open.extend(self.birth_primary(document, at, oldest));
 				self.model_supports(document, at, oldest, &mut |part| open.push(part));
 				continue;
 			}
 			open.push(self.birth_parent(document, at, oldest));
 			if let Some(&index) = self.parent_by_ref.get(&at) {
 				let changes = &self.parents[index].1;
-				open.extend(changes[changes.partition_point(|&(time, _)| time <= oldest)..].iter().map(|&(_, parent)| parent));
+				let changes = &changes[changes.partition_point(|&(time, _)| time <= oldest)..];
+				super::visited(changes.len());
+				open.extend(changes.iter().map(|&(_, parent)| parent));
+			}
+		}
+	}
+
+	/// Visits the `emitter` and all that carried it at one of the `moments` (in order), or up to [`NEED_MARGIN`] off it, each with the track that moves it and
+	/// with the moments it did at. What carried it in between, however often that changed, is passed over.
+	fn carriers_at(&self, document: &Document, emitter: Ref, moments: Arc<[f32]>, mut visit: impl FnMut(Ref, Option<usize>, Arc<[f32]>)) {
+		let mut seen: HashMap<Ref, Vec<Arc<[f32]>>> = HashMap::new();
+		let mut open = HashMap::from([(emitter, vec![moments])]);
+		// (a step up at a time, for all moments at once)
+		while !open.is_empty() {
+			for (at, mut lists) in std::mem::take(&mut open) {
+				let before = seen.entry(at).or_default();
+				let moments = if lists.len() == 1 && before.is_empty() {
+					lists.remove(0)
+				} else {
+					// (parents that it had for a moment each can close a loop)
+					let mut moments: Vec<f32> = lists.iter().flat_map(|moments| moments.iter().copied()).filter(|moment| before.iter().all(|seen| seen.binary_search_by(|at| at.total_cmp(moment)).is_err())).collect();
+					moments.sort_unstable_by(f32::total_cmp);
+					moments.dedup();
+					moments.into()
+				};
+				let (Some(instance), Some(&first), Some(&last)) = (document.dom.get_by_ref(at), moments.first(), moments.last()) else { continue };
+				super::visited(moments.len());
+				before.push(moments.clone());
+				visit(at, self.birth_track(at), moments.clone());
+				if super::props::is_a(instance, "BasePart") || super::props::is_a(instance, "WorldRoot") {
+					continue;
+				}
+				let mut carried: HashMap<Ref, Vec<f32>> = HashMap::new();
+				if super::props::is_a(instance, "Model") {
+					let boxed: Arc<[f32]> = moments.iter().copied().filter(|&moment| {
+						self.model_primaries(document, at, moment - NEED_MARGIN, moment + NEED_MARGIN, &mut |part| carried.entry(part).or_default().push(moment))
+					}).collect();
+					if !boxed.is_empty() {
+						for &(part, ..) in &self.birth_bounds(document, at).parts {
+							open.entry(part).or_default().push(boxed.clone());
+						}
+					}
+				} else {
+					let changes = self.parent_by_ref.get(&at).map_or(&[][..], |&index| &self.parents[index].1);
+					let within = |from: f32, to: f32| &changes[changes.partition_point(|&(time, _)| time <= from - NEED_MARGIN)..changes.partition_point(|&(time, _)| time <= to + NEED_MARGIN)];
+					if within(first, last).is_empty() {
+						open.entry(self.birth_parent(document, at, first)).or_default().push(moments);
+						continue;
+					}
+					for &moment in moments.iter() {
+						let parents = within(moment, moment);
+						super::visited(parents.len());
+						for parent in std::iter::once(self.birth_parent(document, at, moment - NEED_MARGIN)).chain(parents.iter().map(|&(_, parent)| parent)) {
+							carried.entry(parent).or_default().push(moment);
+						}
+					}
+				}
+				for (at, mut moments) in carried {
+					moments.dedup();
+					open.entry(at).or_default().push(moments.into());
+				}
 			}
 		}
 	}
@@ -796,13 +1223,13 @@ impl Resolved<'_> {
 			self.timelines.get(&referent).unwrap_or(&empty)
 		} else {
 			let view = slot.kept.view.as_mut()?;
-			let (timeline, revised) = view.advance(self, live, document, || self.timelines.get(&referent).unwrap_or(&empty), emitter, mount, size_channel, None, worked.version);
+			let (_, revised) = view.advance(self, live, document, || self.timelines.get(&referent).unwrap_or(&empty), emitter, mount, size_channel, None, worked.version);
 			if revised {
 				// Old bursts also carry both clocks. Rebuild them and the Rate accumulator together.
 				slot.kept.rate = None;
 				return None;
 			}
-			timeline
+			slot.kept.view.as_ref()?.masked()?
 		};
 		let start = -self.playback.prewarm;
 		if !timeline.time_curve.valid_for(start) || !timeline.time_curve.monotonic {
@@ -820,10 +1247,11 @@ impl Resolved<'_> {
 		let rates = self.rates(emitter, referent);
 		if rates.any() {
 			let rate = slot.kept.rate.as_mut()?;
-			if rate.capped || rate.time > time || rate.rate.to_bits() != rates.file.to_bits() || rate.longest.to_bits() != longest.to_bits() || rate.index > self.frames.len() {
+			if rate.capped || rate.time > time || rate.rate.to_bits() != rates.file.to_bits() || !rate.longest.same(&longest, rate.previous) || rate.index > self.frames.len() {
 				return None;
 			}
-			substeps = rate.step(&self.frames, |_| 1.0, timeline, start, now, cleared, longest, rates, true, |_, _, _, _| {});
+			let aged = timeline.particle_time(start, timeline.known_to(time).max(start));
+			substeps = rate.step(&self.frames, |_| 1.0, timeline, start, aged, cleared, longest, rates, true, |_, _, _, _| {});
 			if rate.capped {
 				return None;
 			}
@@ -873,7 +1301,7 @@ impl Resolved<'_> {
 		while worked.burst_next < emits.len() && emits[worked.burst_next].at <= time + 1e-6 {
 			let burst = worked.burst_next;
 			worked.burst_next += 1;
-			let (at, count) = (emits[burst].at, emits[burst].count);
+			let at = emits[burst].at;
 			if at < cleared {
 				continue;
 			}
@@ -882,7 +1310,7 @@ impl Resolved<'_> {
 			let (cframe, velocity, birth_poses) = sample_birth(at);
 			let size = size_at(at);
 			// after the bursts before it, in front of the Rate births
-			let made = worked.bursts_out.make(pt, count, emitter.emit_count);
+			let made = worked.bursts_out.make(&emits[burst], pt, emitter.emit_count);
 			let (stream, before) = (Birth::BURST_STREAM + ((ordinal + burst as u64) << 20), worked.bursts_before[burst]);
 			insert_all(births, worked.bursts, (0..made).map(|index| Birth { at, born: pt, spawned, cframe, velocity, spin: Vec3::ZERO, stream: stream + index, index: before + index, size, follow: None }));
 			insert_all(frames, worked.bursts, std::iter::repeat_n(at, made as usize));
@@ -906,8 +1334,9 @@ impl Resolved<'_> {
 		}
 		if let Some(scan) = scan {
 			let ring = worked.bursts;
-			// the Rate births its scan let go of, and those it took since, as far as the cap leaves room
-			let front = scan.live.front().map_or(u64::MAX, |birth| birth.stream);
+			// the Rate births its scan let go of or that have expired, and those it took since, as far as the cap leaves room
+			let old = scan.expired(now);
+			let front = scan.live.get(old).map_or(u64::MAX, |birth| birth.stream);
 			let mut dead = 0;
 			while ring + dead < births.len() && births[ring + dead].stream < front {
 				dead += 1;
@@ -919,7 +1348,7 @@ impl Resolved<'_> {
 					poses.drain(ring..ring + dead);
 				}
 			}
-			let want = scan.live.len().min(4096usize.saturating_sub(worked.gone + ring));
+			let want = (scan.live.len() - old).min(4096usize.saturating_sub(worked.gone + ring));
 			let have = births.len() - ring;
 			if have > want {
 				births.truncate(ring + want);
@@ -929,7 +1358,7 @@ impl Resolved<'_> {
 				}
 			}
 			let through = |frame: f32| worked.bursts_before[emits.partition_point(|emitted| emitted.at <= frame + 1e-6)];
-			for birth in scan.live.range(have.min(want)..want) {
+			for birth in scan.live.range(old + have.min(want)..old + want) {
 				let (cframe, velocity, birth_poses) = sample_birth(birth.frame);
 				births.push_back(Birth {
 					at: birth.frame,
@@ -953,7 +1382,7 @@ impl Resolved<'_> {
 				for birth in births.range_mut(..ring) {
 					let burst = (((birth.stream - (1 << 40)) >> 20) - ordinal) as usize;
 					let index = birth.stream & ((1 << 20) - 1);
-					birth.index = worked.bursts_before[burst] + index + scan.burst_rates.get(burst).copied().unwrap_or(scan.stream);
+					birth.index = worked.bursts_before[burst] + index + scan.burst_rates.get(burst).unwrap_or(scan.stream);
 				}
 			}
 			worked.stream = scan.stream;
@@ -1029,7 +1458,7 @@ impl Resolved<'_> {
 			}
 		}
 		// (its births' ages are the time on its clocks since they were born: the clocks move on, the births stay)
-		let flights = self.flights(document, emitter, births, mount, mover, timeline, (now, spawn_now), Some(&mut slot.kept.flown));
+		let flights = self.flights(document, emitter, births, mount, mover, timeline, (now, spawn_now), Some((&mut slot.kept.flown, slot.kept.rate.as_ref())));
 		Some((substeps, (now, spawn_now), flights))
 	}
 }
@@ -1040,4 +1469,56 @@ fn insert_all<T>(list: &mut VecDeque<T>, at: usize, new: impl Iterator<Item = T>
 	list.extend(new);
 	let added = list.len() - before;
 	list.make_contiguous()[at..].rotate_right(added);
+}
+
+#[cfg(test)]
+mod tests {
+	use super::super::Burst;
+	use super::*;
+
+	/// The Emits counted as they come ([`Called::count`]) are those counted all at once: with Clears, also after an Emit of the same frame, and a clock that
+	/// stops and goes on, so that there comes to be room again.
+	#[test]
+	fn emits_counted_as_they_come_are_those_counted_at_once() {
+		let mut random = 0x9E37_79B9_7F4A_7C15_u64;
+		let mut next = |most: u64| {
+			random ^= random << 13;
+			random ^= random >> 7;
+			random ^= random << 17;
+			random % most
+		};
+		let (mut left_out, mut again) = (0, 0);
+		for _ in 0..60 {
+			let mut timeline = Timeline { time_scale: vec![(0.0, 1.0)], spawn_scale: vec![(0.0, 1.0)], ..Default::default() };
+			let mut called = Called::default();
+			let mut full = false;
+			for i in 0..400u16 {
+				let at = f32::from(i) / 4.0;
+				if next(25) == 0 {
+					timeline.time_scale.push((at - 0.25, [0.0, 0.3, 1.0][next(3) as usize]));
+				}
+				for _ in 0..next(3) {
+					timeline.emits.push(Burst::at(at, [0, 1, 1, 7, 20_000][next(5) as usize]));
+				}
+				if next(120) == 0 {
+					timeline.emits.iter_mut().filter(|burst| burst.at == at).for_each(|burst| burst.count = 0);
+					timeline.clears.push(at);
+					timeline.emits.push(Burst::at(at, 3));
+				}
+				timeline = std::mem::take(&mut timeline).with_curves(0.0);
+				let cleared = timeline.last_clear(at).unwrap_or(f32::NEG_INFINITY);
+				let mut out = super::super::BurstsOut::default();
+				let made: Vec<f32> = timeline.emits.iter().filter(|burst| burst.at >= cleared && out.make(burst, timeline.particle_time(0.0, burst.at), None) > 0).map(|burst| burst.at).collect();
+				// (those older than any can get are let go of)
+				out.expire(timeline.particle_time(0.0, at));
+				let old = made.len() - out.made.len();
+				assert_eq!(called.count(&timeline, Some, |at| timeline.particle_time(0.0, at), cleared, at).collect::<Vec<_>>(), made[old..], "frame {i}");
+				let none = timeline.emits.last().is_some_and(|burst| burst.at == at && burst.count > 0 && made.last() != Some(&at));
+				left_out += usize::from(none);
+				again += usize::from(full && made.last() == Some(&at) && cleared < at);
+				full = none || full && made.last() != Some(&at);
+			}
+		}
+		assert!(left_out > 100 && again > 5, "{left_out} left out, room again {again} times");
+	}
 }

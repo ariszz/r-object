@@ -406,12 +406,13 @@
 			for age in [0.0f32, 0.01, 0.4, 2.0] {
 				let sim = EmitterSim::new(&ParticleEmitter { drag, acceleration: pull, ..emitter() }, false);
 				let (at, speed) = sim.motion(start, velocity, pull, wind, age, false);
-				let flight = Flight::under(pull, drag, wind, f64::from(age));
+				let any = Flight::under(pull, drag, f64::from(age));
+				let flight = any.in_wind(wind);
 				let same = |(place, going): (Vec3, Vec3), at: Vec3, speed: Vec3| (place - at).length() < 1e-4 * (1.0 + at.length()) && (going - speed).length() < 1e-4 * (1.0 + speed.length());
 				assert!(same(flight.of(start, velocity), at, speed), "Drag {drag}, {age} s");
-				let along = flight.carried(moved.as_daffine3());
+				let along = any.carried(moved.as_daffine3()).in_wind(wind);
 				assert!(same(along.of(start, velocity), moved.transform_point3(at), moved.transform_vector3(speed)), "Drag {drag}, {age} s, along");
-				assert!(same(flight.then(&Flight::NONE).of(start, velocity), at, speed) && same(Flight::NONE.then(&flight).of(start, velocity), at, speed), "and nothing");
+				assert!(same(any.then(&Flight::NONE).in_wind(wind).of(start, velocity), at, speed) && same(Flight::NONE.then(&any).in_wind(wind).of(start, velocity), at, speed), "and nothing");
 			}
 		}
 	}
@@ -426,15 +427,15 @@
 			for wind in [Vec3::ZERO, Vec3::new(8.0, 0.0, -2.0)] {
 				let sim = EmitterSim::new(&ParticleEmitter { drag, acceleration: pull, ..emitter() }, false);
 				for cuts in [&[0.5f64, 0.5][..], &[0.013, 0.987], &[0.2, 0.7, 0.1], &[1.0 / 64.0; 64]] {
-					let pieces = |pull: &dyn Fn(usize) -> Vec3| cuts.iter().enumerate().map(|(i, &seconds)| Flight::under(pull(i), drag, wind, seconds)).collect::<Vec<_>>();
+					let pieces = |pull: &dyn Fn(usize) -> Vec3| cuts.iter().enumerate().map(|(i, &seconds)| Flight::under(pull(i), drag, seconds)).collect::<Vec<_>>();
 					let near = |a: Vec3, b: Vec3| (a - b).length() < 2e-4 * (1.0 + b.length());
 					let whole = sim.motion(start, velocity, pull, wind, cuts.iter().sum::<f64>() as f32, false);
 					// (joined from the first on, and from the last back)
-					let first = pieces(&|_| pull).iter().fold(Flight::NONE, |flight, piece| flight.then(piece)).of(start, velocity);
-					let last = pieces(&|_| pull).iter().rev().fold(Flight::NONE, |flight, piece| piece.then(&flight)).of(start, velocity);
+					let first = pieces(&|_| pull).iter().fold(Flight::NONE, |flight, piece| flight.then(piece)).in_wind(wind).of(start, velocity);
+					let last = pieces(&|_| pull).iter().rev().fold(Flight::NONE, |flight, piece| piece.then(&flight)).in_wind(wind).of(start, velocity);
 					assert!(near(first.0, whole.0) && near(first.1, whole.1), "Drag {drag}, wind {wind}, {} pieces: {first:?}, not {whole:?}", cuts.len());
 					assert!(near(last.0, whole.0) && near(last.1, whole.1), "Drag {drag}, wind {wind}, {} pieces: {last:?}, not {whole:?}", cuts.len());
-					let up = pieces(&|i| pull.with_y(i as f32 * 10.0)).iter().rev().fold(Flight::NONE, |flight, piece| piece.then(&flight)).of(start, velocity);
+					let up = pieces(&|i| pull.with_y(i as f32 * 10.0)).iter().rev().fold(Flight::NONE, |flight, piece| piece.then(&flight)).in_wind(wind).of(start, velocity);
 					assert!(near(up.0.with_y(0.0), whole.0.with_y(0.0)) && near(up.1.with_y(0.0), whole.1.with_y(0.0)), "Drag {drag}, wind {wind}, Y changed: {up:?}, not {whole:?}");
 				}
 			}

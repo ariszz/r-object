@@ -30,6 +30,7 @@ use rbx_dom_weak::types::Ref;
 use serde::Deserialize;
 
 use super::load::Document;
+use super::playback::live::{drop_but, in_order};
 use super::playback::{Action, Changes, FileOverlay, FileReads, LiveState, Motion, Playback, Scans, ViewerKey, changes_nothing};
 use super::typed_delta::in_player_gui;
 use super::{Part, Scene};
@@ -726,7 +727,7 @@ impl Live {
 			}
 			None => {
 				self.ensure_file();
-				let scans = self.kept.take().map(|(state, _, _)| state.into_live_scans(&self.document));
+				let scans = self.kept.take().map(|(state, _, _)| state.into_live_scans(&self.document, &self.playback));
 				self.remade += u64::from(scans.is_some());
 				let (mut state, kept_doc) = if self.single_doc {
 					let (state, overlay) = LiveState::new_in_place(&self.playback, &mut self.document, time, !self.screen, self.history_fast)?;
@@ -876,7 +877,7 @@ impl Live {
 		if state.unsupported() {
 			return forgot;
 		}
-		let cut = state.begin_sweep(&self.document, &self.playback, cut);
+		let cut = state.begin_sweep(&self.document, &self.playback, cut, false, super::legacy::read_on);
 		let motions = self.playback.motion.len();
 		for _ in 0..motions.div_ceil(FORGET_SWEEP) {
 			let index = self.forgetting.motion % motions;
@@ -886,11 +887,18 @@ impl Live {
 			let taken = taken.min(keys.len());
 			let floor = state.motion_floor(index, cut);
 			let before = keys[..taken].partition_point(|key| key.at < floor - 1e-3);
-			let count = before.saturating_sub(1);
-			let cut_keys = count > 0 && count * 2 >= keys.len() - count && keys[..before].windows(2).all(|pair| pair[0].at <= pair[1].at);
+			let past = before.saturating_sub(1);
+			let mut count = past;
+			let few = |count: usize| count == 0 || count * 2 < keys.len() - count;
+			let mut cut_keys = !few(past) && in_order(&keys[..before], |key| key.at);
 			if cut_keys {
-				keys.drain(..count);
-				forgot.keys += count;
+				let read = state.motion_read(index, &keys[..past]);
+				count -= read.len();
+				cut_keys = !few(count);
+				if cut_keys {
+					drop_but(keys, past, &read);
+					forgot.keys += count;
+				}
 			}
 			// (its tracks by their own keys: [`super::playback::LiveState::forget_motion`])
 			forgot.track_keys += state.forget_motion(index, if cut_keys { count } else { 0 }, cut, false);
@@ -923,21 +931,23 @@ impl Live {
 		if state.unsupported() {
 			return forgot;
 		}
-		let cut = state.begin_sweep(&self.document, &self.playback, cut);
+		let cut = state.begin_sweep(&self.document, &self.playback, cut, true, super::legacy::read_on);
 		for index in 0..self.playback.motion.len() {
 			let Some(taken) = state.keys_taken(index) else { continue };
 			let keys = &mut self.playback.motion[index].keys;
 			let taken = taken.min(keys.len());
 			let floor = state.motion_floor(index, cut);
 			let before = keys[..taken].partition_point(|key| key.at < floor - 1e-3);
-			let count = before.saturating_sub(1);
-			let cut_keys = count > 0 && keys[..before].windows(2).all(|pair| pair[0].at <= pair[1].at);
-			if cut_keys {
-				keys.drain(..count);
+			let past = before.saturating_sub(1);
+			let mut count = 0;
+			if past > 0 && in_order(&keys[..before], |key| key.at) {
+				let read = state.motion_read(index, &keys[..past]);
+				count = past - read.len();
+				drop_but(keys, past, &read);
 				keys.shrink_to_fit();
 				forgot.keys += count;
 			}
-			forgot.track_keys += state.forget_motion(index, if cut_keys { count } else { 0 }, cut, true);
+			forgot.track_keys += state.forget_motion(index, count, cut, true);
 		}
 		for index in 0..state.channel_count() {
 			forgot.states += state.forget_channel(&self.document, index, cut, true);
@@ -969,8 +979,9 @@ impl Live {
 		if before == 0 {
 			return 0;
 		}
-		// what each action sets, latest first: (what, its target, its class, the property)
-		let mut latest: std::collections::HashSet<(u8, &str, Option<&str>, &str)> = std::collections::HashSet::new();
+		super::playback::visited(actions.len());
+		// what each action sets, latest first, and its frame: (what, its target, its class, the property)
+		let mut latest: std::collections::HashMap<(u8, &str, Option<&str>, &str), f32> = std::collections::HashMap::new();
 		let mut relative: std::collections::HashSet<(&str, Option<&str>, &str)> = std::collections::HashSet::new();
 		for i in 0..before {
 			let action = &actions[index_at(i)];
@@ -996,6 +1007,9 @@ impl Live {
 				continue;
 			}
 			let (target, class) = (action.target.as_str(), action.class.as_deref());
+			let frame = state.action_frame(action.at);
+			// (the latest, or what a particle still out from before the next one reads)
+			let latest_of = |next: Option<f32>, property: Option<&str>| next.is_none_or(|next| state.action_read(action, property, frame, next));
 			let mut holds = action.force;
 			for (property, value) in &action.set {
 				// (a value left out holds nothing and hides none before it)
@@ -1005,19 +1019,19 @@ impl Live {
 				let property = property.as_str();
 				if property == "IgnoreGuiInset" && value.as_bool() == Some(true) {
 					// (what a true gives depends on the insets before it, not on another true)
-					holds |= !latest.contains(&(0, target, class, property)) && latest.insert((4, target, class, property));
+					holds |= !latest.contains_key(&(0, target, class, property)) && latest.insert((4, target, class, property), frame).is_none();
 					continue;
 				}
-				holds |= relative.contains(&(target, class, property)) | latest.insert((0, target, class, property));
+				holds |= relative.contains(&(target, class, property)) | latest_of(latest.insert((0, target, class, property), frame), Some(property));
 			}
 			if action.enabled.is_some() {
-				holds |= latest.insert((1, target, class, ""));
+				holds |= latest.insert((1, target, class, ""), frame).is_none();
 			}
 			if action.time_scale.is_some() {
-				holds |= latest.insert((2, target, class, ""));
+				holds |= latest.insert((2, target, class, ""), frame).is_none();
 			}
 			if action.parent.is_some() {
-				holds |= latest.insert((3, target, class, ""));
+				holds |= latest_of(latest.insert((3, target, class, ""), frame), None);
 			}
 			// (what a beam's checkpoint leaves out stays: it ends before the newest frame, also where the cut is later)
 			if !holds && ((action.texture_offset.is_none() && !action.clear) || state.offset_before_cut(action.at, cut)) {

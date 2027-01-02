@@ -824,7 +824,7 @@ impl EmitterSim {
 			return (start + velocity * age + acceleration * (0.5 * age * age), velocity + acceleration * age);
 		}
 		if let Some(drag) = self.slight {
-			return Flight::under(acceleration, drag, wind, f64::from(age)).of(start, velocity);
+			return Flight::under(acceleration, drag, f64::from(age)).in_wind(wind).of(start, velocity);
 		}
 		let k = self.k;
 		let terminal = if locked_to_part { acceleration / k } else { self.terminal_world };
@@ -839,7 +839,7 @@ impl EmitterSim {
 			return (start + velocity * age + acceleration * (0.5 * age * age), velocity + acceleration * age);
 		}
 		if let Some(drag) = self.slight {
-			return Flight::under(acceleration, drag, wind, f64::from(age)).of(start, velocity);
+			return Flight::under(acceleration, drag, f64::from(age)).in_wind(wind).of(start, velocity);
 		}
 		let k = self.k;
 		let decay = (-k * age).exp();
