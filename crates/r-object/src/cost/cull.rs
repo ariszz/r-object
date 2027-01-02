@@ -251,6 +251,10 @@ impl Fill {
 		let (left, right) = (a.0.min(b.0).min(c.0) - across, a.0.max(b.0).max(c.0) + across);
 		let (top, bottom) = (a.1.min(b.1).min(c.1) - down, a.1.max(b.1).max(c.1) + down);
 		let (low, high) = (self.inverse[0].min(self.inverse[1]).min(self.inverse[2]), self.inverse[0].max(self.inverse[1]).max(self.inverse[2]));
+		// Coverage rotates with the row, but depth uses the same vertical offset in
+		// each column. Move along the reciprocal depth plane after testing coverage.
+		let [za, zb, zc] = self.inverse;
+		let slope = ((b.0 - a.0) * (zc - za) - (c.0 - a.0) * (zb - za)) / self.area;
 		for y in self.rows.0..=self.rows.1 {
 			for x in self.columns.0..=self.columns.1 {
 				let index = (y as u32 * width + x as u32) as usize;
@@ -264,7 +268,9 @@ impl Fill {
 				if w0 < least[0] || w1 < least[1] || w2 < least[2] {
 					continue;
 				}
-				let depth = 1.0 / (w0 * self.inverse[0] + w1 * self.inverse[1] + w2 * self.inverse[2]).clamp(low, high);
+				let depth_y = y as f32 + (sample_point(x, -1).1 + 1.0);
+				let inverse = w0 * za + w1 * zb + w2 * zc + (depth_y - py) * slope;
+				let depth = 1.0 / inverse.clamp(low, high);
 				if depth < depths[index] {
 					depths[index] = depth;
 					owners[index] = writer;
@@ -1372,6 +1378,39 @@ mod tests {
 	fn camera() -> Camera {
 		// at the origin looking down -Z
 		Camera { eye: Vec3::ZERO, world: Affine3A::IDENTITY, fov: 70.0, near: 0.1, pull: 0.0 }
+	}
+
+	// Looking straight down, move a roof and wall seam by whole rows of the grid.
+	// Each bit records whether a small box behind the seam shows, from left to right.
+	fn seam(row: f32, reflected: bool, shallow: bool) -> [bool; 4] {
+		let mut culler = Culler::measured(&camera(), 16.0 / 9.0);
+		let sign = if reflected { -1.0 } else { 1.0 };
+		let roof = Vec3::new(-3.562, sign * (121.341 - row * 41.87645), -7688.586);
+		let wall = Vec3::new(0.618, sign * (449.455 - row * 42.85432), -7839.967);
+		for (center, size) in [(roof, Vec3::new(417.726, 556.41, 66.895)), (wall, Vec3::new(333.715, 73.965, 373.33))] {
+			culler.occlude_as(&block_triangles(&Affine3A::from_translation(center), size), 1);
+		}
+		let (step, height, depth) = if shallow { (37.83065, 340.476, 7780.0) } else { (38.7851, 392.6992 - row * 43.63324, 7976.285) };
+		[-3.0, -1.0, 1.0, 3.0].map(|x| {
+			let center = Vec3::new(x * step, sign * height, -depth);
+			culler.visible_box(box_corners(&Affine3A::from_translation(center), Vec3::new(14.456, 7.49, 11.422)))
+		})
+	}
+
+	#[test]
+	fn a_reflected_seam_shows_all_four_boxes() {
+		assert_eq!(seam(0.0, true, false), [true; 4]);
+		assert_eq!(seam(0.0, false, false), [false, true, false, true]);
+	}
+
+	#[test]
+	fn seam_depth_follows_the_column_as_coverage_rotates() {
+		let pairs = [-2.0, -1.0, 0.0, 1.0].map(|row| {
+			let [left, right, ..] = seam(row, false, false);
+			[left, right]
+		});
+		assert_eq!(pairs, [[true, false], [true, true], [false, true], [false, false]]);
+		assert_eq!(&seam(1.0, false, true)[..2], &[true, true]);
 	}
 
 	// Five walls leave a hole an eighth of a cell wide and high. The same 12 triangles

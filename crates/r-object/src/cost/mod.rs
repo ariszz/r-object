@@ -7336,7 +7336,6 @@ mod tests {
 	}
 
 	#[test]
-	#[ignore = "Studio 0.751 still shows the target at both offsets where the side of the wall hides it here"]
 	fn the_distant_seam_closes_between_zero_and_six_studs() {
 		assert_eq!([-6.0, 0.0, 6.0].map(|z| seam_triangles(z, 0.0)), [12, 12, 0]);
 		assert_eq!(seam_triangles(0.0, 1.0), 0);
