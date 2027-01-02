@@ -463,22 +463,18 @@ impl Held {
 				own.waited += 1;
 			}
 		}
-		// The focus trials changed whole point lights. Keep the existing order for mixed
-		// queues, partial map updates, omitted frames and tracks without a recorded focus.
+		// Each light takes one turn, however many of its maps need updating.
+		// A recorded focus can be far from the camera and outside its view.
 		if let Some(focus) = self.focus
 			&& !gap && due.len() > MOST
-			&& due.iter().all(|(_, lamp)| lamp.kind == LightKind::Point && self.lamps[&lamp.key].due.iter().all(|face| *face))
 		{
 			for (score, lamp) in &mut due {
 				let own = &self.lamps[&lamp.key];
 				let distance = lamp.place.distance(focus).max(1.0);
-				let to = (lamp.place - view.eye).normalize_or_zero();
-				let angle = to.dot(view.look).clamp(-1.0, 1.0).acos().to_degrees();
-				let fade = ((distance - 100.0) / 60.0).clamp(0.0, 1.0);
 				let bonus = own.age == 2 && lamp.looks(view) >= 2;
 				// waited already includes this update.
 				let head = 2.0 + f64::from(u8::from(own.unserved)) + f64::from(u8::from(bonus));
-				*score = (head + f64::from(own.waited - 1)) / (f64::from(distance) * (0.53 + f64::from(angle * fade) / 30.0));
+				*score = (head + f64::from(own.waited - 1)) / f64::from(distance);
 			}
 		}
 		due.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -1017,7 +1013,7 @@ mod tests {
 					partial.meet(&lamps, &view, 0.);
 					partial.lamps.get_mut(&1).unwrap().due[0] = false;
 					partial.drawn((&empty, &lamps), (&empty, &[]), &view, &view, 1. / 60.);
-					assert_eq!(partial.lamps[&8].waited, 1);
+					assert_eq!(partial.lamps[&9].waited, 1);
 				}
 				let mut tick = 0;
 				held.drawn((&empty, &[]), (&empty, &[]), &view, &view, 0.);
@@ -1037,6 +1033,81 @@ mod tests {
 				let drain = held.drawn((&empty, &lamps), (&empty, &[]), &view, &view, (tick + 1) as f32 / 60.);
 				assert_eq!(drain.draws, 12);
 			}
+		}
+	}
+
+	#[test]
+	fn focus_orders_lights_regardless_of_kind_or_dirty_faces() {
+		let eye = Vec3::new(48., 40032., 253.);
+		let (view, empty) = (view(eye), Groups::default());
+		let positions: [[f32; 3]; 9] = [
+			[0., 0., -85.], [0., 23., -85.], [1., -24., -85.], [25., -22., -85.], [-26., -23., -85.],
+			[27., 24., -85.], [-28., 24., -85.], [63., 0., -85.], [0., 0., -120.],
+		];
+		for spots in [&[][..], &[1], &[5], &[8], &[9], &[8, 9]] {
+			let mut lamps: Vec<_> = positions.iter().enumerate().map(|(i, p)| {
+				let key = i as u64 + 1;
+				let kind = if spots.contains(&key) { LightKind::Spot } else { LightKind::Point };
+				Lamp { key, ..light(kind, eye + Vec3::from(*p), 12., 110., Vec3::ONE) }
+			}).collect();
+			for _ in 0..2 {
+				for (focus, turns) in [(eye - Vec3::Z * 20., [9, 8]), (Vec3::new(0., -509.45, 0.), [6, 7])] {
+					let mut held = Held { focus: Some(focus), ..Held::default() };
+					let scene = (&empty, lamps.as_slice());
+					held.drawn((&empty, &[]), (&empty, &[]), &view, &view, 0.);
+					for tick in 1..=4 {
+						held.drawn(scene, scene, &view, &view, tick as f32 / 60.);
+					}
+					for (i, deferred) in turns.into_iter().enumerate() {
+						for own in held.lamps.values_mut() { own.due.fill(true); }
+						held.drawn(scene, scene, &view, &view, (5 + i) as f32 / 60.);
+						assert_eq!(held.lit.waiting, 1.);
+						assert_eq!(held.lamps[&deferred].waited, 1);
+						let served_spots = spots.iter().filter(|&&key| key != deferred).count();
+						assert_eq!(held.lit.maps, (48 - 5 * served_spots) as f64);
+					}
+					held.drawn(scene, scene, &view, &view, 7. / 60.);
+					assert_eq!(held.lit.maps, if spots.contains(&turns[1]) { 1. } else { 6. });
+					assert!(held.lamps.values().all(|own| own.waited == 0 && !own.due.contains(&true)));
+				}
+				lamps.reverse();
+			}
+		}
+	}
+
+	#[test]
+	fn a_single_face_keeps_its_point_lights_turn() {
+		let positions: [[f32; 3]; 9] = [
+			[-28., 24., -85.], [0., 23., -85.], [27., 24., -85.], [-26., -23., -85.], [1., -24., -85.],
+			[25., -22., -85.], [-23., 0., -85.], [63., 0., -85.], [0., 0., -120.],
+		];
+		let (view, empty) = (view(Vec3::ZERO), Groups::default());
+		let mut lamps: Vec<_> = positions.iter().enumerate().map(|(i, p)| Lamp {
+			key: i as u64 + 1, ..light(LightKind::Point, Vec3::from(*p), 12., 90., Vec3::ONE)
+		}).collect();
+		for _ in 0..2 {
+			// Zero leaves all nine lights due in full.
+			for partial in 0..=9 {
+				let mut held = Held { focus: Some(Vec3::new(0., 0., -20.)), ..Held::default() };
+				let scene = (&empty, lamps.as_slice());
+				held.drawn((&empty, &[]), (&empty, &[]), &view, &view, 0.);
+				for tick in 1..=4 {
+					held.drawn(scene, scene, &view, &view, tick as f32 / 60.);
+				}
+				for (tick, deferred) in [(5, 9), (6, 8)] {
+					for (&key, own) in &mut held.lamps {
+						own.due.fill(key != partial);
+						own.due[0] = true;
+					}
+					held.drawn(scene, scene, &view, &view, tick as f32 / 60.);
+					assert_eq!(held.lamps[&deferred].waited, 1, "partial {partial}, tick {tick}");
+					assert_eq!(held.lit.maps, if partial == 0 || partial == deferred { 48. } else { 43. });
+				}
+				held.drawn(scene, scene, &view, &view, 7. / 60.);
+				assert_eq!(held.lit.maps, if partial == 8 { 1. } else { 6. });
+				assert!(held.lamps.values().all(|own| own.waited == 0 && !own.due.contains(&true)));
+			}
+			lamps.reverse();
 		}
 	}
 
